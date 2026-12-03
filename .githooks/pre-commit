@@ -1,0 +1,9 @@
+#!/bin/sh
+# Reference material (.reference/) and specs written from it (docs/) are local only: refuse a commit that
+# stages any of it, even with `git add -f`.
+bad=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^(\.reference/|docs/)' || true)
+if [ -n "$bad" ]; then
+  echo "error: these are local-only reference or spec files and must not be committed:" >&2
+  echo "$bad" >&2
+  exit 1
+fi

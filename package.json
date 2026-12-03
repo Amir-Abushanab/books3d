@@ -10,6 +10,7 @@
   },
   "type": "module",
   "scripts": {
+    "prepare": "git config core.hooksPath .githooks",
     "dev": "pnpm --filter book-studio dev",
     "build": "pnpm build:wasm && pnpm -r build",
     "build:wasm": "sh crates/books3d-web/build-web.sh",
