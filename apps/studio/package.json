@@ -1,0 +1,22 @@
+{
+  "name": "book-studio",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Tune a 3D book's paper and turn its pages",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@books3d/core": "workspace:*",
+    "tweakpane": "^4.0.5"
+  },
+  "devDependencies": {
+    "@tweakpane/core": "^2.0.5",
+    "vite": "^8.3.8"
+  }
+}

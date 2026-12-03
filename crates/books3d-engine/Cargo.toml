@@ -1,0 +1,21 @@
+[package]
+name = "books3d-engine"
+description = "The book renderer and stage on wgpu: leaves curved on the GPU from the physics' chains, the page block, light and contact shadow, picking. No platform code."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+books3d-sim.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
+
+[dev-dependencies]
+pollster = "0.4"
+png = "0.18"
+wgpu = { workspace = true, features = ["metal"] }
+
+[lints]
+workspace = true

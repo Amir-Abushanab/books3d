@@ -1,0 +1,8 @@
+{
+  "$schema": "./node_modules/knip/schema-jsonc.json",
+  "workspaces": {
+    ".": { "entry": [".ncurc.cjs"] },
+    // tweakpane's types re-export @tweakpane/core without declaring it (pnpm-workspace.yaml's packageExtensions).
+    "apps/studio": { "ignoreDependencies": ["@tweakpane/core"] },
+  },
+}

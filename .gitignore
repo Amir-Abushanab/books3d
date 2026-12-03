@@ -1,0 +1,12 @@
+node_modules
+dist
+.DS_Store
+*.log
+# notes, specs, research and plans: local only, never commit (as in card3d)
+docs/
+# pnpm pack output
+*.tgz
+# Rust build output
+/target/
+packages/core/wasm/pkg/
+packages/core/wasm/pkg-webgl/

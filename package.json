@@ -1,0 +1,39 @@
+{
+  "name": "books3d-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Book Studio and the @books3d packages that power it",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Amir-Abushanab/books3d.git"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --filter book-studio dev",
+    "build": "pnpm build:wasm && pnpm -r build",
+    "build:wasm": "sh crates/books3d-web/build-web.sh",
+    "build:packages": "pnpm -r --filter \"@books3d/*\" build",
+    "changeset": "changeset",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "check:rust": "sh scripts/check-rust.sh",
+    "lint": "oxlint",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "knip": "knip",
+    "deps:outdated": "ncu",
+    "deps:update": "ncu -u && pnpm install",
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm knip && pnpm -r test"
+  },
+  "devDependencies": {
+    "@changesets/changelog-github": "^1.0.1",
+    "@changesets/cli": "^3.0.3",
+    "knip": "6.46.1",
+    "npm-check-updates": "23.1.1",
+    "oxfmt": "0.79.0",
+    "oxlint": "1.94.0",
+    "typescript": "^7.0.2"
+  },
+  "packageManager": "pnpm@12.21.0"
+}

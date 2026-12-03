@@ -1,0 +1,7 @@
+# typos (https://github.com/crate-ci/typos): spelling for the whole repository (scripts/check-rust.sh).
+[files]
+extend-exclude = ["Cargo.lock", "pnpm-lock.yaml", "**/LICENSE"]
+
+[default.extend-words]
+# Short names in shaders and maths.
+nd = "nd"
