@@ -14,7 +14,4 @@ module.exports = {
   // be a stray publish off the latest line).
   target: "@latest",
   format: ["group"],
-  // three.js stays at r180: it's the archived reference engine the comparison harness holds the Rust
-  // engine to, not a dependency to keep current.
-  reject: ["three", "@types/three"],
 };
