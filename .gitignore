@@ -10,3 +10,5 @@ docs/
 /target/
 packages/core/wasm/pkg/
 packages/core/wasm/pkg-webgl/
+# third-party reference material: local only, never commit
+.reference/
