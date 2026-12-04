@@ -4,16 +4,20 @@ import {
   DEFAULT_DESIGN,
   DEFAULT_PARAMS,
   PARAM_RANGES,
+  paginate,
   type Backend,
   type Book,
+  type BookContent,
   type Design,
   type Params,
   type Shelf,
+  type ShelfBook,
 } from "@books3d/core";
 import { Pane } from "tweakpane";
+import { AUTHOR, STYLE, TEXT, TITLE } from "./demo.ts";
 
 const STORE = "books3d-studio-3";
-type Saved = { params: Params; design: Design };
+type Saved = { params: Params; design: Design; demo: boolean };
 const saved = ((): Partial<Saved> => {
   try {
     return JSON.parse(localStorage.getItem(STORE) ?? "{}") as Partial<Saved>;
@@ -23,9 +27,11 @@ const saved = ((): Partial<Saved> => {
 })();
 const params: Params = { ...DEFAULT_PARAMS, ...saved.params };
 const design: Design = { ...DEFAULT_DESIGN, ...saved.design };
+// The demo book's text (or, off, the placeholder pages the engine draws).
+const content = { demo: saved.demo ?? true };
 const save = () => {
   try {
-    localStorage.setItem(STORE, JSON.stringify({ params, design }));
+    localStorage.setItem(STORE, JSON.stringify({ params, design, demo: content.demo }));
   } catch {
     // Private windows: the studio still works, it just forgets.
   }
@@ -40,26 +46,51 @@ const theme = () => document.documentElement.classList.toggle("dark", design.dar
 theme();
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+// The demo text, split into pages once its fonts are in (system serifs: at once).
+await document.fonts.ready;
+const demo: BookContent = { title: TITLE, author: AUTHOR, pages: paginate(TEXT, { style: STYLE }), pageStyle: STYLE };
+const shown = (): BookContent => (content.demo ? demo : {});
+// Pages given, the book takes as many leaves as they need; the panel's count is for the placeholder.
+const designFor = (): Partial<Design> => (content.demo ? { ...design, leaves: undefined } : design);
 const pageOut = $<HTMLOutputElement>("page");
 // `?read` forces the phone's read mode (otherwise it is on for a coarse pointer on a narrow screen).
 const readMode = query.has("read") ? true : "auto";
 // `?shelf` shows a shelf of sample books instead of the one being designed.
 const asShelf = query.has("shelf");
-const shelfBooks: Partial<Design>[] = [
-  ["#2b3352", "#b89450", 2.6, 120],
-  ["#6b2d2a", "#e2c27a", 1.8, 80],
-  ["#2f4a3a", "#d8c690", 3.2, 150],
-  ["#c9a96e", "#3a2a1a", 2.2, 100],
-  ["#1d1d22", "#c8a25a", 3.4, 160],
-  ["#8a5a3c", "#f1dfb0", 1.6, 70],
-  ["#3d5a7a", "#e8d9a8", 2.8, 130],
-  ["#d8d2c4", "#7a2a2a", 2.0, 90],
-  ["#5a2f4f", "#e6c98a", 2.4, 110],
-  ["#24403f", "#d6b36a", 3.0, 140],
-  ["#7a6a3a", "#1d1c1a", 1.9, 84],
-].map(([cover, accent, thickness, leaves]) => ({ ...design, cover, accent, thickness, leaves, open: false }) as Partial<Design>);
+// Classics in the public domain; the one in hand to start with has the demo's pages.
+const shelfBooks: ShelfBook[] = (
+  [
+    ["#2b3352", "#b89450", 2.6, 120, "Moby-Dick", "Herman Melville"],
+    ["#6b2d2a", "#e2c27a", 1.8, 80, "Pride and Prejudice", "Jane Austen"],
+    ["#2f4a3a", "#d8c690", 3.2, 150, "Middlemarch", "George Eliot"],
+    ["#c9a96e", "#3a2a1a", 2.2, 100, "Frankenstein", "Mary Shelley"],
+    ["#1d1d22", "#c8a25a", 3.4, 160, TITLE, AUTHOR],
+    ["#8a5a3c", "#f1dfb0", 1.6, 70, "Walden", "Henry David Thoreau"],
+    ["#3d5a7a", "#e8d9a8", 2.8, 130, "The Odyssey", "Homer"],
+    ["#d8d2c4", "#7a2a2a", 2.0, 90, "Dracula", "Bram Stoker"],
+    ["#5a2f4f", "#e6c98a", 2.4, 110, "Little Women", "Louisa May Alcott"],
+    ["#24403f", "#d6b36a", 3.0, 140, "Bleak House", "Charles Dickens"],
+    ["#7a6a3a", "#1d1c1a", 1.9, 84, "The Time Machine", "H. G. Wells"],
+  ] as const
+).map(([cover, accent, thickness, leaves, title, author], i) => ({
+  ...design,
+  cover,
+  accent,
+  thickness,
+  leaves,
+  open: false,
+  title,
+  author,
+  ...(i === 4 ? { pages: demo.pages, pageStyle: STYLE, leaves: undefined } : {}),
+}));
 let selectedNow = 4;
-const leavesNow = () => (asShelf ? (shelfBooks[selectedNow]?.leaves ?? design.leaves) : design.leaves);
+// The page counter: leaves on the left, of how many.
+const showPage = () => {
+  const b = asShelf ? shelfBooks[selectedNow] : undefined;
+  const pages = asShelf ? b?.pages : shown().pages;
+  const leaves = pages ? Math.max(4, Math.ceil(pages.length / 2) + 2) : (b?.leaves ?? design.leaves);
+  pageOut.value = `${target.page} / ${leaves}`;
+};
 const target: Book | Shelf = asShelf
   ? await createShelf($<HTMLCanvasElement>("book"), {
       books: shelfBooks,
@@ -68,23 +99,24 @@ const target: Book | Shelf = asShelf
       backend,
       readMode,
       hint: true,
-      onPage: (p) => (pageOut.value = `${p} / ${leavesNow()}`),
+      onPage: () => showPage(),
       onOpen: (o) => showOpen(o),
       onSelect: (i) => {
         selectedNow = i;
-        pageOut.value = `${target.page} / ${leavesNow()}`;
+        showPage();
       },
     })
   : await createBook($<HTMLCanvasElement>("book"), {
-      design,
+      ...shown(),
+      design: designFor(),
       params,
       backend,
       readMode,
-      onPage: (p) => (pageOut.value = `${p} / ${design.leaves}`),
+      onPage: () => showPage(),
       onOpen: (o) => showOpen(o),
     });
 const book = target;
-pageOut.value = `${book.page} / ${leavesNow()}`;
+showPage();
 $("prev").addEventListener("click", () => book.flip(-1));
 $("next").addEventListener("click", () => book.flip(1));
 const goto = $<HTMLInputElement>("goto");
@@ -155,10 +187,17 @@ const look = pane.addFolder({ title: "Book", expanded: false, hidden: asShelf })
 const redesign = () => {
   theme();
   if (!("setDesign" in book)) return;
-  book.setDesign(design);
-  pageOut.value = `${book.page} / ${design.leaves}`;
+  book.setDesign(designFor());
+  showPage();
   save();
 };
+look.addBinding(content, "demo", { label: "demo text" }).on("change", () => {
+  if (!("setContent" in book)) return;
+  if (!content.demo) book.setDesign(design);
+  book.setContent(shown());
+  showPage();
+  save();
+});
 look.addBinding(design, "dark").on("change", redesign);
 look.addBinding(design, "open", { label: "starts open" }).on("change", redesign);
 look.addBinding(design, "zine").on("change", () => {
