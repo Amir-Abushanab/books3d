@@ -12,7 +12,7 @@ pnpm build:wasm   # both engine builds into packages/core/wasm/
 pnpm dev          # Book Studio on http://localhost:5190
 ```
 
-Book Studio shows a book (open, or closed with **Open** to open it) with a panel for its feel (the leaf dynamics, the page shape, the drag curl, the pointer and the stacks' lean) and its look. It opens in the dark theme; `?light` switches, `?backend=webgl` forces the fallback, `?nopanel` folds the panel, `?shelf` (or the **Shelf** link) shows a shelf of sample books and `?read` forces the phone's read mode. Your settings are kept in the browser, and **Copy as JSON** gives them to you for code.
+Book Studio shows a book (open, or closed with **Open** to open it) with a panel for its feel (the leaf dynamics, the page shape, the drag curl, the pointer and the stacks' lean) and its look. The book is the first four chapters of *Alice's Adventures in Wonderland* (public domain), split into pages by `paginate()`; **demo text** in the panel's Book folder switches back to the engine's placeholder pages. It opens in the dark theme; `?light` switches, `?backend=webgl` forces the fallback, `?nopanel` folds the panel, `?shelf` (or the **Shelf** link) shows a shelf of sample books and `?read` forces the phone's read mode. Your settings are kept in the browser, and **Copy as JSON** gives them to you for code.
 
 To draw a still without a browser (Metal, Vulkan or DX12):
 
@@ -56,6 +56,27 @@ shelf.open();
 
 The shelf steps along its row by a sideways wheel or drag, a swipe, the arrow keys or `next()` / `prev()` / `select(i)`, and a click on a spine takes that book; the book in hand turns, opens and reads like a single book (`open()`, `goTo()`, `flip()`).
 
+### Pages
+
+```ts
+import { createBook, paginate } from "@books3d/core";
+
+await document.fonts.ready; // paginate() measures text
+const style = "h2 { break-before: right; }";
+const book = await createBook(canvas, {
+  title: "Built to Last",
+  author: "A. N. Author",
+  pages: paginate(chapterHtml, { style }),
+  pageStyle: style,
+});
+```
+
+`pages` has one entry per page, two to a leaf (page 1 is the front of the first leaf after the front endpaper): an HTML string, `{ text }` for plain text, or nothing for a blank page. The HTML is the book author's, and it is trusted: it is drawn into the page images and put in the page's DOM as given, not sanitized. Given pages, the book takes as many leaves as they need (unless `design.leaves` says otherwise) and pages without content are blank paper; without `pages` at all the engine draws its placeholder pages. Every page is laid out at `pageSize` CSS pixels across (528 by default; the height follows the page's proportions) like a printed page: a serif (the platform's `ui-serif`, else its default), margins with a narrower gutter, a running head (the author on versos, the title on rectos, none over a page that opens with a heading) and the page number at the foot toward the fore-edge. `pageStyle` adds CSS (`.b3-page`, `.b3-body`, `.b3-head`, `.b3-folio`, and your content's own selectors). Pass `paginate()` the same `pageSize` and `style`: it lays blocks into the type block until one doesn't fit, splits that one between words (the rest of it carries `class="b3-cont"`, so it isn't indented again), keeps a heading off the foot of a page, and honours `break-before: page | right | left`.
+
+Pages are drawn as images, which can't reach the document's web fonts or images: system fonts need nothing, a web font goes in `fonts: [{ family, url }]` (fetched and embedded; same origin or CORS), and `<img>` sources are fetched and embedded the same way. `title` and `author` are lettered on the front board and the spine in foil (without a title the boards keep their made-up foil). A shelf's books take the same fields: `books: [{ cover: "#2b3352", title: "Moby-Dick", author: "Herman Melville" }, …]`. `book.setContent({ … })` changes them later.
+
+The canvas is labelled for screen readers with the title and where it is open ("Built to Last, book. Open at pages 12–13 of 240."), and described (`aria-describedby`) with how to work it. Next to it, visually hidden, is the open spread as real HTML: an `<article>` with the title as its heading and each page's content in a region labelled "Page N", the same HTML its image was drawn from. Screen readers read it, and find-in-page and copy reach it; read mode uses it too. A polite live region announces a turn once it has settled ("Pages 12–13 of 240", "Opened at page 1 of 240", "Closed", on a shelf "Moby-Dick, 1 of 11"): a jump, or an arrow key held down, is announced once, at its end. The canvas shows a focus ring for keyboard focus (`:focus-visible`; your own outline rules win), and Page Up and Page Down turn as the arrow keys do.
+
 ## How it works
 
 How the pages move:
@@ -74,6 +95,11 @@ How the pages move:
 - **Reading on a phone.** Open, the view zooms so a page fills the screen's width (at most 3×) and centres one page. A finger pans between them, giving at 0.28 past the ends; let go and it springs (stiffness 140, damping ratio 0.75, per axis) to the nearer page, looking 0.18 s ahead along the finger's speed. Two fingers zoom from half to twice the fit, giving at 0.35 past either. A finger held 300 ms without moving more than 8 px, or one swiping sideways past 8 px when the pan is already at that end, is handed to the page as a drag (a half turn over 1.46 screen widths); a tap turns toward its half. The page in view pushes the book as the cursor does on a desktop.
 - **Zines.** A zine runs the same page system with every leaf live and its own paper: stiffness 1.111683 and damping 0.4, bending half as far, each leaf rolled 45° (by its angle's cosine) so the booklet lies as a stapled one does, its spread kept level by the page frame. It has no boards: its first and last leaves are paper covers. Opening, it fans its leaves up and lets them collapse from the back, each 1.2 s × its share after the reveal, over 0.8 s. Its page colours are taken raw, it doesn't lean with the cursor, and a tap on a cover (the front unturned, or the back) closes it.
 - **Every rule is per 60 Hz frame**, applied through `60·dt`, with slow frames split into 60 Hz steps, so the feel holds at any refresh rate.
+- **Pages as images.** A page's HTML is wrapped in its page (running head, type block, folio) with the page stylesheet inlined, fonts and images embedded as data URLs, put in an SVG `<foreignObject>` scaled up by a CSS transform (WebKit ignores the SVG's viewBox there), decoded as an image from a data URL (which leaves the canvas untainted in Chrome, Safari and Firefox), drawn onto a white canvas and halved down to 16 px for its mips. The engine copies each level straight into its page store (`copy_external_image_to_texture`, GPU to GPU), a texture array of 12 sRGB layers sized to about a page's width on screen in device pixels (384 to 1024: WebGL 2 allows 2048).
+- **Which pages.** The layers hold the book in hand's pages that can be seen now or next, nearest first: where a turn or jump is heading, the open spread and the faces under it (they show through), what the engine draws this frame (its live leaves and the blocks' top and bottom faces, those of leaves turning together too), and a turn either way. The one least recently wanted makes room, and goes back to blank paper before anything else is put in its layer, so a page is never shown with another's image. One page is drawn at a time: the decode is asynchronous, and the copy into the texture waits until just after a frame, so a turn never waits on it (frame pacing stays at 16.7 ms through turns and jumps); an upload wakes one frame. Until its image is up a page is blank paper.
+- **Printed paper.** The page shader samples the image with explicit gradients (trilinear, 4× anisotropic) and multiplies it into the paper's colour as ink, before the same lighting, gutter shade and grain; the back page shows through as before (the image blurred one mip level further, and five taps 2.5 levels further for the ghost). Each live leaf names its two faces' layers in its uniforms; the blocks' faces carry theirs in their vertices.
+- **Covers.** Each titled book has a layer of a cover store, a 512 px mask lettered with the 2D canvas: the front board on the left (the title in spaced capitals over a rule, the author toward the foot), the spine on the right (the title running from head to foot with the letters' tops toward the front board, drawn in the spine's own proportions, which the engine reports, then squeezed into the region). The board shader stamps the accent colour through it as foil, as it did the made-up bars.
+- **Screen readers.** The label and the page text change only when the book settles, with the announcement: after 350 ms without a change once the book is at rest (or 1.5 s while something still moves), and nothing when a turn comes back to where it started. The announcement logic is unit-tested with a clock.
 - **Rendering on the GPU.** Every book on the stage has a slot in a uniform array (where it stands, its colours) and its mesh vertices name their book, so a shelf draws in one pass; books at rest keep their meshes in a static buffer and only the one in hand is rebuilt each frame. Each chain goes up as a uniform; the vertex shader draws a cubic Hermite through it and adds the curl. Two lights and a pointer-following spot, with soft shadow maps; the paper's own shading writes its lit colour straight out (no tone mapping), while the page edges and the shadow on the wall go through a filmic curve.
 
 ## Layout
@@ -82,7 +108,7 @@ How the pages move:
 crates/books3d-sim/      the page physics: no GPU, no platform code (cargo test runs it)
 crates/books3d-engine/   the renderer and stage on wgpu: camera, the book's pose, lights, picking, meshes
 crates/books3d-web/      wasm-bindgen bindings; build-web.sh builds WebGPU and WebGL 2 packages
-packages/core/           @books3d/core: createBook, the page side (input, frame loop, fallback)
+packages/core/           @books3d/core: createBook, the page side (input, frame loop, fallback, page images, what screen readers get, paginate)
 apps/studio/             Book Studio (Vite + Tweakpane)
 ```
 
@@ -95,8 +121,8 @@ The physics lives in its own crate with no GPU dependency. Every host runs the s
 
 | Build | wasm (gzip) | JS glue (gzip) |
 | --- | --- | --- |
-| WebGPU | 114 KB | 14 KB |
-| WebGL 2 fallback | 726 KB | 13 KB |
+| WebGPU | 117 KB | 14 KB |
+| WebGL 2 fallback | 730 KB | 13 KB |
 
 The WebGL build carries naga's WGSL-to-GLSL translator and only loads where WebGPU isn't available. `build-web.sh` fails if the WebGPU build's wasm grows past 120 KB gzipped (about 10 KB of it is the shader's source).
 
@@ -104,7 +130,10 @@ The WebGL build carries naga's WGSL-to-GLSL translator and only loads where WebG
 
 - A gathered bunch's top leaf staying live as it is flicked (twisting with its own drag curl as the bunch turns); for now the whole bunch turns as one block.
 - Sound: the paper and board cues (a grab, a page flopping over, landing, rustling under the cursor, a board's slap shut). They need audio of our own first.
-- Page content as textures (images, live DOM), with real text kept in the DOM for search and screen readers.
+- Text you can select on the 3D page itself: a text layer mapped through the page's curve, so a selection, a find-in-page hit or a link lands where it is drawn.
+- Live DOM on pages (links, form controls), drawn again when it changes.
+- Hyphenation in the paginator; for now it breaks only between words, because a browser's automatic hyphenation may break lines differently in an SVG image than in the document.
+- Page images drawn off the main thread, once a worker can draw an SVG image (OffscreenCanvas can't today).
 - `@books3d/element` and `@books3d/react`.
 - Native hosts: a C interface, a Swift package and an Android library, as in card3d.
 - Lazy chunks with wasm-split and fingerprinted file names, once the engine has optional parts.
