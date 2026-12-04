@@ -202,11 +202,17 @@ pub(crate) struct Store {
 
 impl Store {
     /// At least two layers: WebGL 2 makes a one-layer texture a plain 2D one, which an array binding
-    /// can't take.
+    /// can't take. Nor a multiple of six when it is square (the cover store): wgpu's WebGL backend
+    /// makes such a texture a cube map.
     fn new(device: &wgpu::Device, width: u32, height: u32, layers: u32, levels: u32, format: wgpu::TextureFormat) -> Self {
+        let (width, height) = (width.max(1), height.max(1));
+        let mut layers = layers.max(2);
+        if width == height && layers.is_multiple_of(6) {
+            layers += 1;
+        }
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("store"),
-            size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: layers.max(2) },
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: layers },
             mip_level_count: levels.max(1),
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,

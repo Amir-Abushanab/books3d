@@ -160,6 +160,9 @@ pub struct Book {
     drop_start: Option<f64>,
     drop_scale: Vec<f32>,
     tip_fold: Vec<f32>,
+    /// Whether a leaf's tip fold moved visibly this frame (a leaf landing creeps the last degree onto
+    /// its stack for seconds, its fold easing after it).
+    tip_easing: bool,
     /// A zine's rules, if it is one: a stapled booklet, every leaf live, no boards (its first and
     /// last leaves are covers).
     zine: Option<&'static dyn Zine>,
@@ -226,6 +229,7 @@ impl Book {
             drop_start: None,
             drop_scale: vec![0.0; WINDOW],
             tip_fold: vec![0.0; WINDOW],
+            tip_easing: false,
             zine: None,
             look: Look::new(true),
             open: 1.0,
@@ -800,8 +804,9 @@ impl Book {
             || !self.frame.settled(frame_target)
             || self.fans.iter().zip(fan_targets).any(|(s, t)| !s.settled(t))
             || self.leaves.iter().any(|l| l.unsettled() || l.brake_start.is_some() || l.easing())
-            // The tip fold only spaces out leaves in the air: its slow tail doesn't keep frames coming.
-            || (self.tip_fold.iter().any(|t| *t > 1e-4) && self.leaves.iter().any(|l| l.angle > 0.01 && l.angle < PI - 0.01));
+            // The tip fold only spaces out leaves in the air: its slow tail (a leaf creeping the last
+            // degree onto its stack) doesn't keep frames coming.
+            || (self.tip_easing && self.leaves.iter().any(|l| l.angle > 0.01 && l.angle < PI - 0.01));
     }
 
     /// Moves the chunk on; when it lands over, the reading index moves to it and every live leaf
@@ -879,6 +884,7 @@ impl Book {
         let current = self.split as isize - self.leaves[0].leaf as isize;
         let damping = self.params.damping;
         let tip_setting = self.params.tip_fold;
+        let mut tip_easing = false;
         let now = self.now;
         let progress = self.open;
         let closing = self.closing;
@@ -1033,9 +1039,13 @@ impl Book {
             // 6. Tip fold, from the drop, where the leaf is off its stack.
             let edge = clamp01(l.angle.min(PI - l.angle) / (0.15 * PI));
             let target = if self.drop_scale[i] > 0.01 { tip_setting * self.drop_scale[i] * edge } else { 0.0 };
-            self.tip_fold[i] = ease_pf(self.tip_fold[i], target, 0.02, fdt);
+            let fold = ease_pf(self.tip_fold[i], target, 0.02, fdt);
+            // A change under 1e-3 a frame moves a leaf's spacing by under 4e-5 rad: nothing to see.
+            tip_easing |= (fold - self.tip_fold[i]).abs() > 1e-3;
+            self.tip_fold[i] = fold;
             l.was_dragging_prev = l.dragging;
         }
+        self.tip_easing = tip_easing;
         // D. A lower leaf never passes the one above it.
         for i in 0..w.saturating_sub(1) {
             let g = self.tip_fold[i].max(self.tip_fold[i + 1]);

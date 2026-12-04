@@ -1131,3 +1131,28 @@ fn tapping_a_zines_cover_while_it_settles_still_closes_it() {
     assert!(!r.book.is_open());
     assert_eq!(r.book.split(), 0);
 }
+
+#[test]
+fn a_turned_book_comes_to_rest() {
+    // The leaf turned over creeps the last degree onto the left stack for seconds, its tip fold
+    // easing after it, too slowly to see: the book stops asking for frames.
+    let mut b = Book::new(18, 1, 1.0, Params::default());
+    let mut t = 0.0;
+    let mut run = |b: &mut Book, frames: usize| {
+        let mut last = None;
+        for i in 0..frames {
+            t += 1000.0 / 60.0;
+            b.step(1.0 / 60.0, t);
+            if b.moving() {
+                last = Some(i);
+            }
+        }
+        last
+    };
+    run(&mut b, 120);
+    assert!(!b.moving());
+    assert!(b.flip(1));
+    let last = run(&mut b, 600).expect("the turn moves");
+    // The leaf itself settles in under six seconds; the fold used to keep frames coming for good.
+    assert!(last < 360, "still moving {last} frames after the turn");
+}

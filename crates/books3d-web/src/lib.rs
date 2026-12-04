@@ -304,6 +304,12 @@ impl BookView {
             },
             size,
         );
+        // WebGPU copies the canvas as it is now. wgpu's WebGL backend only records the copy and reads
+        // the canvas when the queue is next submitted, by when the page has drawn the next image into
+        // it (the covers are lettered one after another in one canvas): submit now.
+        if cfg!(feature = "webgl") {
+            self.queue.submit(std::iter::empty());
+        }
     }
 
     /// Draws content page `page` (from 0) of book `book` from layer `layer` of the page store, or
