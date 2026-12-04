@@ -67,6 +67,9 @@ struct Book {
     accent: vec4<f32>,
     // x: the page bounce's strength (0 for raw paper), y: show-through scale.
     look: vec4<f32>,
+    // x: the cover's layer in the cover store (−1: the made-up foil), y: 1 when the book has pages of
+    // its own (blank paper where no page texture is up, instead of the placeholder art).
+    content: vec4<f32>,
 };
 
 const MAX_BOOKS: u32 = 32u;
@@ -82,6 +85,8 @@ struct Leaf {
     info: vec4<f32>,
     // front bleed scale, back bleed scale, book
     info2: vec4<f32>,
+    // The front and back pages' layers in the page store (−1: none).
+    layers: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -92,7 +97,17 @@ struct Leaf {
 @group(0) @binding(5) var shadow_sampler: sampler_comparison;
 @group(0) @binding(6) var spot_shadow_tex: texture_depth_2d;
 @group(0) @binding(7) var<uniform> books: array<Book, MAX_BOOKS>;
+// Pages printed by the host (sRGB, decoded on sampling: the ink multiplies the paper), and covers'
+// title masks (red: foil): each book's front board in the left of its layer, its spine on the right.
+@group(0) @binding(8) var page_tex: texture_2d_array<f32>;
+@group(0) @binding(9) var cover_tex: texture_2d_array<f32>;
 @group(1) @binding(0) var<uniform> leaf: Leaf;
+
+// The cover store's regions (fractions of a layer's width): the front board, and the spine, its
+// letters' tops toward x = SPINE_X.
+const FRONT_W: f32 = 0.65625;
+const SPINE_X: f32 = 0.75;
+const SPINE_W: f32 = 0.25;
 
 // Mesh vertices carry their book in a0.w as kind + 8 × book.
 fn mesh_book(w: f32) -> u32 {
@@ -318,6 +333,15 @@ fn text_line(p: vec2<f32>, seed: f32, x0: f32, x1: f32, y: f32, xh: f32, cw: f32
 
 fn page_art(bi: u32, id: f32, uv: vec2<f32>, fw: f32, blur: f32) -> vec3<f32> {
     let b = books[bi];
+    if (id < -1.5 && b.content.x >= 0.0) {
+        // A zine's paper cover with a title: the front printed with it in the accent, the back plain.
+        if (id < -2.5) {
+            return b.cover.rgb;
+        }
+        let level = log2(max(max(fw, blur) * 512.0 * FRONT_W / PAGE_W, 1.0));
+        let t = textureSampleLevel(cover_tex, linear_sampler, vec2<f32>(uv.x * FRONT_W, 1.0 - uv.y), i32(b.content.x + 0.5), level).r;
+        return mix(b.cover.rgb, b.accent.rgb, t);
+    }
     if (id < -1.5) {
         // A zine's paper cover: its colour, a title and a rule printed in the accent.
         let w = max(fw, blur) * 0.7 / PAGE_W + 1e-4;
@@ -330,6 +354,10 @@ fn page_art(bi: u32, id: f32, uv: vec2<f32>, fw: f32, blur: f32) -> vec3<f32> {
         // An endpaper leaf: plain coloured stock with a faint mottle.
         let m = value_noise(uv * vec2<f32>(60.0, 90.0));
         return b.endpaper.rgb * (0.96 + 0.05 * m);
+    }
+    if (b.content.y > 0.5) {
+        // A book with pages of its own: paper, printed by its texture (`ink`).
+        return b.paper.rgb;
     }
     let p = uv * vec2<f32>(PAGE_W, PAGE_H);
     let w = max(fw, blur) * 0.7 + 1e-4;
@@ -395,6 +423,29 @@ fn page_art(bi: u32, id: f32, uv: vec2<f32>, fw: f32, blur: f32) -> vec3<f32> {
 // Page art is decoded from sRGB before lighting, unless the book takes its paper raw (a zine).
 fn paper_colour(raw: bool, c: vec3<f32>) -> vec3<f32> {
     return select(srgb_to_linear(c), c, raw);
+}
+
+// A page's printed image from layer `layer` of the page store at texture uv `t` (y down), with its
+// gradients: what multiplies the paper, in the paper's space. White where none is up.
+fn ink(raw: bool, layer: f32, t: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
+    if (layer < 0.0) {
+        return vec3<f32>(1.0);
+    }
+    let c = textureSampleGrad(page_tex, linear_sampler, t, i32(layer + 0.5), dx, dy).rgb;
+    return select(c, linear_to_srgb(c), raw);
+}
+
+// The back page seen through: the mean of five taps, blurred 2.5 mip levels further.
+fn ghost_ink(raw: bool, layer: f32, t: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
+    if (layer < 0.0) {
+        return vec3<f32>(1.0);
+    }
+    let o = array<vec2<f32>, 5>(vec2<f32>(0.0), vec2<f32>(0.005, -0.0035), vec2<f32>(-0.004, -0.0045), vec2<f32>(0.0035, 0.005), vec2<f32>(-0.0045, 0.0035));
+    var sum = vec3<f32>(0.0);
+    for (var i = 0; i < 5; i++) {
+        sum += ink(raw, layer, t + o[i], dx * 5.657, dy * 5.657);
+    }
+    return sum / 5.0;
 }
 
 fn value_noise(p: vec2<f32>) -> f32 {
@@ -514,6 +565,8 @@ struct PageOut {
     @location(3) @interpolate(flat) page: vec4<f32>,
     // bleed scale, depth factor, depth units, book
     @location(4) @interpolate(flat) misc: vec4<f32>,
+    // The front and back pages' layers in the page store (−1: none).
+    @location(5) @interpolate(flat) layers: vec2<f32>,
 };
 
 @vertex
@@ -534,6 +587,7 @@ fn vs_leaf(@location(0) a: vec4<f32>) -> PageOut {
     let p = leaf.info.z;
     out.page = select(vec4<f32>(leaf.info.x, leaf.info.y, 0.0, p), vec4<f32>(leaf.info.y, leaf.info.x, 1.0, 1.0 - p), back);
     out.misc = vec4<f32>(select(leaf.info2.x, leaf.info2.y, back), -1.5, leaf.info.w, leaf.info2.z);
+    out.layers = select(leaf.layers.xy, leaf.layers.yx, back);
     return out;
 }
 
@@ -547,7 +601,7 @@ fn vs_leaf_shadow(@location(0) a: vec4<f32>) -> @builtin(position) vec4<f32> {
 
 // The blocks' page faces: positions from the CPU (page frame), the same page shading.
 // a0: position; a1: normal, bleed scale; a2: plane uv (x from the spine), depth-bias factor and
-// units; a3: front id, back id, flip, turn progress.
+// units; a3: front id, back id, flip, and the two pages' layers packed as (front + 1) + 4096 (back + 1).
 @vertex
 fn vs_page_face(@location(0) a0: vec4<f32>, @location(1) a1: vec4<f32>, @location(2) a2: vec4<f32>, @location(3) a3: vec4<f32>) -> PageOut {
     let bi = mesh_book(a0.w);
@@ -557,9 +611,11 @@ fn vs_page_face(@location(0) a0: vec4<f32>, @location(1) a1: vec4<f32>, @locatio
     out.world = world;
     out.normal = normalize((books[bi].rot * vec4<f32>(a1.xyz, 0.0)).xyz);
     out.uv = vec2<f32>(mix(a2.x, 1.0 - a2.x, a3.z), 1.0 - a2.y);
-    out.page = a3;
+    out.page = vec4<f32>(a3.xyz, 0.0);
     // Polygon offset: the factor and units travel with the vertex.
     out.misc = vec4<f32>(a1.w, a2.z, a2.w, f32(bi));
+    let back = floor(a3.w / 4096.0);
+    out.layers = vec2<f32>(a3.w - 4096.0 * back, back) - 1.0;
     return out;
 }
 
@@ -584,6 +640,8 @@ fn fs_page(in: PageOut) -> FragDepthOut {
     let hy = bs * textureSampleGrad(bump_tex, linear_sampler, bump_uv + duvy, duvx, duvy).r - h0;
     let sx = dpdx(in.world);
     let sy = dpdy(in.world);
+    let tdx = dpdx(in.uv);
+    let tdy = dpdy(in.uv);
     // Screen directions as GL sees them (its y is up; ours runs down).
     let edge_t = normalize(-sx + vec3<f32>(1e-9));
     let edge_b = normalize(sy + vec3<f32>(1e-9));
@@ -601,16 +659,20 @@ fn fs_page(in: PageOut) -> FragDepthOut {
     let bi = u32(in.misc.w);
     let bleed_scale = in.misc.x * books[bi].look.y;
     let raw = books[bi].look.z > 0.5;
-    var albedo = paper_colour(raw, page_art(bi, in.page.x, page_uv, fw, 0.0));
+    var albedo = paper_colour(raw, page_art(bi, in.page.x, page_uv, fw, 0.0)) * ink(raw, in.layers.x, in.uv, tdx, tdy);
     if (bleed_scale > 0.0) {
+        // The back page in texture space: mirrored across.
+        let back_t = vec2<f32>(1.0 - in.uv.x, in.uv.y);
+        let bdx = vec2<f32>(-tdx.x, tdx.y);
+        let bdy = vec2<f32>(-tdy.x, tdy.y);
         let edge_fade = 1.0 - saturate((p - 0.85) / 0.15);
         let outer = mix(0.1, 0.3, saturate(p / 0.5)) * edge_fade * saturate(50.0 * p);
         let inner = saturate(p / 0.5) * 0.3 * (1.0 - saturate((p - 0.5) / 0.2)) * edge_fade;
         let bleed = mix(inner, outer, page_uv.x) * bleed_scale;
         let back_uv = vec2<f32>(1.0 - page_uv.x, page_uv.y);
-        let back = paper_colour(raw, page_art(bi, in.page.y, back_uv, fw, fw * 2.0));
+        let back = paper_colour(raw, page_art(bi, in.page.y, back_uv, fw, fw * 2.0)) * ink(raw, in.layers.y, back_t, bdx * 2.0, bdy * 2.0);
         albedo = mix(albedo, 0.5 * back + 0.5 * albedo, bleed);
-        let ghost = paper_colour(raw, page_art(bi, in.page.y, back_uv, fw, fw * 6.0 + 0.08));
+        let ghost = paper_colour(raw, page_art(bi, in.page.y, back_uv, fw, fw * 6.0 + 0.08)) * ghost_ink(raw, in.layers.y, back_t, bdx, bdy);
         albedo = mix(albedo, ghost, (0.0672 + 0.126 * sin(PI * p)) * bleed_scale * 0.6);
     }
 
@@ -761,9 +823,21 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
     let v = normalize(g.eye.xyz - in.world);
     let n_geo = normalize(in.normal);
     let paper_like = kind > 0.5 && kind < 1.5;
-    // Foil stamped on the front board and the spine: a title, an author line and a small device.
+    // Foil stamped on the front board and the spine: the book's title from its mask in the cover
+    // store, or a made-up title, author line and small device.
     var foil = 0.0;
-    if (kind < 0.5) {
+    let cover_layer = books[bi].content.x;
+    if (cover_layer >= 0.0 && (kind < 0.5 || kind > 4.5)) {
+        let front = kind < 0.5;
+        let sx = select(SPINE_W, FRONT_W, front);
+        // The spine's uv runs from the back board's root to the front's: its region is read mirrored.
+        let across = select(1.0 - uv.x, uv.x, front);
+        let k = select(-sx, sx, front);
+        let t = vec2<f32>(select(SPINE_X, 0.0, front) + across * sx, 1.0 - uv.y);
+        let m = textureSampleGrad(cover_tex, linear_sampler, t, i32(cover_layer + 0.5), vec2<f32>(duvx.x * k, -duvx.y), vec2<f32>(duvy.x * k, -duvy.y));
+        // Clamped to its region (the sampler repeats).
+        foil = m.r * step(0.0, uv.x) * step(uv.x, 1.0);
+    } else if (kind < 0.5) {
         let fw = max(fwv.x, fwv.y) * 0.7 + 1e-4;
         foil = box_cov(uv, vec2<f32>(0.22, 0.765), vec2<f32>(0.86, 0.805), fw);
         foil = max(foil, box_cov(uv, vec2<f32>(0.22, 0.725), vec2<f32>(0.68, 0.745), fw));

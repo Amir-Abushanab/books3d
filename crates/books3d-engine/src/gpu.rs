@@ -62,6 +62,9 @@ pub(crate) struct BookData {
     pub(crate) endpaper: [f32; 4],
     pub(crate) accent: [f32; 4],
     pub(crate) look: [f32; 4],
+    /// x: its cover's layer in the cover store (−1: the made-up foil), y: 1 when it has pages of its
+    /// own (blank paper where no page texture is up, instead of the placeholder art).
+    pub(crate) content: [f32; 4],
 }
 
 /// Books drawn at once (`MAX_BOOKS` in book.wgsl).
@@ -94,8 +97,10 @@ pub(crate) struct LeafSlot {
     pub(crate) curl2: [f32; 4],
     pub(crate) info: [f32; 4],
     pub(crate) info2: [f32; 4],
-    /// Up to the 256-byte offset alignment WebGPU and WebGL 2 both accept (592 → 768).
-    pub(crate) pad: [[f32; 4]; 11],
+    /// The front and back pages' layers in the page store (−1: none).
+    pub(crate) layers: [f32; 4],
+    /// Up to the 256-byte offset alignment WebGPU and WebGL 2 both accept (608 → 768).
+    pub(crate) pad: [[f32; 4]; 10],
 }
 
 const SLOT: u64 = size_of::<LeafSlot>() as u64;
@@ -153,6 +158,8 @@ pub struct Renderer {
     wall: wgpu::Buffer,
     bump: wgpu::TextureView,
     edge: wgpu::TextureView,
+    pages: Store,
+    covers: Store,
     sampler: wgpu::Sampler,
     compare: wgpu::Sampler,
     shadow_size: u32,
@@ -186,6 +193,36 @@ fn upload(device: &wgpu::Device, queue: &wgpu::Queue, image: &Image, format: wgp
     }
     texture.create_view(&Default::default())
 }
+
+/// A 2D array texture the host fills from images (page faces, cover titles): sRGB or not, with mips.
+pub(crate) struct Store {
+    pub(crate) texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+impl Store {
+    /// At least two layers: WebGL 2 makes a one-layer texture a plain 2D one, which an array binding
+    /// can't take.
+    fn new(device: &wgpu::Device, width: u32, height: u32, layers: u32, levels: u32, format: wgpu::TextureFormat) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("store"),
+            size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: layers.max(2) },
+            mip_level_count: levels.max(1),
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            // Images are copied in (`copy_external_image_to_texture`), which needs RENDER_ATTACHMENT too.
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        Self { texture, view }
+    }
+}
+
+/// The page store's format: page images are sRGB, decoded when sampled. Cover titles are masks.
+const PAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+const COVER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 fn shadow_map(device: &wgpu::Device, size: u32) -> wgpu::TextureView {
     device
@@ -258,6 +295,16 @@ impl Renderer {
             ty: wgpu::BindingType::Texture { sample_type, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
             count: None,
         };
+        let array = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+                multisampled: false,
+            },
+            count: None,
+        };
         let globals_size = size_of::<Globals>() as u64;
         let main_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("main"),
@@ -280,6 +327,8 @@ impl Renderer {
                 },
                 texture(6, wgpu::TextureSampleType::Depth),
                 uniform(7, false, BOOKS_SIZE),
+                array(8),
+                array(9),
             ],
         });
         // The shadow pass can't bind the map it draws into: its own layout holds only the uniforms.
@@ -399,6 +448,9 @@ impl Renderer {
         });
         let shadow_view = shadow_map(device, shadow_size);
         let spot_view = shadow_map(device, SPOT_SHADOW_SIZE);
+        // Empty until the host has content to show.
+        let pages = Store::new(device, 1, 1, 2, 1, PAGE_FORMAT);
+        let covers = Store::new(device, 1, 1, 2, 1, COVER_FORMAT);
         // The spot's pass reads its camera from a second copy of the uniforms.
         let spot_globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("spot globals"),
@@ -414,7 +466,8 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 7, resource: books.as_entire_binding() },
             ],
         });
-        let main_group = Self::main_group(device, &main_layout, &globals, &books, &bump, &edge, &sampler, &shadow_view, &compare, &spot_view);
+        let main_group =
+            Self::main_group(device, &main_layout, &globals, &books, [&bump, &edge, &shadow_view, &spot_view, &pages.view, &covers.view], &sampler, &compare);
         let shadow_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &shadow_layout,
@@ -468,6 +521,8 @@ impl Renderer {
             wall,
             bump,
             edge,
+            pages,
+            covers,
             sampler,
             compare,
             shadow_size,
@@ -498,18 +553,17 @@ impl Renderer {
         (slots, group)
     }
 
+    /// `views`: the paper bump, the page edge, the key and spot shadow maps, the page and cover stores.
     fn main_group(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         globals: &wgpu::Buffer,
         books: &wgpu::Buffer,
-        bump: &wgpu::TextureView,
-        edge: &wgpu::TextureView,
+        views: [&wgpu::TextureView; 6],
         sampler: &wgpu::Sampler,
-        shadow: &wgpu::TextureView,
         compare: &wgpu::Sampler,
-        spot: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
+        let [bump, edge, shadow, spot, pages, covers] = views;
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("main"),
             layout,
@@ -522,8 +576,43 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(compare) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(spot) },
                 wgpu::BindGroupEntry { binding: 7, resource: books.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(pages) },
+                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(covers) },
             ],
         })
+    }
+
+    fn rebind(&mut self, device: &wgpu::Device) {
+        self.main_group = Self::main_group(
+            device,
+            &self.main_layout,
+            &self.globals,
+            &self.books,
+            [&self.bump, &self.edge, &self.shadow_view, &self.spot_view, &self.pages.view, &self.covers.view],
+            &self.sampler,
+            &self.compare,
+        );
+    }
+
+    /// Makes a new page store (`layers` page faces of `width` × `height`, `levels` mips, sRGB) or,
+    /// with `cover`, a new cover store (title masks). What the old one held is gone.
+    pub(crate) fn make_store(&mut self, device: &wgpu::Device, cover: bool, width: u32, height: u32, layers: u32, levels: u32) {
+        let store = Store::new(device, width, height, layers, levels, if cover { COVER_FORMAT } else { PAGE_FORMAT });
+        if cover {
+            self.covers = store;
+        } else {
+            self.pages = store;
+        }
+        self.rebind(device);
+    }
+
+    /// The page store, or the cover store, to copy images into.
+    pub(crate) fn store(&self, cover: bool) -> &wgpu::Texture {
+        if cover {
+            &self.covers.texture
+        } else {
+            &self.pages.texture
+        }
     }
 
     /// Whether the target encodes sRGB itself (the shaders then hand it linear values).
@@ -556,18 +645,7 @@ impl Renderer {
         if frame.shadow_size != self.shadow_size {
             self.shadow_size = frame.shadow_size;
             self.shadow_view = shadow_map(device, self.shadow_size);
-            self.main_group = Self::main_group(
-                device,
-                &self.main_layout,
-                &self.globals,
-                &self.books,
-                &self.bump,
-                &self.edge,
-                &self.sampler,
-                &self.shadow_view,
-                &self.compare,
-                &self.spot_view,
-            );
+            self.rebind(device);
         }
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&frame.globals));
         let nb = frame.books.len().min(MAX_BOOKS);

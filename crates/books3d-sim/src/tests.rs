@@ -755,14 +755,17 @@ fn a_far_jump_turns_over_as_one_chunk_at_any_frame_rate() {
 fn a_near_jump_turns_leaf_by_leaf() {
     let mut r = Run::new(120, 10, 60.0);
     assert!(r.book.go_to(13));
+    assert_eq!(r.book.heading(), 13);
     r.frames(2);
     assert!(r.book.chunk().is_none());
     r.settle(10.0);
     assert_eq!(r.book.split(), 13);
-    // A jump asked for while a chunk turns waits for it.
+    // A jump asked for while a chunk turns waits for it; the book says where it is heading.
     assert!(r.book.go_to(40));
     r.frames(10);
+    assert_eq!(r.book.heading(), 40);
     assert!(r.book.go_to(80));
+    assert_eq!(r.book.heading(), 80);
     r.settle(10.0);
     assert_eq!(r.book.split(), 80);
 }
@@ -782,6 +785,8 @@ fn hovering_the_fore_edge_gathers_leaves_and_leaving_lets_them_down() {
     assert_eq!(c.phase, Phase::Gather);
     assert_eq!((c.lo, c.hi), (10, 26));
     assert!(c.lift > 0.9, "{}", c.lift);
+    // Only gathered, it isn't heading anywhere yet.
+    assert_eq!(r.book.heading(), 10);
     // Off the edge for more than 90 ms: it drops back, nothing turns.
     hover_edge(&mut r, None);
     r.settle(5.0);

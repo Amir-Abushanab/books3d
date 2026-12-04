@@ -408,6 +408,17 @@ impl Book {
         self.split
     }
 
+    /// Where the reading index is heading: a turn or jump asked for, or the far side of leaves
+    /// turning together (not a bunch only gathered at the edge); otherwise where it is.
+    pub fn heading(&self) -> usize {
+        let chunk = self.chunk.as_ref().and_then(|c| match c.phase {
+            Phase::Turn => Some(c.to()),
+            Phase::Release { target } if target > 0.5 => Some(c.to()),
+            _ => None,
+        });
+        self.goal.or(self.requested).or(chunk).unwrap_or(self.split)
+    }
+
     /// One leaf's thickness in the stack.
     pub fn leaf_step(&self) -> f32 {
         BLOCK_THICKNESS * self.thickness / self.leaf_count as f32 * self.params.stack_thickness / STACK_FULL

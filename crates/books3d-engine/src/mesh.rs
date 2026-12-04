@@ -42,21 +42,37 @@ fn quad(out: &mut Vec<Vertex>, a: Vertex, b: Vertex, c: Vertex, d: Vertex) {
 }
 
 /// The page shown by a leaf's face: −1 for the endpapers (the first and last leaf). A zine's first
-/// and last leaves are its covers: −2 outside, blank inside.
+/// and last leaves are its covers: −2 the front outside, −3 the back, blank (2) inside. The pages
+/// between count from 3: content page `n` (from 0) is page id `n + 3`.
 pub(crate) fn page_id(leaf: usize, leaves: usize, front: bool, zine: bool) -> f32 {
     if leaf == 0 || leaf + 1 >= leaves {
         if zine {
-            return if (leaf == 0) == front { -2.0 } else { 2.0 };
+            return match (leaf == 0, front) {
+                (true, true) => -2.0,
+                (false, false) => -3.0,
+                _ => 2.0,
+            };
         }
         return -1.0;
     }
     (2 * leaf + if front { 1 } else { 2 }) as f32
 }
 
+/// The content page (from 0) a page id shows, if any.
+pub(crate) fn content_page(id: f32) -> Option<usize> {
+    (id >= 3.0).then(|| id as usize - 3)
+}
+
+/// A page face's two layers in the page store (shown, under; −1 for none), packed into one float.
+fn pack_layers(shown: f32, under: f32) -> f32 {
+    (shown + 1.0) + 4096.0 * (under + 1.0)
+}
+
 /// The page faces of both blocks and of a chunk turning over, for the page shader: the face toward
-/// the reader (or, closed, toward the other half) and the one underneath. The chunk is drawn in
-/// front of the stacks it leaves (a stronger depth bias: factor −1.5, −160 units).
-pub(crate) fn block_faces(book: &Book, out: &mut Vec<Vertex>) {
+/// the reader (or, closed, toward the other half) and the one underneath, with their layers in the
+/// page store (`layer_of` a page id). The chunk is drawn in front of the stacks it leaves (a
+/// stronger depth bias: factor −1.5, −160 units).
+pub(crate) fn block_faces(book: &Book, layer_of: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) {
     let h = PAGE_HEIGHT;
     let leaves = book.leaf_count();
     let zine = book.is_zine();
@@ -74,7 +90,7 @@ pub(crate) fn block_faces(book: &Book, out: &mut Vec<Vertex>) {
             let leaf = if back { b.hi - 1 } else { b.lo };
             let (shown, under) = (page_id(leaf, leaves, !back, zine), page_id(leaf, leaves, back, zine));
             let bleed = if shown < 0.0 { 0.0 } else { 1.0 };
-            let page = [shown, under, if back { 1.0 } else { 0.0 }, 0.0];
+            let page = [shown, under, if back { 1.0 } else { 0.0 }, pack_layers(layer_of(shown), layer_of(under))];
             let s = if back { -1.0 } else { 1.0 };
             let v = |k: usize, up: bool| {
                 let n = left_normal(tangent(prof, k)) * s;
@@ -190,6 +206,20 @@ fn slab(out: &mut Vec<Vertex>, inner: &[Vec2], outer: &[Vec2], hc: f32, kinds: [
     }
 }
 
+/// The spine's rounded back from one board's root (`a`) to the other's, bulging out `bulge`.
+fn spine_curve(a: Vec2, b: Vec2, bulge: f32) -> Vec<Vec2> {
+    let k = Vec2::new(-(bulge + 0.25 * (a - b).length()), 0.0);
+    let p = [a, a + k, b + k, b];
+    (0..=12).map(|i| bezier(p, i as f32 / 12.0)).collect()
+}
+
+/// The spine's outside, across over tall: what a title printed along it has to fit.
+pub(crate) fn spine_aspect(book: &Book) -> f32 {
+    let curve = spine_curve(book.cover(0).outer[0], book.cover(1).outer[0], SPINE_BULGE + BOARD);
+    let across: f32 = curve.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+    across / (PAGE_HEIGHT + 2.0 * BOARD_SQUARE)
+}
+
 /// Both boards and the spine joining them, for the board material (kinds: 0 the front board's
 /// cloth, 4 the back board's, 5 the spine's; 1 the endpaper inside, 2 edges, 3 the spine's inside),
 /// and the endpapers' hinge strips that bridge each board to the block in the gutter.
@@ -205,13 +235,8 @@ pub(crate) fn boards(book: &Book, out: &mut Vec<Vertex>) {
     }
     // The spine: a rounded back behind the block, from one board's root to the other's.
     let (l, r) = (book.cover(0), book.cover(1));
-    let curve = |a: Vec2, b: Vec2, bulge: f32| {
-        let k = Vec2::new(-(bulge + 0.25 * (a - b).length()), 0.0);
-        let p = [a, a + k, b + k, b];
-        (0..=12).map(|i| bezier(p, i as f32 / 12.0)).collect::<Vec<_>>()
-    };
-    let outer = curve(l.outer[0], r.outer[0], SPINE_BULGE + BOARD);
-    let inner = curve(l.inner[0], r.inner[0], SPINE_BULGE);
+    let outer = spine_curve(l.outer[0], r.outer[0], SPINE_BULGE + BOARD);
+    let inner = spine_curve(l.inner[0], r.inner[0], SPINE_BULGE);
     slab(out, &inner, &outer, hc, [3.0, 5.0, 2.0], [false, false], true);
     // The end-folds: each endpaper turns from its board, at the end of the hinge, onto the block.
     let half = book.stack_half();
@@ -228,9 +253,9 @@ pub(crate) fn boards(book: &Book, out: &mut Vec<Vertex>) {
 }
 
 /// A book's whole mesh: page faces, edges, then boards; returns how many of each.
-pub(crate) fn book_mesh(book: &Book, out: &mut Vec<Vertex>) -> [u32; 3] {
+pub(crate) fn book_mesh(book: &Book, layer: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> [u32; 3] {
     let start = out.len();
-    block_faces(book, out);
+    block_faces(book, layer, out);
     let faces = out.len() - start;
     block_edges(book, out);
     let edges = out.len() - start - faces;
@@ -264,4 +289,32 @@ pub(crate) fn wall(center: Vec3, size: f32) -> Vec<Vertex> {
     let mut out = Vec::with_capacity(6);
     quad(&mut out, v(-h, -h), v(h, -h), v(-h, h), v(h, h));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_pages_count_from_the_first_leaf_after_the_endpaper() {
+        // Leaf 1's front is page 1 (content page 0), its back page 2; the endpapers show none.
+        assert_eq!(content_page(page_id(1, 10, true, false)), Some(0));
+        assert_eq!(content_page(page_id(1, 10, false, false)), Some(1));
+        assert_eq!(content_page(page_id(8, 10, false, false)), Some(15));
+        assert_eq!(content_page(page_id(0, 10, false, false)), None);
+        assert_eq!(content_page(page_id(9, 10, true, false)), None);
+        // A zine's covers: the front outside, the back outside, blank inside.
+        assert_eq!(page_id(0, 10, true, true), -2.0);
+        assert_eq!(page_id(9, 10, false, true), -3.0);
+        assert_eq!(content_page(page_id(0, 10, false, true)), None);
+    }
+
+    #[test]
+    fn packed_layers_unpack_as_the_shader_does() {
+        for (shown, under) in [(-1.0, -1.0), (0.0, 11.0), (255.0, -1.0), (-1.0, 3.0)] {
+            let w: f32 = pack_layers(shown, under);
+            let back = (w / 4096.0).floor();
+            assert_eq!((w - 4096.0 * back - 1.0, back - 1.0), (shown, under));
+        }
+    }
 }

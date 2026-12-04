@@ -301,12 +301,22 @@ struct Slot {
     rot: Mat4,
     /// Its mesh while at rest, built once.
     mesh: Option<(Vec<Vertex>, [u32; 3])>,
+    /// Whether it has pages of its own (else the placeholder art), each content page's layer in the
+    /// page store (−1: blank paper until it is up), and its cover's layer in the cover store.
+    content: bool,
+    layers: Vec<i32>,
+    cover: i32,
 }
 
 impl Slot {
     fn new(design: Design, params: Params, reduced: bool, pull: f32) -> Self {
         let book = Stage::make_book(&design, design.page, params, reduced);
-        Self { book, design, pull, pull_vel: 0.0, model: Mat4::IDENTITY, rot: Mat4::IDENTITY, mesh: None }
+        Self { book, design, pull, pull_vel: 0.0, model: Mat4::IDENTITY, rot: Mat4::IDENTITY, mesh: None, content: false, layers: Vec::new(), cover: -1 }
+    }
+
+    /// The layer a page id is drawn from (−1: none).
+    fn layer(&self, id: f32) -> f32 {
+        mesh::content_page(id).and_then(|p| self.layers.get(p)).map_or(-1.0, |l| *l as f32)
     }
 }
 
@@ -482,6 +492,89 @@ impl Stage {
 
     pub fn books(&self) -> usize {
         self.slots.len()
+    }
+
+    /// Book `i`'s content: whether it has pages of its own (each blank paper until its texture is up,
+    /// instead of the placeholder art), and the layer of the cover store holding its title (−1: the
+    /// made-up foil).
+    pub fn set_content(&mut self, i: usize, content: bool, cover: i32) {
+        if let Some(s) = self.slots.get_mut(i) {
+            s.content = content;
+            s.cover = cover;
+            s.mesh = None;
+            if !content {
+                s.layers.clear();
+            }
+            self.fixed_dirty = true;
+        }
+    }
+
+    /// Draws content page `page` (from 0: the first leaf's front after the endpaper) of book `i` from
+    /// layer `layer` of the page store, or (−1) as blank paper.
+    pub fn set_page_layer(&mut self, i: usize, page: usize, layer: i32) {
+        let Some(s) = self.slots.get_mut(i) else { return };
+        if page >= s.layers.len() {
+            if layer < 0 {
+                return;
+            }
+            s.layers.resize(page + 1, -1);
+        }
+        s.layers[page] = layer;
+    }
+
+    /// Makes a new page store (`cover` false: `layers` page faces of `width` × `height` with
+    /// `levels` mips, sRGB) or cover store (title masks). Every book's pages (or covers) are
+    /// unmapped: the host copies images into the new one (`store`) and maps them again.
+    pub fn make_store(&mut self, device: &wgpu::Device, cover: bool, width: u32, height: u32, layers: u32, levels: u32) {
+        self.renderer.make_store(device, cover, width, height, layers, levels);
+        for s in &mut self.slots {
+            if cover {
+                s.cover = -1;
+            } else {
+                s.layers.clear();
+            }
+        }
+    }
+
+    /// The page store, or the cover store, for the host to copy images into.
+    pub fn store(&self, cover: bool) -> &wgpu::Texture {
+        self.renderer.store(cover)
+    }
+
+    /// The content pages (from 0) of the book in hand drawn this frame: the live leaves' faces and
+    /// the top and bottom faces of the blocks (and of leaves turning together).
+    pub fn pages_drawn(&self) -> Vec<u32> {
+        let book = self.book();
+        let (leaves, zine) = (book.leaf_count(), book.is_zine());
+        let mut out = Vec::new();
+        let mut add = |leaf: usize| {
+            for front in [true, false] {
+                if let Some(p) = mesh::content_page(mesh::page_id(leaf, leaves, front, zine)) {
+                    out.push(p as u32);
+                }
+            }
+        };
+        if book.leaves_shown() {
+            book.live().iter().filter(|l| l.visible()).for_each(|l| add(l.leaf));
+        }
+        for side in 0..3 {
+            let b = book.block(side);
+            if b.hi > b.lo {
+                add(b.lo);
+                add(b.hi - 1);
+            }
+        }
+        out
+    }
+
+    /// Where the book in hand's reading index is heading (a turn or jump on its way), or where it is.
+    pub fn heading(&self) -> usize {
+        self.book().heading()
+    }
+
+    /// Book `i`'s spine, across over tall (for fitting a title along it).
+    pub fn spine_aspect(&self, i: usize) -> f32 {
+        self.slots.get(i).map_or(0.15, |s| mesh::spine_aspect(&s.book))
     }
 
     /// Rebuilds the book in hand for a new design, at the page it was at when that page still
@@ -1198,6 +1291,7 @@ impl Stage {
             }
             let front = mesh::page_id(l.leaf, leaves, true, book.is_zine());
             let back = mesh::page_id(l.leaf, leaves, false, book.is_zine());
+            let slot = &self.slots[self.active];
             let cu = l.curl_uniforms;
             out.push(gpu::LeafSlot {
                 nodes,
@@ -1205,7 +1299,8 @@ impl Stage {
                 curl2: [cu.pivot_u, cu.pivot_v, cu.stretch, cu.lift_sign],
                 info: [front, back, (l.render_angle / PI).clamp(0.0, 1.0), d],
                 info2: [if front < 0.0 { 0.0 } else { 1.0 }, if back < 0.0 { 0.0 } else { 1.0 }, gpu_index as f32, 0.0],
-                pad: [[0.0; 4]; 11],
+                layers: [slot.layer(front), slot.layer(back), 0.0, 0.0],
+                pad: [[0.0; 4]; 10],
             });
         }
         out
@@ -1237,6 +1332,7 @@ impl Stage {
                 accent: rgb(s.design.accent),
                 // A zine's pages take their colour raw.
                 look: [1.0, 1.0, if s.design.zine { 1.0 } else { 0.0 }, 0.0],
+                content: [s.cover as f32, if s.content { 1.0 } else { 0.0 }, 0.0, 0.0],
             })
             .collect();
         // The books at rest: their meshes, built once, go up only when the set changes.
@@ -1247,9 +1343,10 @@ impl Stage {
             self.fixed_draws.clear();
             for i in drawn.filter(|i| *i != self.active) {
                 let slot = &mut self.slots[i];
+                // Books at rest are shut: their pages are drawn without textures.
                 let (mesh, counts) = slot.mesh.get_or_insert_with(|| {
                     let mut m = Vec::new();
-                    let counts = mesh::book_mesh(&slot.book, &mut m);
+                    let counts = mesh::book_mesh(&slot.book, &|_| -1.0, &mut m);
                     (m, counts)
                 });
                 mesh::append(&mut fixed_mesh, mesh, *counts, i - first, true, &mut self.fixed_draws);
@@ -1258,7 +1355,8 @@ impl Stage {
         }
         // The book in hand, this frame.
         let mut own = Vec::with_capacity(8192);
-        let counts = mesh::book_mesh(self.book(), &mut own);
+        let slot = &self.slots[self.active];
+        let counts = mesh::book_mesh(&slot.book, &|id| slot.layer(id), &mut own);
         let mut draws = self.fixed_draws.clone();
         let mut meshes = Vec::with_capacity(own.len());
         mesh::append(&mut meshes, &own, counts, self.active - first, false, &mut draws);

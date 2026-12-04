@@ -247,4 +247,56 @@ impl BookView {
     pub fn leaves(&self) -> u32 {
         self.stage.leaf_count() as u32
     }
+
+    /// Where the book's reading index is heading (a turn or jump on its way), or where it is.
+    pub fn heading(&self) -> u32 {
+        self.stage.heading() as u32
+    }
+
+    /// Book `book`'s content: whether it has pages of its own (blank paper until each page's
+    /// texture is up, instead of the placeholder art), and its cover's layer in the cover store (−1:
+    /// the made-up foil).
+    pub fn set_content(&mut self, book: u32, content: bool, cover: i32) {
+        self.stage.set_content(book as usize, content, cover);
+    }
+
+    /// Makes a new page store (`layers` pages of `width` × `height` with `levels` mips) or, with
+    /// `cover`, cover store. Whatever was mapped from the old one is unmapped.
+    pub fn make_store(&mut self, cover: bool, width: u32, height: u32, layers: u32, levels: u32) {
+        self.stage.make_store(&self.device, cover, width, height, layers, levels);
+    }
+
+    /// Copies `canvas` (the size of that mip level) into mip `level` of layer `layer` of the page
+    /// store or, with `cover`, the cover store. The canvas must not be tainted.
+    pub fn upload(&mut self, cover: bool, layer: u32, level: u32, canvas: web_sys::HtmlCanvasElement) {
+        let size = wgpu::Extent3d { width: canvas.width(), height: canvas.height(), depth_or_array_layers: 1 };
+        self.queue.copy_external_image_to_texture(
+            &wgpu::CopyExternalImageSourceInfo { source: wgpu::ExternalImageSource::HTMLCanvasElement(canvas), origin: wgpu::Origin2d::ZERO, flip_y: false },
+            wgpu::CopyExternalImageDestInfo {
+                texture: self.stage.store(cover),
+                mip_level: level,
+                origin: wgpu::Origin3d { x: 0, y: 0, z: layer },
+                aspect: wgpu::TextureAspect::All,
+                color_space: wgpu::PredefinedColorSpace::Srgb,
+                premultiplied_alpha: false,
+            },
+            size,
+        );
+    }
+
+    /// Draws content page `page` (from 0) of book `book` from layer `layer` of the page store, or
+    /// (−1) as blank paper.
+    pub fn set_page_layer(&mut self, book: u32, page: u32, layer: i32) {
+        self.stage.set_page_layer(book as usize, page as usize, layer);
+    }
+
+    /// The content pages (from 0) of the book in hand drawn this frame.
+    pub fn pages_drawn(&self) -> Vec<u32> {
+        self.stage.pages_drawn()
+    }
+
+    /// Book `book`'s spine, across over tall.
+    pub fn spine_aspect(&self, book: u32) -> f32 {
+        self.stage.spine_aspect(book as usize)
+    }
 }
