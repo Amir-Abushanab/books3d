@@ -1,0 +1,239 @@
+/**
+ * Pages and covers drawn into images for the 3D book. A page is its HTML in an SVG `<foreignObject>`
+ * (with the page stylesheet inlined, fonts and images embedded as data URLs, since an SVG image
+ * reaches nothing outside itself), decoded as an image from a data URL (which leaves the canvas
+ * untainted in Chrome, Safari and Firefox) and drawn onto canvases, one per mip level. A cover is
+ * its title and author lettered with the 2D canvas into a mask the board's foil is stamped from.
+ */
+
+import type { Content, PageFont } from "./content.ts";
+import { pageBox, pageCss, pageMarkup, SERIF, type PageBox } from "./page.ts";
+
+/** Fetches `url` as a data URL, once. */
+const fetched = new Map<string, Promise<string>>();
+function dataUrl(url: string): Promise<string> {
+  let p = fetched.get(url);
+  if (!p) {
+    p = fetch(url)
+      .then((r) => {
+        if (!r.ok) throw new Error(`${r.status} ${url}`);
+        return r.blob();
+      })
+      .then(
+        (blob) =>
+          new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(reader.error ?? new Error("unreadable"));
+            reader.readAsDataURL(blob);
+          }),
+      );
+    fetched.set(url, p);
+  }
+  return p;
+}
+
+/** `@font-face` rules embedding `fonts`, which are also added to the document (for the page text and the paginator). */
+async function fontRules(fonts: PageFont[]): Promise<string> {
+  const rules = await Promise.all(
+    fonts.map(async (f) => {
+      try {
+        const url = await dataUrl(new URL(f.url, document.baseURI).href);
+        const face = new FontFace(f.family, `url(${url})`, { weight: f.weight ?? "normal", style: f.style ?? "normal" });
+        document.fonts.add(await face.load());
+        return `@font-face { font-family: ${JSON.stringify(f.family)}; src: url(${url}); font-weight: ${f.weight ?? "normal"}; font-style: ${f.style ?? "normal"}; }`;
+      } catch (e) {
+        console.warn(`books3d: font ${f.family} could not be embedded`, e);
+        return "";
+      }
+    }),
+  );
+  return rules.join("\n");
+}
+
+/** Replaces each image's source with a data URL (an SVG image can't load anything); drops what can't be fetched. */
+async function embedImages(root: Element): Promise<void> {
+  await Promise.all(
+    [...root.querySelectorAll("img")].map(async (img) => {
+      img.removeAttribute("srcset");
+      img.removeAttribute("loading");
+      const src = img.getAttribute("src");
+      if (!src || src.startsWith("data:")) return;
+      try {
+        img.setAttribute("src", await dataUrl(new URL(src, document.baseURI).href));
+      } catch {
+        img.removeAttribute("src");
+      }
+    }),
+  );
+}
+
+/** A book's pages as images: `ink` is the text colour. */
+export class PageRaster {
+  readonly box: PageBox;
+  private readonly css: Promise<string>;
+  private warned = false;
+
+  constructor(
+    private readonly content: Content,
+    ink: string,
+  ) {
+    this.box = pageBox(content.pageSize);
+    const css = pageCss(this.box, ink, content.pageStyle);
+    this.css = content.fonts.length ? fontRules(content.fonts).then((f) => `${f}\n${css}`) : Promise.resolve(css);
+  }
+
+  /** Page `n` (from 1) as a decoded image `width` × `height` pixels, or null if it is blank or fails. */
+  async image(n: number, width: number, height: number): Promise<HTMLImageElement | null> {
+    const html = this.content.pages?.[n - 1] ?? "";
+    if (!html.trim()) return null;
+    const { title, author } = this.content;
+    const template = document.createElement("template");
+    template.innerHTML = `<div><style></style>${pageMarkup(html, n, title, author)}</div>`;
+    const root = template.content.firstElementChild;
+    if (!root) return null;
+    const style = root.querySelector("style");
+    if (style) style.textContent = await this.css;
+    await embedImages(root);
+    // Laid out at the page's CSS size and scaled up to the image's by a transform: WebKit doesn't
+    // scale a foreignObject's content by the SVG's viewBox.
+    const k = width / this.box.width;
+    root.setAttribute("style", `transform: scale(${k}); transform-origin: 0 0; width: ${this.box.width}px; height: ${this.box.height}px;`);
+    const svg =
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
+      `<foreignObject x="0" y="0" width="${width}" height="${height}">${new XMLSerializer().serializeToString(root)}</foreignObject></svg>`;
+    const img = new Image(width, height);
+    img.decoding = "async";
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    try {
+      await img.decode();
+      return img;
+    } catch (e) {
+      if (!this.warned) console.warn(`books3d: page ${n} could not be drawn`, e);
+      this.warned = true;
+      return null;
+    }
+  }
+}
+
+/** Canvases for each mip level of a `width` × `height` image, down to 16 pixels across. */
+export function levelCanvases(width: number, height: number): HTMLCanvasElement[] {
+  const out: HTMLCanvasElement[] = [];
+  for (let l = 0; width >> l >= 16; l++) {
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, width >> l);
+    c.height = Math.max(1, height >> l);
+    out.push(c);
+  }
+  return out;
+}
+
+/** Draws `image` into the first canvas over `background`, then each smaller level from the one before. */
+export function drawLevels(image: CanvasImageSource, levels: HTMLCanvasElement[], background: string): void {
+  let prev: HTMLCanvasElement | undefined;
+  for (const c of levels) {
+    const g = c.getContext("2d");
+    if (!g) return;
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = "high";
+    if (!prev) {
+      g.fillStyle = background;
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(image, 0, 0, c.width, c.height);
+    } else {
+      g.drawImage(prev, 0, 0, c.width, c.height);
+    }
+    prev = c;
+  }
+}
+
+/** A layer of the cover store, its regions (book.wgsl's FRONT_W, SPINE_X, SPINE_W). */
+export const COVER_SIZE = 512;
+const FRONT = 0.65625 * COVER_SIZE;
+const SPINE_X = 0.75 * COVER_SIZE;
+const SPINE_W = 0.25 * COVER_SIZE;
+
+/** Words in lines no wider than `max` at the context's font. */
+function wrap(g: CanvasRenderingContext2D, text: string, max: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && g.measureText(next).width > max) {
+      lines.push(line);
+      line = word;
+    } else line = next;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+/** The largest size from `start` down at which `text` fits `max` wide in at most `rows` lines. */
+function fit(
+  g: CanvasRenderingContext2D,
+  text: string,
+  start: number,
+  max: number,
+  rows: number,
+  font: (px: number) => string,
+): { px: number; lines: string[] } {
+  for (let px = start; ; px *= 0.92) {
+    g.font = font(px);
+    const lines = wrap(g, text, max);
+    if (px < 6 || (lines.length <= rows && lines.every((l) => g.measureText(l).width <= max))) return { px, lines };
+  }
+}
+
+/**
+ * A cover's foil mask (white on black, in red): on the left the front board, the title in spaced
+ * capitals in its upper third over a rule and the author toward the foot; on the right the spine,
+ * the title running down it from the head (letters' tops toward the front board) and the author at
+ * the foot. `spineAspect` is the spine's width over its height, so the letters aren't stretched.
+ */
+export function drawCover(c: HTMLCanvasElement, title: string, author: string, spineAspect: number): void {
+  const g = c.getContext("2d");
+  if (!g) return;
+  const S = COVER_SIZE;
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = "#fff";
+  g.strokeStyle = "#fff";
+  g.textAlign = "center";
+  g.textBaseline = "alphabetic";
+  const spaced = (px: number, weight = "600") => `${weight} ${px}px ${SERIF}`;
+  if ("letterSpacing" in g) g.letterSpacing = "0.08em";
+  // The front board.
+  const t = fit(g, title.toUpperCase(), S * 0.075, FRONT * 0.72, 4, (px) => spaced(px));
+  const lead = t.px * 1.25;
+  let y = S * 0.25;
+  for (const line of t.lines) {
+    g.fillText(line, FRONT / 2, y);
+    y += lead;
+  }
+  g.lineWidth = Math.max(1.5, S * 0.004);
+  g.beginPath();
+  g.moveTo(FRONT * 0.4, y - lead * 0.35);
+  g.lineTo(FRONT * 0.6, y - lead * 0.35);
+  g.stroke();
+  if (author) {
+    const a = fit(g, author.toUpperCase(), S * 0.032, FRONT * 0.72, 2, (px) => spaced(px, "500"));
+    a.lines.forEach((line, i) => g.fillText(line, FRONT / 2, S * 0.82 + i * a.px * 1.3));
+  }
+  // The spine, drawn in its own proportions and squeezed into its region.
+  const across = Math.max(8, spineAspect * S);
+  g.save();
+  g.translate(SPINE_X, 0);
+  g.scale(SPINE_W / across, 1);
+  g.translate(across / 2, 0);
+  g.rotate(Math.PI / 2);
+  g.textBaseline = "middle";
+  const room = author ? 0.62 : 0.8;
+  const st = fit(g, title.toUpperCase(), across * 0.42, S * room, 1, (px) => spaced(px));
+  g.fillText(st.lines[0] ?? "", S * (author ? 0.38 : 0.5), 0);
+  if (author) {
+    const surname = author.split(/\s+/).pop() ?? author;
+    const sa = fit(g, surname.toUpperCase(), across * 0.3, S * 0.2, 1, (px) => spaced(px, "500"));
+    g.fillText(sa.lines[0] ?? "", S * 0.86, 0);
+  }
+  g.restore();
+}

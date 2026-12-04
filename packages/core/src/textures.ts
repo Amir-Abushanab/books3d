@@ -1,0 +1,210 @@
+/**
+ * The page images the engine draws, kept in its page store: a texture array of a dozen layers, the
+ * book in hand's pages that can be seen now or next (the open spread, the faces under it, the
+ * engine's live leaves and the blocks' top faces, the spreads a turn either way, and wherever a
+ * jump is heading), least recently wanted out first. Pages are drawn one at a time, the decode off
+ * the main thread and the copy into the texture just after a frame, so turning never waits on them;
+ * until a page is up it is blank paper, never the page that layer held before. Covers' titles go
+ * into the cover store once, at the start.
+ */
+
+import type { BookView } from "../wasm/pkg/books3d_web.js";
+import type { Content } from "./content.ts";
+import { PAGE_ASPECT } from "./page.ts";
+import { COVER_SIZE, drawCover, drawLevels, levelCanvases, PageRaster } from "./raster.ts";
+
+/** Layers in the page store: the spread and its show-through, a turn either way, and the rest of what the engine draws. */
+const LAYERS = 12;
+/** A page image's width bounds (pixels): WebGL 2 allows 2048, and 1024 already matches a page across most of a 2× screen. */
+const MIN_WIDTH = 384;
+const MAX_WIDTH = 1024;
+
+export interface PageHost {
+  readonly view: BookView;
+  readonly canvas: HTMLCanvasElement;
+  /** Read mode zooms one page to the screen's width. */
+  readonly readMode: boolean;
+  /** Whether frames are running. */
+  busy(): boolean;
+  wake(): void;
+}
+
+/** Resolves just after the next frame has run (or at once when none are running). */
+function afterFrame(busy: boolean): Promise<void> {
+  return new Promise((resolve) => {
+    if (!busy) resolve();
+    else requestAnimationFrame(() => setTimeout(resolve, 0));
+  });
+}
+
+/** The pages around reading index `s`, nearest first: the spread, the faces under it, then a turn forward and back. */
+function around(s: number): number[] {
+  return [2 * s - 2, 2 * s - 1, 2 * s - 3, 2 * s, 2 * s + 1, 2 * s - 4, 2 * s + 2, 2 * s - 5];
+}
+
+export class PageTextures {
+  private book = -1;
+  private content: Content | null = null;
+  private ink = "";
+  private raster: PageRaster | null = null;
+  /** The store's page size, and canvases for its mip levels. */
+  private size = { width: 0, height: 0 };
+  private levels: HTMLCanvasElement[] = [];
+  /** The page each layer holds (0: none), when each was last wanted, and which page is in which layer. */
+  private holds: number[] = Array.from({ length: LAYERS }, () => 0);
+  private stamps: number[] = Array.from({ length: LAYERS }, () => 0);
+  private stamp = 0;
+  private placed = new Map<number, number>();
+  /** Pages with nothing to draw. */
+  private blank = new Set<number>();
+  private wanted: number[] = [];
+  private running = false;
+  /** Bumped whenever what's in the store stops counting (a new book or content, a new store). */
+  private gen = 0;
+  private destroyed = false;
+
+  constructor(private readonly host: PageHost) {}
+
+  /** The book in hand (`book`) and what it says, its text in `ink`. */
+  setBook(book: number, content: Content, ink: string): void {
+    if (book === this.book && content === this.content && ink === this.ink) return;
+    this.forget();
+    this.book = book;
+    this.content = content;
+    this.ink = ink;
+    this.raster = content.pages ? new PageRaster(content, ink) : null;
+    this.update();
+  }
+
+  /** Unmaps every page of the book in hand and empties the store's bookkeeping. */
+  private forget(): void {
+    if (this.book >= 0) for (const n of this.placed.keys()) this.host.view.set_page_layer(this.book, n - 1, -1);
+    this.placed.clear();
+    this.holds.fill(0);
+    this.blank.clear();
+    this.gen++;
+  }
+
+  /** A page image's size for the canvas now: about a page's width on screen in device pixels. */
+  private wantedWidth(): number {
+    const { width, height } = this.host.canvas;
+    const px = this.host.readMode ? width : Math.min(width * 0.36, (height * 0.62) / PAGE_ASPECT);
+    return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.ceil(px / 64) * 64));
+  }
+
+  /** Makes the store the first time pages are wanted, and again, larger, when the canvas has grown a lot. */
+  private ensureStore(): void {
+    const width = this.wantedWidth();
+    if (this.size.width && width <= this.size.width * 1.3) return;
+    this.size = { width, height: Math.round(width * PAGE_ASPECT) };
+    this.levels = levelCanvases(this.size.width, this.size.height);
+    // The engine unmaps everything when it makes a new store.
+    this.host.view.make_store(false, this.size.width, this.size.height, LAYERS, this.levels.length);
+    this.placed.clear();
+    this.holds.fill(0);
+    this.gen++;
+  }
+
+  /** Works out which pages are wanted now (after the engine has moved) and starts drawing those missing. */
+  update(): void {
+    const pages = this.content?.pages;
+    if (this.destroyed || !pages || this.book < 0) return;
+    this.ensureStore();
+    const view = this.host.view;
+    const split = view.opened();
+    const heading = view.heading();
+    const near = around(heading);
+    const here = around(split);
+    const drawn = [...view.pages_drawn()].map((p) => p + 1);
+    const order = [...near.slice(0, 4), ...here.slice(0, 4), ...drawn, ...near.slice(4), ...here.slice(4)];
+    const wanted: number[] = [];
+    for (const n of order) {
+      if (n < 1 || n > pages.length || wanted.includes(n) || this.blank.has(n) || !pages[n - 1]?.trim()) continue;
+      wanted.push(n);
+      if (wanted.length === LAYERS) break;
+    }
+    this.wanted = wanted;
+    this.stamp++;
+    for (const n of wanted) {
+      const layer = this.placed.get(n);
+      if (layer != null) this.stamps[layer] = this.stamp;
+    }
+    void this.run();
+  }
+
+  /** The next page to draw, and the layer it goes in (free, or the one least recently wanted that isn't wanted now). */
+  private next(): { n: number; layer: number } | null {
+    const n = this.wanted.find((p) => !this.placed.has(p) && !this.holds.includes(p));
+    if (n == null) return null;
+    let layer = this.holds.indexOf(0);
+    if (layer < 0) {
+      let oldest = Infinity;
+      this.holds.forEach((p, i) => {
+        if (!this.wanted.includes(p) && this.stamps[i] < oldest) {
+          oldest = this.stamps[i];
+          layer = i;
+        }
+      });
+    }
+    return layer < 0 ? null : { n, layer };
+  }
+
+  private async run(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    try {
+      for (let job = this.next(); job && !this.destroyed; job = this.next()) {
+        const { n, layer } = job;
+        const gen = this.gen;
+        // The layer's old page goes back to blank paper before anything else is put there.
+        const old = this.holds[layer];
+        if (old) {
+          this.host.view.set_page_layer(this.book, old - 1, -1);
+          this.placed.delete(old);
+        }
+        this.holds[layer] = n;
+        const image = await this.raster?.image(n, this.size.width, this.size.height);
+        if (this.destroyed || gen !== this.gen) continue;
+        if (!image) {
+          this.holds[layer] = 0;
+          this.blank.add(n);
+          continue;
+        }
+        await afterFrame(this.host.busy());
+        if (this.destroyed || gen !== this.gen) continue;
+        drawLevels(image, this.levels, "#fff");
+        this.levels.forEach((c, level) => this.host.view.upload(false, layer, level, c));
+        this.host.view.set_page_layer(this.book, n - 1, layer);
+        this.placed.set(n, layer);
+        this.stamps[layer] = this.stamp;
+        this.host.wake();
+      }
+    } finally {
+      this.running = false;
+    }
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+  }
+}
+
+/**
+ * Letters every titled book's cover into the cover store, one layer each, and tells the engine
+ * which books have pages of their own.
+ */
+export function letterCovers(view: BookView, contents: readonly Content[]): void {
+  const titled = contents.flatMap((c, i) => (c.title ? [i] : []));
+  if (titled.length) {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = COVER_SIZE;
+    const levels = levelCanvases(COVER_SIZE, COVER_SIZE);
+    view.make_store(true, COVER_SIZE, COVER_SIZE, titled.length, levels.length);
+    titled.forEach((i, layer) => {
+      drawCover(canvas, contents[i].title, contents[i].author, view.spine_aspect(i));
+      drawLevels(canvas, levels, "#000");
+      levels.forEach((c, level) => view.upload(true, layer, level, c));
+    });
+  }
+  contents.forEach((c, i) => view.set_content(i, c.pages != null, titled.indexOf(i)));
+}

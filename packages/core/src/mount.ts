@@ -1,4 +1,7 @@
 import type { BookView } from "../wasm/pkg/books3d_web.js";
+import { Announcer, focusRing, label, Mirror, type Books, type ReadState } from "./a11y.ts";
+import type { Content } from "./content.ts";
+import { letterCovers, PageTextures } from "./textures.ts";
 
 export type Backend = "webgpu" | "webgl";
 
@@ -36,6 +39,9 @@ function freshCanvas(old: HTMLCanvasElement): HTMLCanvasElement {
 export interface MountOptions {
   /** One design, or several one after another for a shelf. */
   designs: Float32Array;
+  /** What each book says, and its ink colour (CSS). */
+  contents: Content[];
+  inks: string[];
   params: Float32Array;
   shelf: boolean;
   selected: number;
@@ -43,8 +49,6 @@ export interface MountOptions {
   maxDpr?: number;
   /** Read mode for phones (`auto`: a coarse pointer on a screen under 700 px wide). */
   readMode?: boolean | "auto";
-  /** The canvas's accessible label for the current state. */
-  label: (m: Mounted) => string;
   onPage?: (page: number) => void;
   onOpen?: (open: boolean) => void;
   onSelect?: (index: number) => void;
@@ -64,6 +68,8 @@ export interface Mounted {
   sync(): void;
   /** Read mode on or off. */
   setReadMode(on: boolean): void;
+  /** Book `i`'s content, or its ink colour, changed. */
+  setContent(i: number, content: Content, ink: string): void;
   destroy(): void;
 }
 
@@ -115,34 +121,96 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   // The pointers the engine has taken (two fingers in read mode).
   const held = new Set<number>();
   const phone = () => matchMedia("(pointer: coarse)").matches && innerWidth < 700;
-  view.set_read_mode(o.readMode === "auto" || o.readMode === undefined ? phone() : o.readMode);
+  let readMode = o.readMode === "auto" || o.readMode === undefined ? phone() : o.readMode;
+  view.set_read_mode(readMode);
   let destroyed = false;
   const now = () => performance.now() / 1000;
 
-  const relabel = () => canvas.setAttribute("aria-label", o.label(m));
+  if (backend === "webgl") {
+    // The engine's own texture uploads at start leave WebGL's unpack row length and image height set
+    // (wgpu never resets them), and Firefox then refuses every image copied into a texture array
+    // ("height > UNPACK_IMAGE_HEIGHT"). Run those uploads (one frame), then clear both: only images
+    // are uploaded after.
+    view.render();
+    const gl = canvas.getContext("webgl2");
+    gl?.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+    gl?.pixelStorei(gl.UNPACK_IMAGE_HEIGHT, 0);
+  }
+
+  // Content: covers lettered once, page images drawn for the book in hand as they are wanted.
+  const contents = o.contents;
+  const inks = o.inks;
+  letterCovers(view, contents);
+  const pages = new PageTextures({
+    view,
+    get canvas() {
+      return canvas;
+    },
+    get readMode() {
+      return readMode;
+    },
+    busy: () => frame !== 0,
+    wake,
+  });
+  pages.setBook(selected, contents[selected], inks[selected]);
+
+  // Accessibility: the label, description, live region and the open spread's text beside the canvas.
+  const fields = o.designs.length / Math.max(1, contents.length);
+  const books: Books = {
+    shelf: o.shelf ? contents.length : 0,
+    name: (i) => contents[i]?.title ?? "",
+    leaves: (i) => (i === selected ? view.leaves() : Math.round(o.designs[i * fields] ?? 0)),
+  };
+  const state = (): ReadState => ({ selected, open: isOpen, split: page });
+  const mirror = new Mirror(canvas, o.shelf);
+  const announcer = new Announcer(state());
+  let speaker: ReturnType<typeof setTimeout> | undefined;
+  // The label and the page text follow the book once it settles, with the announcement, so a chunk
+  // turn or a held key doesn't re-read the label on every leaf.
+  const settled = () => {
+    canvas.setAttribute("aria-label", label(state(), books));
+    mirror.show(contents[selected], state(), books.leaves(selected));
+  };
+  const speak = () => {
+    clearTimeout(speaker);
+    if (destroyed) return;
+    const t = performance.now();
+    const due = announcer.due(t, frame === 0 && held.size === 0, books);
+    if (due) {
+      settled();
+      if (due.text) mirror.announce(due.text);
+    } else if (announcer.nextCheck() != null) speaker = setTimeout(speak, Math.max(50, (announcer.nextCheck() ?? t) - t));
+  };
+  const changed = () => {
+    announcer.change(state(), performance.now());
+    speak();
+  };
+
   const sync = () => {
     const s = view.selected();
     if (s !== selected) {
       selected = s;
       page = view.opened();
       isOpen = view.is_open();
-      relabel();
+      pages.setBook(selected, contents[selected], inks[selected]);
+      changed();
       o.onSelect?.(s);
     }
     const p = view.opened();
     if (p !== page) {
       page = p;
-      relabel();
+      changed();
       o.onPage?.(p);
     }
     const open = view.is_open();
     if (open !== isOpen) {
       isOpen = open;
-      relabel();
+      changed();
       // Closed, a vertical swipe still scrolls the page; open, the book takes every gesture.
       canvas.style.touchAction = open ? "none" : "pan-y";
       o.onOpen?.(open);
     }
+    pages.update();
   };
   const tick = () => {
     frame = 0;
@@ -155,6 +223,8 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     sync();
     if (moving || held.size > 0) frame = requestAnimationFrame(tick);
     else {
+      // At rest: a settled turn is announced now.
+      speak();
       // Idle: sleep, unless the engine will start moving on its own (a book left upside down rights itself).
       const w = view.wakes_in(now());
       clearTimeout(sleeper);
@@ -225,7 +295,8 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
 
   canvas.tabIndex = 0;
   canvas.setAttribute("role", "img");
-  canvas.setAttribute("aria-roledescription", o.shelf ? "bookshelf" : "book");
+  canvas.dataset.books3d = "";
+  focusRing();
   canvas.style.touchAction = isOpen ? "none" : "pan-y";
   canvas.addEventListener("pointerdown", onDown);
   canvas.addEventListener("pointermove", onMove);
@@ -259,13 +330,27 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     wake,
     sync,
     setReadMode(on: boolean) {
+      readMode = on;
       view.set_read_mode(on);
+      pages.update();
+      wake();
+    },
+    setContent(i, content, ink) {
+      contents[i] = content;
+      inks[i] = ink;
+      letterCovers(view, contents);
+      if (i === selected) pages.setBook(i, content, ink);
+      settled();
       wake();
     },
     destroy() {
       destroyed = true;
       cancelAnimationFrame(frame);
       clearTimeout(sleeper);
+      clearTimeout(speaker);
+      pages.destroy();
+      mirror.destroy(canvas);
+      delete canvas.dataset.books3d;
       resize.disconnect();
       reduced.removeEventListener("change", onReduced);
       canvas.removeEventListener("pointerdown", onDown);
@@ -278,7 +363,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       view.free();
     },
   };
-  relabel();
+  settled();
   wake();
   return m;
 }

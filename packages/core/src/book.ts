@@ -1,9 +1,20 @@
+import { leavesFor, resolveContent, type BookContent, type Content } from "./content.ts";
 import { DEFAULT_DESIGN, DEFAULT_PARAMS, designArray, paramsArray, type Design, type Params } from "./model.ts";
 import { mount, type Backend } from "./mount.ts";
 
 export type { Backend } from "./mount.ts";
 
-export interface BookOptions {
+/** A design whose leaf count holds the content's pages when it gives pages and the design no count. */
+export function contentDesign(c: Content, d: Partial<Design> = {}): Design {
+  const fit = c.pages && d.leaves == null ? { leaves: leavesFor(c.pages.length) } : {};
+  return { ...DEFAULT_DESIGN, ...d, ...fit };
+}
+
+/**
+ * A book's options: its content (`title`, `author`, `pages`, see `BookContent`), its look and its
+ * feel. With `pages` and no `design.leaves`, the book has as many leaves as the pages need.
+ */
+export interface BookOptions extends BookContent {
   design?: Partial<Design>;
   params?: Partial<Params>;
   /** Which build to run. `auto` (the default) takes WebGPU when the browser has a usable adapter. */
@@ -39,6 +50,8 @@ export interface Book {
   /** Read mode on or off. */
   setReadMode(on: boolean): void;
   setDesign(d: Partial<Design>): void;
+  /** New content. With `pages`, the book takes as many leaves as they need. */
+  setContent(c: BookContent): void;
   destroy(): void;
 }
 
@@ -49,20 +62,19 @@ export interface Book {
  * and closes with Escape.
  */
 export async function createBook(canvas: HTMLCanvasElement, options: BookOptions = {}): Promise<Book> {
-  let design: Design = { ...DEFAULT_DESIGN, ...options.design };
+  let content = resolveContent(options);
+  let design = contentDesign(content, options.design);
   let params: Params = { ...DEFAULT_PARAMS, ...options.params };
   const m = await mount(canvas, {
     designs: designArray(design),
+    contents: [content],
+    inks: [design.ink],
     params: paramsArray(params),
     shelf: false,
     selected: 0,
     backend: options.backend,
     maxDpr: options.maxDpr,
     readMode: options.readMode,
-    label: (s) =>
-      s.isOpen
-        ? `Book, open at leaf ${s.page} of ${design.leaves}. Drag a page or use the arrow keys to turn; Escape closes it.`
-        : `Book, closed. Drag to turn it over; click or press Enter to open it.`,
     onPage: options.onPage,
     onOpen: options.onOpen,
   });
@@ -94,8 +106,15 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
       act(() => m.view.set_params(paramsArray(params)));
     },
     setDesign(d) {
+      const ink = design.ink;
       design = { ...design, ...d };
       act(() => m.view.set_design(designArray(design)));
+      if (design.ink !== ink) m.setContent(0, content, design.ink);
+    },
+    setContent(c) {
+      content = resolveContent(c);
+      if (content.pages) book.setDesign({ leaves: leavesFor(content.pages.length) });
+      m.setContent(0, content, design.ink);
     },
     setReadMode: (on) => m.setReadMode(on),
     destroy: () => m.destroy(),

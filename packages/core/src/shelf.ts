@@ -1,9 +1,14 @@
-import { DEFAULT_DESIGN, DEFAULT_PARAMS, designArray, paramsArray, type Design, type Params } from "./model.ts";
+import { contentDesign } from "./book.ts";
+import { resolveContent, type BookContent } from "./content.ts";
+import { DEFAULT_PARAMS, designArray, paramsArray, type Design, type Params } from "./model.ts";
 import { mount, type Backend } from "./mount.ts";
+
+/** A book on the shelf: its look, and its content (`title`, `author`, `pages`). */
+export type ShelfBook = Partial<Design> & BookContent;
 
 export interface ShelfOptions {
   /** The books on the shelf, left to right. */
-  books: Partial<Design>[];
+  books: ShelfBook[];
   /** The one in hand at the start (default 0). */
   selected?: number;
   params?: Partial<Params>;
@@ -54,22 +59,22 @@ export interface Shelf {
  * take that book; turn the one in hand by dragging it, and click it to open it.
  */
 export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptions): Promise<Shelf> {
-  const designs = (options.books.length ? options.books : [{}]).map((d) => ({ ...DEFAULT_DESIGN, ...d, open: false }) as Design);
+  const books: ShelfBook[] = options.books.length ? options.books : [{}];
+  const contents = books.map(resolveContent);
+  const designs = books.map((b, i) => ({ ...contentDesign(contents[i], designOf(b)), open: false }));
   let params: Params = { ...DEFAULT_PARAMS, ...options.params };
   const all = new Float32Array(designs.length * designArray({}).length);
   designs.forEach((d, i) => all.set(designArray(d), i * designArray({}).length));
   const m = await mount(canvas, {
     designs: all,
+    contents,
+    inks: designs.map((d) => d.ink),
     params: paramsArray(params),
     shelf: true,
     selected: options.selected ?? 0,
     backend: options.backend,
     maxDpr: options.maxDpr,
     readMode: options.readMode,
-    label: (s) =>
-      s.isOpen
-        ? `Book ${s.selected + 1} of ${designs.length}, open at leaf ${s.page}. Escape closes it.`
-        : `Bookshelf: book ${s.selected + 1} of ${designs.length} in hand. Arrow keys step along the shelf; Enter opens the book.`,
     onPage: options.onPage,
     onOpen: options.onOpen,
     onSelect: options.onSelect,
@@ -112,4 +117,10 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
     destroy: () => m.destroy(),
   };
   return shelf;
+}
+
+/** A shelf book's design fields (its content fields left out). */
+function designOf(b: ShelfBook): Partial<Design> {
+  const { title: _t, author: _a, pages: _p, pageStyle: _s, pageSize: _z, fonts: _f, ...design } = b;
+  return design;
 }
