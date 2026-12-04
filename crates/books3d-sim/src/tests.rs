@@ -1045,7 +1045,7 @@ fn reading_on_a_phone_pushes_from_the_page_in_view() {
 /// A zine of `leaves`, open at `split`.
 fn zine(leaves: usize, split: usize) -> Run {
     let mut r = Run::new(leaves, split, 60.0);
-    r.book.set_zine(true);
+    r.book.set_zine(Some(&ZINE));
     r.frames(2);
     r
 }

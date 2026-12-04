@@ -21,6 +21,12 @@ pub fn clamp01(x: f32) -> f32 {
     x.clamp(0.0, 1.0)
 }
 
+/// `x` kept within `lo…hi` (`lo ≤ hi`). Not `f32::clamp` where the bounds aren't constants: its check
+/// that they are in order prints them when it fails, which brings float formatting into the web build.
+pub fn within(x: f32, lo: f32, hi: f32) -> f32 {
+    x.max(lo).min(hi)
+}
+
 /// `x + (target − x)·(1 − e^(−rate·dt))`.
 pub fn lerp_exp(x: f32, target: f32, rate: f32, dt: f32) -> f32 {
     x + (target - x) * (1.0 - (-rate * dt).exp())

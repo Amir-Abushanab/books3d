@@ -217,6 +217,11 @@ export function rgb(hex: string): [number, number, number] {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
+/** Whether a design in `designArray`'s layout, starting at `offset`, starts open or is a zine. */
+export function designFlag(designs: Float32Array, offset: number, flag: "open" | "zine"): boolean {
+  return (designs[offset + (flag === "open" ? 19 : 20)] ?? 0) > 0.5;
+}
+
 /** `Design` in the engine's layout (`books3d_engine::Design::from_slice`). */
 export function designArray(d: Partial<Design>): Float32Array {
   const full = { ...DEFAULT_DESIGN, ...d };

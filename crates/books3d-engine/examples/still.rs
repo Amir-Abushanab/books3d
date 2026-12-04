@@ -45,9 +45,9 @@ fn main() {
             .enumerate()
             .map(|(i, c)| Design { cover: hex(*c), thickness: 1.6 + (i % 4) as f32 * 0.55, leaves: 80 + 30 * (i % 3), dark, open: false, ..Design::default() })
             .collect();
-        Stage::new_shelf(&device, &queue, format, designs, Params::default(), 4)
+        pollster::block_on(Stage::new_shelf(&device, &queue, format, designs, Params::default(), 4)).expect("shelf")
     } else {
-        Stage::new(&device, &queue, format, design, Params::default())
+        pollster::block_on(Stage::new(&device, &queue, format, design, Params::default())).expect("book")
     };
     stage.resize(w as f32, h as f32);
     let frame = 1.0 / 60.0;

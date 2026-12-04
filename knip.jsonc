@@ -2,8 +2,9 @@
   "$schema": "./node_modules/knip/schema-jsonc.json",
   "workspaces": {
     ".": {
-      // .ncurc.cjs: npm-check-updates' config; scripts/*.mjs: run by package scripts and check-rust.sh.
-      "entry": ["scripts/*.mjs", ".ncurc.cjs"],
+      // .ncurc.cjs: npm-check-updates' config; scripts/*.mjs: run by package scripts and check-rust.sh;
+      // crates/books3d-web/*.mjs: run by build-web.sh.
+      "entry": ["scripts/*.mjs", ".ncurc.cjs", "crates/books3d-web/*.mjs"],
       // scripts/check-pack.mjs runs them on the packed tarball (pnpm exec).
       "ignoreDependencies": ["publint", "@arethetypeswrong/cli"],
     },

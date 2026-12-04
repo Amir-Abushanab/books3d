@@ -5,7 +5,7 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use books3d_engine::{Design, Stage};
+use books3d_engine::{Design, LoadError, Part, Stage};
 use books3d_sim::Params;
 use std::sync::{Arc, Mutex};
 use wasm_bindgen::prelude::*;
@@ -48,11 +48,29 @@ fn err(e: &dyn std::fmt::Display) -> JsValue {
     JsValue::from_str(&e.to_string())
 }
 
+fn load_error(e: LoadError) -> JsValue {
+    // A part of the engine that couldn't be downloaded is a network problem, not a GPU one: the page
+    // (packages/core/src/mount.ts) tells them apart by the error's name.
+    let error = js_sys::Error::new(&e.to_string());
+    error.set_name("Books3dLoadError");
+    error.into()
+}
+
+/// Loads a lazily loaded part of the engine (`shelf`, `zine`, `read`, `spin`): its wasm chunk downloads the
+/// first time. Rejects with an error named `Books3dLoadError` when it couldn't be downloaded (a later
+/// call tries again).
+#[wasm_bindgen]
+pub async fn load_part(name: String) -> Result<(), JsValue> {
+    let part = Part::from_name(&name).ok_or_else(|| JsValue::from_str("no such part"))?;
+    books3d_engine::load(part).await.map_err(load_error)
+}
+
 #[wasm_bindgen]
 impl BookView {
     /// Starts the GPU on `canvas` (sized by the page, in device pixels) with a feel
     /// (`Params::from_slice` layout) and either one design (`Design::from_slice` layout) or, for a
-    /// shelf, several one after another with `selected` in hand.
+    /// shelf, several one after another with `selected` in hand. Loads the parts of the engine they
+    /// need (`load_part`), rejecting with a `Books3dLoadError` when one couldn't be downloaded.
     pub async fn create(canvas: web_sys::HtmlCanvasElement, design: &[f32], params: &[f32], shelf: bool, selected: u32) -> Result<BookView, JsValue> {
         console_error_panic_hook::set_once();
         let (width, height) = (canvas.width().max(1), canvas.height().max(1));
@@ -91,10 +109,11 @@ impl BookView {
         let params = Params::from_slice(params);
         let stage = if shelf {
             let designs = design.chunks(Design::FIELDS).map(Design::from_slice).collect();
-            Stage::new_shelf(&device, &queue, format, designs, params, selected as usize)
+            Stage::new_shelf(&device, &queue, format, designs, params, selected as usize).await
         } else {
-            Stage::new(&device, &queue, format, Design::from_slice(design), params)
-        };
+            Stage::new(&device, &queue, format, Design::from_slice(design), params).await
+        }
+        .map_err(load_error)?;
         if let Some(f) = failure.get() {
             return Err(JsValue::from_str(&f));
         }
@@ -169,7 +188,8 @@ impl BookView {
         self.stage.hint();
     }
 
-    /// Read mode, for phones: open, one page at a time, panned and pinched by touch.
+    /// Read mode, for phones: open, one page at a time, panned and pinched by touch. It stays off
+    /// until the `read` part is loaded (`load_part`).
     pub fn set_read_mode(&mut self, on: bool) {
         self.stage.set_read_mode(on);
     }
@@ -230,6 +250,8 @@ impl BookView {
         self.stage.params().to_array().to_vec()
     }
 
+    /// A new design for the book in hand. A zine needs the `zine` part loaded first (`load_part`);
+    /// until then it is drawn as a book.
     pub fn set_design(&mut self, design: &[f32]) {
         self.stage.set_design(Design::from_slice(design));
     }

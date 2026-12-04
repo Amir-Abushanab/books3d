@@ -11,6 +11,9 @@ books3d-sim.workspace = true
 wgpu.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
+# Split points (`#[wasm_split(name, fallible)]`): on the web, the optional parts of the engine are
+# wasm chunks downloaded the first time they are wanted (crates/books3d-web/build-web.sh).
+wasm_split_helpers = "0.2.3"
 
 [dev-dependencies]
 pollster = "0.4"

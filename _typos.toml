@@ -5,3 +5,5 @@ extend-exclude = ["Cargo.lock", "pnpm-lock.yaml", "**/LICENSE"]
 [default.extend-words]
 # Short names in shaders and maths.
 nd = "nd"
+# A surname in THIRD_PARTY_NOTICES.md (wasm_split_helpers' authors).
+Shepard = "Shepard"

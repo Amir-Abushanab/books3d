@@ -157,7 +157,7 @@ impl Params {
         let d = Self::default();
         let mut i = 0;
         let mut at = |or: f32, lo: f32, hi: f32| {
-            let x = v.get(i).copied().filter(|x| x.is_finite()).unwrap_or(or).clamp(lo, hi);
+            let x = crate::curve::within(v.get(i).copied().filter(|x| x.is_finite()).unwrap_or(or), lo, hi);
             i += 1;
             x
         };

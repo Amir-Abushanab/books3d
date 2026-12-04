@@ -2,7 +2,7 @@
 //! (never faster than one per 150 ms), and the row slides after it. A drag gets dearer as it goes,
 //! so a long fast drag doesn't run away with the row; a fling on release adds up to three more.
 
-use crate::curve::smooth_damp;
+use crate::curve::{smooth_damp, within};
 use crate::look::ease_out_cubic;
 use std::collections::VecDeque;
 
@@ -278,13 +278,13 @@ impl Row {
             self.pending = (extra.min(3.0) as i32) * travel.signum() as i32;
         }
         let to = self.selected as f32 + self.pending as f32;
-        self.start_quintic(to.clamp(0.0, self.count as f32 - 1.0));
+        self.start_quintic(within(to, 0.0, self.count as f32 - 1.0));
     }
 
     fn start_quintic(&mut self, to: f32) {
         let from = self.offset;
         let dist = (to - from).abs();
-        let v0 = self.vel.clamp(-2.5 * dist, 2.5 * dist);
+        let v0 = within(self.vel, -2.5 * dist, 2.5 * dist);
         let mut duration = (0.3 + 0.6 * (dist / 3.0).min(1.0)).clamp(0.16, 0.9);
         if v0 * (to - from) > 0.0 {
             duration = duration.min(2.5 * dist / v0.abs()).max(0.16);

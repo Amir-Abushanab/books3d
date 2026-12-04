@@ -30,12 +30,16 @@ const REQUIRED = {
     "THIRD_PARTY_NOTICES.md",
     "dist/index.js",
     "dist/index.d.ts",
-    // The Rust engine's two builds (crates/books3d-web/build-web.sh), beside dist/.
+    // The Rust engine's two builds (crates/books3d-web/build-web.sh), beside dist/: each an entry, a
+    // fingerprinted main module and chunk loader, and a fingerprinted chunk per lazily loaded part.
     "wasm/pkg/books3d_web.js",
     "wasm/pkg/books3d_web.d.ts",
-    "wasm/pkg/books3d_web_bg.wasm",
     "wasm/pkg-webgl/books3d_web.js",
-    "wasm/pkg-webgl/books3d_web_bg.wasm",
+    ...["pkg", "pkg-webgl"].flatMap((p) => [
+      new RegExp(`^wasm/${p}/books3d_web_bg\\.[0-9a-f]{12}\\.wasm$`),
+      new RegExp(`^wasm/${p}/__wasm_split\\.[0-9a-f]{12}\\.js$`),
+      ...["shelf", "spin", "zine", "read"].map((part) => new RegExp(`^wasm/${p}/split_${part}\\.[0-9a-f]{12}\\.wasm$`)),
+    ]),
   ],
 };
 /** Paths that must never ship. */
@@ -82,7 +86,7 @@ try {
     const files = walk(pkgDir).sort();
     const manifest = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"));
 
-    for (const f of REQUIRED[pkg]) if (!files.includes(f)) fail(pkg, `missing ${f}`);
+    for (const f of REQUIRED[pkg]) if (typeof f === "string" ? !files.includes(f) : !files.some((x) => f.test(x))) fail(pkg, `missing ${f}`);
     for (const f of files) if (FORBIDDEN.some((re) => re.test(f))) fail(pkg, `ships ${f}`);
     if (files.includes("THIRD_PARTY_NOTICES.md")) {
       const notices = readFileSync(join(pkgDir, "THIRD_PARTY_NOTICES.md"), "utf8");

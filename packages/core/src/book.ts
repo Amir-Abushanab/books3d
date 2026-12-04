@@ -108,8 +108,16 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     setDesign(d) {
       const ink = design.ink;
       design = { ...design, ...d };
-      act(() => m.view.set_design(designArray(design)));
-      if (design.ink !== ink) m.setContent(0, content, design.ink);
+      const next = design;
+      const apply = () => {
+        if (design !== next) return; // a later design is on its way
+        act(() => m.view.set_design(designArray(next)));
+        if (next.ink !== ink) m.setContent(0, content, next.ink);
+      };
+      // A zine waits for its part of the engine; a closed book starts loading its hand.
+      if (!next.open) void m.need("spin").then(m.wake, () => {});
+      if (next.zine) m.need("zine").then(apply, (e: unknown) => console.error(`books3d: ${(e as Error)?.message ?? e}`));
+      else apply();
     },
     setContent(c) {
       content = resolveContent(c);

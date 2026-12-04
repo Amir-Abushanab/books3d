@@ -1,0 +1,242 @@
+//! The engine's optional parts. On the web each is a wasm chunk (a `#[wasm_split(name)]` split point,
+//! cut out by crates/books3d-web/build-web.sh) that downloads the first time it is wanted; natively
+//! they are linked in and load at once. `load` fetches a part; the stage then uses it without
+//! waiting, from here.
+//!
+//! - `shelf`: a row of books and the way it steps (`books3d_sim::Row`);
+//! - `zine`: a zine's own rules (`books3d_sim::ZINE`);
+//! - `read`: read mode, for phones (`books3d_sim::ReadView` and the stage's touch handling);
+//! - `spin`: the closed book turned in the hand, its boards flapping (`books3d_sim::Spin`).
+//!
+//! A part's code is reached only through what its split point returns (a constructor, or a trait
+//! object), so nothing in the main module calls into it directly.
+
+use books3d_sim::{Row, Spin, Zine};
+use std::sync::OnceLock;
+
+/// A lazily loaded part of the engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Shelf,
+    Zine,
+    Read,
+    Spin,
+}
+
+impl Part {
+    pub const ALL: [Part; 4] = [Part::Shelf, Part::Zine, Part::Read, Part::Spin];
+
+    /// Its split point's name (the web build's `split_<name>` chunk).
+    pub const fn name(self) -> &'static str {
+        match self {
+            Part::Shelf => "shelf",
+            Part::Zine => "zine",
+            Part::Read => "read",
+            Part::Spin => "spin",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Part> {
+        Part::ALL.into_iter().find(|p| p.name() == name)
+    }
+}
+
+/// What a split point returns when its wasm chunk couldn't be downloaded; `load` turns it into a
+/// [`LoadError`] naming the part. Natively it never happens.
+#[derive(Debug)]
+pub(crate) struct ChunkUnavailable;
+
+impl From<wasm_split_helpers::SplitLoaderError> for ChunkUnavailable {
+    fn from(_: wasm_split_helpers::SplitLoaderError) -> Self {
+        ChunkUnavailable
+    }
+}
+
+/// A part of the engine couldn't be downloaded: a network problem, not a GPU one. Loading it again
+/// retries the download.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadError {
+    pub part: Part,
+}
+
+impl std::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "couldn't download the book engine's {} part", self.part.name())
+    }
+}
+
+/// The shelf's row as the stage drives it: `books3d_sim::Row` behind a trait object, so that its
+/// code is the `shelf` part.
+pub(crate) trait Shelf {
+    fn selected(&self) -> usize;
+    fn display(&self, now: f64) -> f32;
+    fn step(&mut self, dir: i32, now: f64) -> bool;
+    fn select(&mut self, i: usize, now: f64);
+    fn wheel(&mut self, dx: f32, now: f64) -> bool;
+    fn press(&mut self, x: f32, y: f32, now: f64, touch: bool);
+    fn drag(&mut self, x: f32, y: f32, now: f64);
+    fn dragged(&self) -> bool;
+    fn release(&mut self, now: f64);
+    fn hint(&mut self, now: f64);
+    fn update(&mut self, dt: f32, now: f64) -> bool;
+}
+
+impl Shelf for Row {
+    fn selected(&self) -> usize {
+        self.selected
+    }
+    fn display(&self, now: f64) -> f32 {
+        Row::display(self, now)
+    }
+    fn step(&mut self, dir: i32, now: f64) -> bool {
+        Row::step(self, dir, now)
+    }
+    fn select(&mut self, i: usize, now: f64) {
+        Row::select(self, i, now);
+    }
+    fn wheel(&mut self, dx: f32, now: f64) -> bool {
+        Row::wheel(self, dx, now)
+    }
+    fn press(&mut self, x: f32, y: f32, now: f64, touch: bool) {
+        Row::press(self, x, y, now, touch);
+    }
+    fn drag(&mut self, x: f32, y: f32, now: f64) {
+        Row::drag(self, x, y, now);
+    }
+    fn dragged(&self) -> bool {
+        Row::dragged(self)
+    }
+    fn release(&mut self, now: f64) {
+        Row::release(self, now);
+    }
+    fn hint(&mut self, now: f64) {
+        Row::hint(self, now);
+    }
+    fn update(&mut self, dt: f32, now: f64) -> bool {
+        Row::update(self, dt, now)
+    }
+}
+
+/// The closed book's turn in the hand and its flapping boards: `books3d_sim::Spin` behind a trait
+/// object, so that its code is the `spin` part.
+pub(crate) trait Hand {
+    /// Its turn: pitch and yaw.
+    fn turn(&self) -> (f32, f32);
+    fn spinning(&self) -> bool;
+    fn flaps(&self) -> [f32; 2];
+    fn press(&mut self, x: f32, y: f32, t: f64, touch: bool);
+    fn drag(&mut self, x: f32, y: f32, t: f64);
+    fn release(&mut self, t: f64);
+    fn wakes_in(&self, now: f64) -> Option<f64>;
+    fn step(&mut self, dt: f32, fdt: f32, now: f64) -> bool;
+    fn reset(&mut self);
+}
+
+impl Hand for Spin {
+    fn turn(&self) -> (f32, f32) {
+        (self.pitch, self.yaw)
+    }
+    fn spinning(&self) -> bool {
+        Spin::spinning(self)
+    }
+    fn flaps(&self) -> [f32; 2] {
+        Spin::flaps(self)
+    }
+    fn press(&mut self, x: f32, y: f32, t: f64, touch: bool) {
+        Spin::press(self, x, y, t, touch);
+    }
+    fn drag(&mut self, x: f32, y: f32, t: f64) {
+        Spin::drag(self, x, y, t);
+    }
+    fn release(&mut self, t: f64) {
+        Spin::release(self, t);
+    }
+    fn wakes_in(&self, now: f64) -> Option<f64> {
+        Spin::wakes_in(self, now)
+    }
+    fn step(&mut self, dt: f32, fdt: f32, now: f64) -> bool {
+        Spin::step(self, dt, fdt, now)
+    }
+    fn reset(&mut self) {
+        Spin::reset(self);
+    }
+}
+
+/// A hand to turn the closed book in.
+pub(crate) type NewHand = fn() -> Box<dyn Hand>;
+
+fn new_hand() -> Box<dyn Hand> {
+    Box::<Spin>::default()
+}
+
+/// A shelf's row: `count` books, `selected` in hand.
+pub(crate) type NewRow = fn(usize, usize) -> Box<dyn Shelf>;
+
+fn new_row(count: usize, selected: usize) -> Box<dyn Shelf> {
+    Box::new(Row::new(count, selected))
+}
+
+#[wasm_split_helpers::wasm_split(shelf, fallible)]
+fn shelf_part() -> Result<NewRow, ChunkUnavailable> {
+    Ok(new_row)
+}
+
+#[wasm_split_helpers::wasm_split(zine, fallible)]
+fn zine_part() -> Result<&'static dyn Zine, ChunkUnavailable> {
+    Ok(&books3d_sim::ZINE)
+}
+
+#[wasm_split_helpers::wasm_split(read, fallible)]
+fn read_part() -> Result<&'static dyn crate::read::Reader, ChunkUnavailable> {
+    Ok(&crate::read::READER)
+}
+
+#[wasm_split_helpers::wasm_split(spin, fallible)]
+fn spin_part() -> Result<NewHand, ChunkUnavailable> {
+    Ok(new_hand)
+}
+
+static SHELF: OnceLock<NewRow> = OnceLock::new();
+static SPIN: OnceLock<NewHand> = OnceLock::new();
+static ZINE: OnceLock<&'static dyn Zine> = OnceLock::new();
+static READ: OnceLock<&'static dyn crate::read::Reader> = OnceLock::new();
+
+/// Loads `part` (on the web, downloads its chunk the first time). Fails only when the download
+/// does; a later call tries again.
+pub async fn load(part: Part) -> Result<(), LoadError> {
+    let err = |_| LoadError { part };
+    match part {
+        Part::Shelf if SHELF.get().is_none() => _ = SHELF.set(shelf_part().await.map_err(err)?),
+        Part::Zine if ZINE.get().is_none() => _ = ZINE.set(zine_part().await.map_err(err)?),
+        Part::Read if READ.get().is_none() => _ = READ.set(read_part().await.map_err(err)?),
+        Part::Spin if SPIN.get().is_none() => _ = SPIN.set(spin_part().await.map_err(err)?),
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Whether `part` is loaded.
+pub fn loaded(part: Part) -> bool {
+    match part {
+        Part::Shelf => SHELF.get().is_some(),
+        Part::Zine => ZINE.get().is_some(),
+        Part::Read => READ.get().is_some(),
+        Part::Spin => SPIN.get().is_some(),
+    }
+}
+
+pub(crate) fn shelf() -> Option<NewRow> {
+    SHELF.get().copied()
+}
+
+pub(crate) fn hand() -> Option<NewHand> {
+    SPIN.get().copied()
+}
+
+pub(crate) fn zine() -> Option<&'static dyn Zine> {
+    ZINE.get().copied()
+}
+
+pub(crate) fn reader() -> Option<&'static dyn crate::read::Reader> {
+    READ.get().copied()
+}

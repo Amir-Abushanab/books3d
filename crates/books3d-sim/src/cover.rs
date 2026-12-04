@@ -6,7 +6,7 @@
 //! (the groove of a hardcover's joint, 0.7 units in all); the fifth is the rigid board. Each bone's
 //! turn is spread across its own length, so the joint bends smoothly.
 
-use crate::curve::{clamp01, smoothstep01};
+use crate::curve::{clamp01, smoothstep01, within};
 use crate::leaf::ease_pf;
 use glam::Vec2;
 use std::f32::consts::PI;
@@ -137,7 +137,7 @@ impl BlockSpring {
         let prev = self.yaw;
         if follow >= 0.999 || !self.started {
             let cap = MAX_STEP * fdt.max(1e-3);
-            self.yaw = if self.started { prev + (goal - prev).clamp(-cap, cap) } else { goal };
+            self.yaw = if self.started { prev + within(goal - prev, -cap, cap) } else { goal };
             self.vel = 0.0;
         } else if follow <= 0.001 {
             self.yaw = 0.0;
@@ -164,7 +164,7 @@ impl BlockSpring {
         self.started = true;
         let max_dev = target.abs() * FOLLOW.max(1.0);
         if self.yaw.abs() > max_dev {
-            self.yaw = self.yaw.clamp(-max_dev, max_dev);
+            self.yaw = within(self.yaw, -max_dev, max_dev);
             self.vel = 0.0;
         }
     }

@@ -280,7 +280,7 @@ impl Renderer {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, shadow_size: u32) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("book"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/book.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!(concat!(env!("OUT_DIR"), "/shaders/book.wgsl")).into()),
         });
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let uniform = |binding: u32, dynamic: bool, size: u64| wgpu::BindGroupLayoutEntry {

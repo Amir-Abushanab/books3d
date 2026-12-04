@@ -1,0 +1,171 @@
+//! Read mode, for phones: the open book zoomed to one page at a time, panned and pinched by touch
+//! (`books3d_sim::ReadView`); a finger held still, or swiping on past the end of the pan, is handed
+//! to the page as a drag. The `read` part of the engine (`parts`): the stage reaches this code only
+//! through `READER`, which it holds while read mode is on.
+
+use crate::Stage;
+use books3d_sim::ReadView;
+use glam::Vec2;
+
+/// A finger on the open book in read mode: its pointer, where it came down and when, where it is,
+/// and whether it has been read yet as a pan.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ReadTouch {
+    id: u32,
+    start: Vec2,
+    t0: f64,
+    at: Vec2,
+    panning: bool,
+}
+
+/// Read mode's zoom at most this many times the spread (fitting a page to the screen).
+const READ_FIT_MAX: f32 = 3.0;
+
+/// Read mode's handling of the stage's touches and frames.
+pub(crate) trait Reader: Sync {
+    /// A press: `Some(took)` when read mode handles it, `None` to let the stage have it.
+    fn down(&self, s: &mut Stage, at: Vec2, t: f64, touch: bool, id: u32) -> Option<bool>;
+    /// Pointer `id` moved: whether read mode handled it.
+    fn moved(&self, s: &mut Stage, at: Vec2, t: f64, id: u32) -> bool;
+    /// Pointer `id` lifted: whether read mode handled it.
+    fn up(&self, s: &mut Stage, t: f64, cancel: bool, id: u32) -> bool;
+    /// One frame: whether read mode's view is still moving.
+    fn advance(&self, s: &mut Stage, t: f64, dt: f32) -> bool;
+}
+
+pub(crate) struct Touches;
+
+pub(crate) static READER: Touches = Touches;
+
+impl Reader for Touches {
+    fn down(&self, s: &mut Stage, at: Vec2, t: f64, touch: bool, id: u32) -> Option<bool> {
+        if touch && s.reading() && s.read_drag.is_none() && s.touches.len() < 2 {
+            s.touches.push(ReadTouch { id, start: at, t0: t, at, panning: false });
+            if let Some(r) = &mut s.read {
+                if s.touches.len() == 1 {
+                    r.press(at.x, t * 1000.0);
+                } else {
+                    let (a, b) = (s.touches[0].at, s.touches[1].at);
+                    r.pinch((a - b).length(), 0.5 * (a.x + b.x));
+                }
+            }
+            return Some(true);
+        }
+        (!s.touches.is_empty()).then_some(false)
+    }
+
+    fn moved(&self, s: &mut Stage, at: Vec2, t: f64, id: u32) -> bool {
+        let Some(i) = s.touches.iter().position(|f| f.id == id) else { return false };
+        s.touches[i].at = at;
+        if s.read_drag == Some(id) {
+            if let Some(hit) = s.hit(at, true) {
+                let w = 2.0 * s.css.x;
+                s.book_mut().pointer_move(at.x, at.y, hit, w, t * 1000.0);
+            }
+            return true;
+        }
+        if s.touches.len() == 2 {
+            let (a, b) = (s.touches[0].at, s.touches[1].at);
+            if let Some(r) = &mut s.read {
+                r.drag(0.5 * (a.x + b.x), Some((a - b).length()), t * 1000.0);
+            }
+            return true;
+        }
+        let f = s.touches[i];
+        let d = at - f.start;
+        if !f.panning && d.length() > books3d_sim::SLOP {
+            // Sideways at the end of the pan: the page takes it and turns. Otherwise a pan.
+            let edge = s.read.as_ref().is_some_and(|r| r.at_edge(d.x));
+            if d.x.abs() > d.y.abs() && edge {
+                take_page(s, i, t);
+                return true;
+            }
+            s.touches[i].panning = true;
+        }
+        if s.touches[i].panning {
+            if let Some(r) = &mut s.read {
+                r.drag(at.x, None, t * 1000.0);
+            }
+        }
+        true
+    }
+
+    fn up(&self, s: &mut Stage, t: f64, cancel: bool, id: u32) -> bool {
+        let Some(i) = s.touches.iter().position(|f| f.id == id) else { return false };
+        let f = s.touches.remove(i);
+        if s.read_drag == Some(id) {
+            s.read_drag = None;
+            s.book_mut().pointer_up(t * 1000.0, cancel);
+            s.touches.clear();
+        } else if s.touches.is_empty() {
+            if let Some(r) = &mut s.read {
+                r.release();
+            }
+            // A tap turns toward the half it was on, as a click does.
+            if !cancel && !f.panning && t - f.t0 < books3d_sim::HOLD_MS / 1000.0 {
+                let hit = s.hit(f.start, false);
+                if s.book_mut().pointer_down(f.start.x, f.start.y, hit, t * 1000.0) {
+                    s.book_mut().pointer_up(t * 1000.0, false);
+                }
+            }
+        } else if let Some(r) = &mut s.read {
+            // One finger of a pinch lifted: the other pans on from here.
+            r.release();
+            let g = &mut s.touches[0];
+            g.start = g.at;
+            g.panning = true;
+            r.press(g.at.x, t * 1000.0);
+        }
+        true
+    }
+
+    fn advance(&self, s: &mut Stage, t: f64, dt: f32) -> bool {
+        // A finger held still for 300 ms takes the page; the page in view pushes.
+        let mut moving = false;
+        if s.book().is_open() {
+            measure(s);
+            if s.touches.len() == 1 && s.read_drag.is_none() && !s.touches[0].panning && t - s.touches[0].t0 >= books3d_sim::HOLD_MS / 1000.0 {
+                take_page(s, 0, t);
+            }
+            if let Some(r) = &mut s.read {
+                moving = r.step(dt);
+            }
+            let side = s.read.as_ref().map(ReadView::side);
+            s.book_mut().set_read_side(side);
+        } else if s.read.is_some() && s.book().cover_progress() <= 0.0 {
+            s.read = None;
+            s.touches.clear();
+            s.book_mut().set_read_side(None);
+        }
+        moving
+    }
+}
+
+/// Measures the open spread on screen without read mode's zoom: the zoom that fits a page to the
+/// width, the spread's centre, and how far a page's middle sits from it at that zoom.
+fn measure(s: &mut Stage) {
+    let (l, r, spine) = s.spread_on_screen();
+    let page_px = 0.5 * ((r - spine).abs() + (spine - l).abs()).max(1.0);
+    s.read_fit = (s.css.x / page_px).clamp(1.0, READ_FIT_MAX);
+    let centre = 0.5 * (l + r);
+    s.read_centre = centre / s.css.x * 2.0 - 1.0;
+    let page = 0.5 * (r - l) * 0.5 * s.read_fit;
+    match &mut s.read {
+        Some(view) => view.set_page(page),
+        None => s.read = Some(ReadView::new(page, 1.0 / s.read_fit)),
+    }
+}
+
+/// Hands a finger in read mode to the page: a press there, dragged to where it is now.
+fn take_page(s: &mut Stage, i: usize, t: f64) {
+    let ReadTouch { id, start, at, .. } = s.touches[i];
+    s.read_drag = Some(id);
+    let hit = s.hit(start, false);
+    if s.book_mut().pointer_down(start.x, start.y, hit, t * 1000.0) && at != start {
+        if let Some(hit) = s.hit(at, true) {
+            // A phone's drag turns a leaf halfway over 1.46 widths of the screen.
+            let w = 2.0 * s.css.x;
+            s.book_mut().pointer_move(at.x, at.y, hit, w, t * 1000.0);
+        }
+    }
+}

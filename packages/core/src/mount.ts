@@ -1,6 +1,7 @@
 import type { BookView } from "../wasm/pkg/books3d_web.js";
 import { Announcer, focusRing, label, Mirror, type Books, type ReadState } from "./a11y.ts";
 import type { Content } from "./content.ts";
+import { designFlag } from "./model.ts";
 import { letterCovers, PageTextures } from "./textures.ts";
 
 export type Backend = "webgpu" | "webgl";
@@ -22,11 +23,64 @@ async function hasWebGPU(): Promise<boolean> {
   }
 }
 
-async function load(backend: Backend) {
-  // Literal paths, so bundlers find both builds and emit their .wasm files as assets.
-  const mod = backend === "webgpu" ? await import("../wasm/pkg/books3d_web.js") : await import("../wasm/pkg-webgl/books3d_web.js");
-  await mod.default();
+/**
+ * The engine's lazily loaded parts (crates/books3d-engine/src/parts.rs): each is a wasm chunk that
+ * downloads the first time a book needs it. `shelf`: a row of books; `spin`: the closed book turned in
+ * the hand, its boards flapping; `zine`: a zine's rules; `read`: read mode on a phone.
+ */
+type Part = "shelf" | "spin" | "zine" | "read";
+
+/** What the page uses of a build (both builds have the same). */
+interface Engine {
+  BookView: { create(canvas: HTMLCanvasElement, designs: Float32Array, params: Float32Array, shelf: boolean, selected: number): Promise<BookView> };
+  default(): Promise<unknown>;
+  load_part(part: Part): Promise<void>;
+  preload(parts: Part[]): void;
+}
+
+/** A part of the engine that couldn't be downloaded: a network problem, not a GPU one. */
+const isLoadError = (e: unknown) => (e as Error | null)?.name === "Books3dLoadError";
+
+const engines: Partial<Record<Backend, Promise<Engine>>> = {};
+/** One build's module, started once (a failed start can be tried again). `parts` start downloading with it. */
+function load(backend: Backend, parts: Part[]): Promise<Engine> {
+  const mod = (engines[backend] ??= (async () => {
+    try {
+      // Literal paths, so bundlers find both builds and emit their .wasm files as assets.
+      const m: Engine = backend === "webgpu" ? await import("../wasm/pkg/books3d_web.js") : await import("../wasm/pkg-webgl/books3d_web.js");
+      m.preload(parts);
+      await m.default();
+      return m;
+    } catch (e) {
+      delete engines[backend];
+      throw e;
+    }
+  })());
+  void mod.then((m) => m.preload(parts)).catch(() => {});
   return mod;
+}
+
+/** Runs `f`, and once more after a second if a part of the engine didn't download. */
+async function retried<T>(f: () => Promise<T>): Promise<T> {
+  try {
+    return await f();
+  } catch (e) {
+    if (!isLoadError(e)) throw e;
+    await new Promise((r) => setTimeout(r, 1000));
+    return f();
+  }
+}
+
+/** The parts a book (or a shelf) of these designs needs from the start. */
+function partsFor(o: MountOptions, readMode: boolean): Part[] {
+  const fields = o.designs.length / Math.max(1, o.contents.length);
+  const parts = new Set<Part>(o.shelf ? ["shelf", "spin"] : []);
+  for (let i = 0; i < o.designs.length; i += fields) {
+    if (designFlag(o.designs, i, "zine")) parts.add("zine");
+    if (!designFlag(o.designs, i, "open")) parts.add("spin");
+  }
+  if (readMode) parts.add("read");
+  return [...parts];
 }
 
 /** A canvas that has had a WebGPU context can't take a WebGL one: swap in a fresh copy. */
@@ -68,6 +122,8 @@ export interface Mounted {
   sync(): void;
   /** Read mode on or off. */
   setReadMode(on: boolean): void;
+  /** Loads a part of the engine (retried once); resolves at once when it is loaded. */
+  need(part: Part): Promise<void>;
   /** Book `i`'s content, or its ink colour, changed. */
   setContent(i: number, content: Content, ink: string): void;
   destroy(): void;
@@ -91,19 +147,50 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     canvas.height = Math.max(1, Math.round(r.height * dpr));
   };
   size();
+  const phone = () => matchMedia("(pointer: coarse)").matches && innerWidth < 700;
+  let readMode = o.readMode === "auto" || o.readMode === undefined ? phone() : o.readMode;
+  const parts = partsFor(o, readMode);
+  // The parts this book needs download with the main module; creating the view waits for them.
+  const create = async () => {
+    const mod = await load(backend, parts);
+    return { mod, view: await mod.BookView.create(canvas, o.designs, o.params, o.shelf, o.selected) };
+  };
+  let engine: Engine;
   let view: BookView;
   try {
-    const mod = await load(backend);
-    view = await mod.BookView.create(canvas, o.designs, o.params, o.shelf, o.selected);
+    ({ mod: engine, view } = await retried(create));
   } catch (e) {
-    if (backend !== "webgpu" || o.backend === "webgpu") throw e;
+    // A part that didn't download is a network problem: WebGL wouldn't help.
+    if (isLoadError(e) || backend !== "webgpu" || o.backend === "webgpu") throw e;
     backend = "webgl";
     canvas = freshCanvas(canvas);
     size();
-    const mod = await load(backend);
-    view = await mod.BookView.create(canvas, o.designs, o.params, o.shelf, o.selected);
+    ({ mod: engine, view } = await retried(create));
   }
   view.resize(canvas.width, canvas.height, css.width, css.height);
+  // Creating the view loaded the parts its books need; read mode's loads here.
+  const loaded = new Set<Part>(parts.filter((p) => p !== "read"));
+  const loading = new Map<Part, Promise<void>>();
+  const need = (part: Part): Promise<void> => {
+    if (loaded.has(part)) return Promise.resolve();
+    let p = loading.get(part);
+    if (!p) {
+      p = retried(() => engine.load_part(part)).then(
+        () => void loaded.add(part),
+        (e: unknown) => {
+          loading.delete(part);
+          throw e;
+        },
+      );
+      loading.set(part, p);
+    }
+    return p;
+  };
+  // Wanting a part soon: start it, and draw a frame once it is in (a closing book picks up its hand).
+  const want = (part: Part) => {
+    if (loaded.has(part) || destroyed) return;
+    need(part).then(wake, (e: unknown) => console.error(`books3d: ${(e as Error)?.message ?? e}`));
+  };
 
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   view.set_reduced_motion(reduced.matches);
@@ -120,8 +207,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   let sleeper: ReturnType<typeof setTimeout> | undefined;
   // The pointers the engine has taken (two fingers in read mode).
   const held = new Set<number>();
-  const phone = () => matchMedia("(pointer: coarse)").matches && innerWidth < 700;
-  let readMode = o.readMode === "auto" || o.readMode === undefined ? phone() : o.readMode;
+  if (readMode) await need("read").catch((e: unknown) => console.error(`books3d: read mode is off: ${(e as Error)?.message ?? e}`));
   view.set_read_mode(readMode);
   let destroyed = false;
   const now = () => performance.now() / 1000;
@@ -205,6 +291,8 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     const open = view.is_open();
     if (open !== isOpen) {
       isOpen = open;
+      // Closing: the closed book will turn in the hand; its part loads while the boards swing shut.
+      if (!open) want("spin");
       changed();
       // Closed, a vertical swipe still scrolls the page; open, the book takes every gesture.
       canvas.style.touchAction = open ? "none" : "pan-y";
@@ -331,10 +419,16 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     sync,
     setReadMode(on: boolean) {
       readMode = on;
-      view.set_read_mode(on);
-      pages.update();
-      wake();
+      const apply = () => {
+        if (destroyed || readMode !== on) return;
+        view.set_read_mode(on);
+        pages.update();
+        wake();
+      };
+      if (on && !loaded.has("read")) need("read").then(apply, (e: unknown) => console.error(`books3d: ${(e as Error)?.message ?? e}`));
+      else apply();
     },
+    need,
     setContent(i, content, ink) {
       contents[i] = content;
       inks[i] = ink;

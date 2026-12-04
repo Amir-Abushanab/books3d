@@ -21,6 +21,7 @@ books3d-sim.workspace = true
 wgpu.workspace = true
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
 web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
 console_error_panic_hook = "0.1"
 # No logger is installed on the web, so wgpu's and naga's log calls are compiled out.

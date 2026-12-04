@@ -54,9 +54,9 @@ jobs:
       - run: cargo fetch --locked
       - run: scripts/check-rust.sh --online
 
-  # Both web builds (WebGPU and the WebGL 2 fallback): lints for wasm32, then build-web.sh, which
-  # optimises them and fails over the size budgets. The output is gitignored, so the typescript job
-  # downloads the engine-wasm artifact.
+  # Both web builds (WebGPU and the WebGL 2 fallback): lints for wasm32, then build-web.sh, which splits
+  # them into a main module and lazily loaded chunks, optimises and fingerprints them and fails over the
+  # size budgets. The output is gitignored, so the typescript job downloads the engine-wasm artifact.
   web:
     name: Web builds (wasm)
     runs-on: ubuntu-24.04
@@ -69,10 +69,22 @@ jobs:
           targets: wasm32-unknown-unknown
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # wasm-split-cli has its own cache below.
+          cache-bin: "false"
       # build-web.sh's tools, at the versions it names.
       - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
           tool: wasm-bindgen@0.2.130
+      - name: Cache wasm-split-cli
+        id: wasm-split
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/wasm-split-cli
+          key: wasm-split-cli-0.2.5-${{ runner.os }}-${{ runner.arch }}-rust-${{ env.RUST_TOOLCHAIN }}
+      - name: Install wasm-split-cli
+        if: steps.wasm-split.outputs.cache-hit != 'true'
+        run: cargo install wasm_split_cli_support --version 0.2.5 --features build-binary --locked
       - name: Install binaryen (wasm-opt)
         env:
           BINARYEN: version_133
@@ -85,6 +97,7 @@ jobs:
       - name: Tool versions
         run: |
           wasm-bindgen --version
+          wasm-split-cli --help >/dev/null && echo "wasm-split-cli 0.2.5"
           wasm-opt --version
           command -v brotli >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends brotli; }
           brotli --version

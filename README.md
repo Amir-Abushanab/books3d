@@ -4,7 +4,7 @@
 
 ## Run it
 
-You need Node 20.19+, [pnpm](https://pnpm.io), Rust with the `wasm32-unknown-unknown` target, `wasm-bindgen-cli` 0.2.130 and `wasm-opt` (binaryen).
+You need Node 20.19+, [pnpm](https://pnpm.io), Rust with the `wasm32-unknown-unknown` target, `wasm-bindgen-cli` 0.2.130, `wasm-split-cli` (`cargo install wasm_split_cli_support --version 0.2.5 --features build-binary --locked`) and `wasm-opt` (binaryen).
 
 ```sh
 pnpm install
@@ -119,12 +119,12 @@ The workspace has the same shape as card3d. The engine is Rust on wgpu, which co
 
 The physics lives in its own crate with no GPU dependency. Every host runs the same numbers, and the feel is unit-tested without a GPU: a turn's timing at any frame rate, landing without a bounce, leaves never passing each other, the release rule, the drag mapping, curves keeping their length, a pure pose, the open and close timeline at 30, 60 and 144 Hz, the hinge's gain, the follow spring never overshooting, a closed book drawing nothing while idle, a fling's travel at any frame rate, flaps that open one way and close after, the flap step being exact, a chunk's landing time at any frame rate and its leaves staying hidden while it turns, gathering at the edge and flicking through, the shelf's 150 ms step limit, wheel threshold and inertia filter, its drag ladder, swipe axis lock, fling and settle, read mode's snap with its look-ahead, rubber banding and pinch limits, a zine's level spread, fanned reveal and cover taps.
 
-| Build | wasm (gzip) | JS glue (gzip) |
-| --- | --- | --- |
-| WebGPU | 117 KB | 14 KB |
-| WebGL 2 fallback | 730 KB | 13 KB |
+| Build | main wasm (gzip) | JS glue and chunk loader (gzip) | chunks (gzip): shelf, spin, read, zine, shared |
+| --- | --- | --- | --- |
+| WebGPU | 103 KB | 15 + 1.4 KB | 2.7, 2.5, 2.6, 0.7, 0.5 KB |
+| WebGL 2 fallback | 728 KB | 14 + 1.4 KB | 2.7, 2.2, 2.6, 0.7, 0.5 KB |
 
-The WebGL build carries naga's WGSL-to-GLSL translator and only loads where WebGPU isn't available. `build-web.sh` fails if the WebGPU build's wasm grows past 120 KB gzipped (about 10 KB of it is the shader's source).
+Each build is a main module, which is all an open book needs, and a wasm chunk for each of the engine's optional parts (`crates/books3d-engine/src/parts.rs`, cut out by wasm-split): the shelf, the closed book's spin and flapping boards, read mode, and a zine's rules. A page downloads the parts its book needs with the main module (a closed book its spin, a shelf the shelf and the spin, a phone read mode) and the others when they are wanted: the spin as an open book starts to close (it is in before the boards are shut), read mode when it is turned on, a zine's rules before the design that asks for them. A part that can't be downloaded is retried once, then fails with an error named `Books3dLoadError` (a network problem: the page doesn't fall back to WebGL for it). Every file but each build's entry has its content hash in its name. The WebGL build carries naga's WGSL-to-GLSL translator and only loads where WebGPU isn't available. `build-web.sh` fails if a main module or a chunk grows past its budget (110 KB gzipped for the WebGPU main module, about 8 KB of it the shader's source, minified at build time).
 
 ## Next
 
@@ -136,7 +136,6 @@ The WebGL build carries naga's WGSL-to-GLSL translator and only loads where WebG
 - Page images drawn off the main thread, once a worker can draw an SVG image (OffscreenCanvas can't today).
 - `@books3d/element` and `@books3d/react`.
 - Native hosts: a C interface, a Swift package and an Android library, as in card3d.
-- Lazy chunks with wasm-split and fingerprinted file names, once the engine has optional parts.
 
 ## Checks
 
