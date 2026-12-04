@@ -41,6 +41,27 @@ shelf.open();
 
 The shelf steps along its row by a sideways wheel or drag, a swipe, the arrow keys or `next()` / `prev()` / `select(i)`, and a click on a spine takes that book; the book in hand turns, opens and reads like a single book (`open()`, `goTo()`, `flip()`).
 
+## Pages
+
+```ts
+import { createBook, paginate } from "@books3d/core";
+
+await document.fonts.ready; // paginate() measures text
+const style = "h2 { break-before: right; }";
+const book = await createBook(canvas, {
+  title: "Built to Last",
+  author: "A. N. Author",
+  pages: paginate(chapterHtml, { style }),
+  pageStyle: style,
+});
+```
+
+`pages` has one entry per page, two to a leaf (page 1 is the front of the first leaf after the front endpaper): an HTML string, `{ text }` for plain text, or nothing for a blank page. The HTML is the book author's, and it is trusted: it is drawn into the page images and put in the page's DOM as given, not sanitized. Given pages, the book takes as many leaves as they need (unless `design.leaves` says otherwise) and pages without content are blank paper; without `pages` at all the engine draws its placeholder pages. Every page is laid out at `pageSize` CSS pixels across (528 by default; the height follows the page's proportions) like a printed page: a serif (the platform's `ui-serif`, else its default), margins with a narrower gutter, a running head (the author on versos, the title on rectos, none over a page that opens with a heading) and the page number at the foot toward the fore-edge. `pageStyle` adds CSS (`.b3-page`, `.b3-body`, `.b3-head`, `.b3-folio`, and your content's own selectors). Pass `paginate()` the same `pageSize` and `style`: it lays blocks into the type block until one doesn't fit, splits that one between words (the rest of it carries `class="b3-cont"`, so it isn't indented again), keeps a heading off the foot of a page, and honours `break-before: page | right | left`.
+
+Pages are drawn as images, which can't reach the document's web fonts or images: system fonts need nothing, a web font goes in `fonts: [{ family, url }]` (fetched and embedded; same origin or CORS), and `<img>` sources are fetched and embedded the same way. `title` and `author` are lettered on the front board and the spine in foil (without a title the boards keep their made-up foil). A shelf's books take the same fields: `books: [{ cover: "#2b3352", title: "Moby-Dick", author: "Herman Melville" }, …]`. `book.setContent({ … })` changes them later.
+
+The canvas is labelled for screen readers with the title and where it is open ("Built to Last, book. Open at pages 12–13 of 240."), and described (`aria-describedby`) with how to work it. Next to it, visually hidden, is the open spread as real HTML: an `<article>` with the title as its heading and each page's content in a region labelled "Page N", the same HTML its image was drawn from. Screen readers read it, and find-in-page and copy reach it; read mode uses it too. A polite live region announces a turn once it has settled ("Pages 12–13 of 240", "Opened at page 1 of 240", "Closed", on a shelf "Moby-Dick, 1 of 11"): a jump, or an arrow key held down, is announced once, at its end. The canvas shows a focus ring for keyboard focus (`:focus-visible`; your own outline rules win), and Page Up and Page Down turn as the arrow keys do.
+
 The engine's two builds ship in `wasm/` and are loaded by literal path, so your bundler emits the `.wasm` files as assets. Only the build the browser can run is fetched.
 
 MIT licensed. The Rust crates compiled into the engine are listed in `THIRD_PARTY_NOTICES.md`.
