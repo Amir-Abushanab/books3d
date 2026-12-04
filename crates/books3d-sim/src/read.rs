@@ -177,6 +177,13 @@ impl ReadView {
         self.pan.v = if matches!(touch, Touch::Pan { .. }) { self.vel } else { 0.0 };
     }
 
+    /// The finger went to the page (held, or swiping on past the end of the pan): the view lets go
+    /// of it where it is, without the finger's throw, and settles on the page it shows.
+    pub fn hand_over(&mut self) {
+        self.vel = 0.0;
+        self.release();
+    }
+
     /// Whether fingers are on it.
     pub fn touched(&self) -> bool {
         self.touch.is_some()

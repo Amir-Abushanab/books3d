@@ -1011,6 +1011,31 @@ fn read_mode_springs_to_the_nearer_page_looking_ahead() {
 }
 
 #[test]
+fn read_mode_lets_go_of_a_finger_handed_to_the_page() {
+    // On the right page, a quick swipe on past the end of the pan is handed to the page: the view
+    // stays on the right page, without the finger's throw, and comes to rest.
+    let mut r = ReadView::new(200.0, 1.0);
+    for _ in 0..60 {
+        r.step(1.0 / 60.0);
+    }
+    let mut now = 0.0;
+    r.press(300.0, now);
+    for k in 1..=3 {
+        now += 16.0;
+        r.drag(300.0 - 4.0 * k as f32, None, now);
+    }
+    assert!(r.at_edge(-1.0));
+    r.hand_over();
+    assert!(!r.touched());
+    let mut frames = 0;
+    while r.step(1.0 / 60.0) {
+        frames += 1;
+        assert!(frames < 120, "still moving");
+    }
+    assert_eq!((r.side(), r.pan()), (1.0, -200.0));
+}
+
+#[test]
 fn read_mode_pinches_within_half_and_twice_with_give() {
     let mut r = ReadView::new(200.0, 1.0);
     for _ in 0..60 {

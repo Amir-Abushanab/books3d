@@ -160,6 +160,10 @@ fn measure(s: &mut Stage) {
 fn take_page(s: &mut Stage, i: usize, t: f64) {
     let ReadTouch { id, start, at, .. } = s.touches[i];
     s.read_drag = Some(id);
+    // The view no longer follows this finger (it would wait for it for good).
+    if let Some(r) = &mut s.read {
+        r.hand_over();
+    }
     let hit = s.hit(start, false);
     if s.book_mut().pointer_down(start.x, start.y, hit, t * 1000.0) && at != start {
         if let Some(hit) = s.hit(at, true) {
