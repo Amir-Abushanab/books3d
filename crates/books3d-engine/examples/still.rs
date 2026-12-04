@@ -1,14 +1,15 @@
 //! Renders the open book to a PNG without a window:
 //!
 //! ```sh
-//! cargo run -p books3d-engine --example still -- out.png [rest|drag|turn|jump|closed|opening|closing|peek|spin] [seconds] [dark] [page=N]
+//! cargo run -p books3d-engine --example still -- out.png [rest|drag|turn|jump|closed|opening|closing|peek|spin|shelf] [seconds] [dark] [page=N]
 //! ```
 //!
 //! `rest`: the pointer resting over the right page. `drag`: the pointer pressed on the right page and
 //! dragged left 12 px every 16 ms for `seconds`. `turn`: a turn started with the arrow key, drawn that
 //! far into it. `jump`: forty leaves turning over together, that far in. `closed`: the closed book; `peek`: with the pointer over it. `opening`, `closing`:
 //! that far into opening the closed book, or closing the open one. `spin`: the closed book flung
-//! sideways, that long after letting go. 1200 × 800, composited over the
+//! sideways, that long after letting go. `shelf`: nine books, one in hand; with `seconds`, that long
+//! after stepping to the next. 1200 × 800, composited over the
 //! page background.
 
 use books3d_engine::{Design, Stage};
@@ -29,7 +30,19 @@ fn main() {
     let page = args.iter().find_map(|a| a.strip_prefix("page=")).and_then(|n| n.parse().ok()).unwrap_or(1);
     let closed = matches!(mode, "closed" | "opening" | "peek" | "spin");
     let design = Design { dark, page, open: !closed, ..Design::default() };
-    let mut stage = Stage::new(&device, &queue, format, design, Params::default());
+    // `shelf`: nine books in a row, the fifth in hand; `seconds` after a step along it.
+    let mut stage = if mode == "shelf" {
+        let hex = |h: u32| [((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0];
+        let covers = [0x2b_3352, 0x6b_2d2a, 0x2f_4a3a, 0xc9_a96e, 0x1d_1d22, 0x8a_5a3c, 0x3d_5a7a, 0xd8_d2c4, 0x5a_2f4f];
+        let designs = covers
+            .iter()
+            .enumerate()
+            .map(|(i, c)| Design { cover: hex(*c), thickness: 1.6 + (i % 4) as f32 * 0.55, leaves: 80 + 30 * (i % 3), dark, open: false, ..Design::default() })
+            .collect();
+        Stage::new_shelf(&device, &queue, format, designs, Params::default(), 4)
+    } else {
+        Stage::new(&device, &queue, format, design, Params::default())
+    };
     stage.resize(w as f32, h as f32);
     let frame = 1.0 / 60.0;
     let mut t = 1.0;
@@ -56,6 +69,12 @@ fn main() {
         "closing" => {
             stage.set_open(false);
             run(&mut stage, &mut t, at);
+        }
+        "shelf" => {
+            if at > 0.0 {
+                stage.step(1);
+                run(&mut stage, &mut t, at);
+            }
         }
         "jump" => {
             // Forty leaves on at once, drawn that far into it.

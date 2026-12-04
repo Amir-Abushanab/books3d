@@ -1,8 +1,10 @@
 //! The renderer: a key-light shadow map, then one 4× MSAA pass drawing the boards, the blocks (page
 //! faces and edges), the live leaves (a shared plane mesh, each leaf's chain and curl in its slot of
-//! a uniform buffer, bent in the vertex shader) and the wall that catches the shadow. Uniform buffers
-//! and plain textures only, so the WebGL 2 build draws the same thing. The background is transparent:
-//! the page behind the canvas shows through.
+//! a uniform buffer, bent in the vertex shader) and the wall that catches the shadow. Every book on
+//! the stage has a slot in a uniform array (where it stands, its colours); mesh vertices name their
+//! book. Books at rest keep their meshes in a static buffer; the one in hand is rebuilt each frame.
+//! Uniform buffers and plain textures only, so the WebGL 2 build draws the same thing. The
+//! background is transparent: the page behind the canvas shows through.
 
 use crate::mesh::{self, Vertex};
 use crate::textures::{self, Image};
@@ -25,8 +27,6 @@ const ROWS: u32 = 73;
 pub(crate) struct Globals {
     pub(crate) view_proj: [[f32; 4]; 4],
     pub(crate) light_view_proj: [[f32; 4]; 4],
-    pub(crate) model: [[f32; 4]; 4],
-    pub(crate) rot: [[f32; 4]; 4],
     pub(crate) eye: [f32; 4],
     pub(crate) ambient: [f32; 4],
     pub(crate) key_dir: [f32; 4],
@@ -42,17 +42,47 @@ pub(crate) struct Globals {
     pub(crate) tint_dark: [f32; 4],
     pub(crate) hue: [f32; 4],
     pub(crate) page: [f32; 4],
-    pub(crate) paper: [f32; 4],
-    pub(crate) ink: [f32; 4],
-    pub(crate) cover: [f32; 4],
-    pub(crate) endpaper: [f32; 4],
-    pub(crate) accent: [f32; 4],
     pub(crate) bounce: [f32; 4],
     pub(crate) bounce2: [f32; 4],
     pub(crate) page_spec: [f32; 4],
     pub(crate) misc: [f32; 4],
     pub(crate) spot_view_proj: [[f32; 4]; 4],
     pub(crate) spot_shadow: [f32; 4],
+}
+
+/// One book's place and look; see `Book` in book.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+pub(crate) struct BookData {
+    pub(crate) model: [[f32; 4]; 4],
+    pub(crate) rot: [[f32; 4]; 4],
+    pub(crate) paper: [f32; 4],
+    pub(crate) ink: [f32; 4],
+    pub(crate) cover: [f32; 4],
+    pub(crate) endpaper: [f32; 4],
+    pub(crate) accent: [f32; 4],
+    pub(crate) look: [f32; 4],
+}
+
+/// Books drawn at once (`MAX_BOOKS` in book.wgsl).
+pub(crate) const MAX_BOOKS: usize = 32;
+const BOOKS_SIZE: u64 = (MAX_BOOKS * size_of::<BookData>()) as u64;
+
+/// What a range of mesh vertices is drawn with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pipe {
+    Face,
+    Edge,
+    Board,
+}
+
+/// A run of mesh vertices: in the static buffer or this frame's, drawn with `pipe`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Draw {
+    pub(crate) fixed: bool,
+    pub(crate) pipe: Pipe,
+    pub(crate) start: u32,
+    pub(crate) end: u32,
 }
 
 /// One live leaf's uniforms; see `Leaf` in book.wgsl.
@@ -74,11 +104,13 @@ const _: () = assert!(SLOT.is_multiple_of(256));
 /// What a frame draws.
 pub(crate) struct Frame<'a> {
     pub(crate) globals: Globals,
+    pub(crate) books: &'a [BookData],
     pub(crate) leaves: &'a [LeafSlot],
-    /// Page faces, then edges, then boards, in one buffer.
+    /// The books at rest, when they changed since the last frame (else the last ones are kept).
+    pub(crate) fixed: Option<&'a [Vertex]>,
+    /// This frame's meshes (the book in hand).
     pub(crate) meshes: &'a [Vertex],
-    pub(crate) faces: u32,
-    pub(crate) edges: u32,
+    pub(crate) draws: &'a [Draw],
     pub(crate) shadow_size: u32,
 }
 
@@ -106,12 +138,18 @@ pub struct Renderer {
     main_layout: wgpu::BindGroupLayout,
     shadow_group: wgpu::BindGroup,
     slots: wgpu::Buffer,
+    slots_capacity: u64,
     slots_group: wgpu::BindGroup,
+    slot_layout: wgpu::BindGroupLayout,
+    books: wgpu::Buffer,
     grid: wgpu::Buffer,
     grid_index: wgpu::Buffer,
     grid_count: u32,
     mesh: wgpu::Buffer,
     mesh_capacity: u64,
+    fixed: wgpu::Buffer,
+    fixed_capacity: u64,
+    fixed_len: u32,
     wall: wgpu::Buffer,
     bump: wgpu::TextureView,
     edge: wgpu::TextureView,
@@ -241,11 +279,14 @@ impl Renderer {
                     count: None,
                 },
                 texture(6, wgpu::TextureSampleType::Depth),
+                uniform(7, false, BOOKS_SIZE),
             ],
         });
         // The shadow pass can't bind the map it draws into: its own layout holds only the uniforms.
-        let shadow_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("shadow"), entries: &[uniform(0, false, globals_size)] });
+        let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("shadow"),
+            entries: &[uniform(0, false, globals_size), uniform(7, false, BOOKS_SIZE)],
+        });
         let slot_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("leaf"), entries: &[uniform(0, true, SLOT)] });
         let main_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
@@ -331,6 +372,12 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let books = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("books"),
+            size: BOOKS_SIZE,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let bump = upload(device, queue, &textures::paper_bump(), wgpu::TextureFormat::R8Unorm, "paper bump");
         let edge = upload(device, queue, &textures::page_edge(), wgpu::TextureFormat::Rgba8UnormSrgb, "page edge");
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -362,28 +409,22 @@ impl Renderer {
         let spot_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &shadow_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: spot_globals.as_entire_binding() }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: spot_globals.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 7, resource: books.as_entire_binding() },
+            ],
         });
-        let main_group = Self::main_group(device, &main_layout, &globals, &bump, &edge, &sampler, &shadow_view, &compare, &spot_view);
+        let main_group = Self::main_group(device, &main_layout, &globals, &books, &bump, &edge, &sampler, &shadow_view, &compare, &spot_view);
         let shadow_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &shadow_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 7, resource: books.as_entire_binding() },
+            ],
         });
-        let slots = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("leaves"),
-            size: SLOT * books3d_sim::WINDOW as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let slots_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &slot_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &slots, offset: 0, size: wgpu::BufferSize::new(SLOT) }),
-            }],
-        });
+        let slots_capacity = SLOT * books3d_sim::WINDOW as u64;
+        let (slots, slots_group) = Self::slots(device, &slot_layout, slots_capacity);
         let (vertices, indices) = grid();
         let grid = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("leaf grid"),
@@ -396,12 +437,9 @@ impl Renderer {
             usage: wgpu::BufferUsages::INDEX,
         });
         let mesh_capacity = 16384 * size_of::<Vertex>() as u64;
-        let mesh = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("meshes"),
-            size: mesh_capacity,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let mesh = vertex_buffer(device, mesh_capacity, "meshes");
+        let fixed_capacity = 16384 * size_of::<Vertex>() as u64;
+        let fixed = vertex_buffer(device, fixed_capacity, "books at rest");
         let wall = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("wall"),
             contents: bytemuck::cast_slice(&mesh::wall(crate::WALL_CENTER, crate::WALL_SIZE)),
@@ -415,12 +453,18 @@ impl Renderer {
             main_layout,
             shadow_group,
             slots,
+            slots_capacity,
             slots_group,
+            slot_layout,
+            books,
             grid,
             grid_index,
             grid_count: indices.len() as u32,
             mesh,
             mesh_capacity,
+            fixed,
+            fixed_capacity,
+            fixed_len: 0,
             wall,
             bump,
             edge,
@@ -435,10 +479,30 @@ impl Renderer {
         }
     }
 
+    /// The live leaves' uniform slots (as many as the window holds: a zine's every leaf).
+    fn slots(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, size: u64) -> (wgpu::Buffer, wgpu::BindGroup) {
+        let slots = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("leaves"),
+            size,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &slots, offset: 0, size: wgpu::BufferSize::new(SLOT) }),
+            }],
+        });
+        (slots, group)
+    }
+
     fn main_group(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         globals: &wgpu::Buffer,
+        books: &wgpu::Buffer,
         bump: &wgpu::TextureView,
         edge: &wgpu::TextureView,
         sampler: &wgpu::Sampler,
@@ -457,6 +521,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(shadow) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(compare) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(spot) },
+                wgpu::BindGroupEntry { binding: 7, resource: books.as_entire_binding() },
             ],
         })
     }
@@ -495,6 +560,7 @@ impl Renderer {
                 device,
                 &self.main_layout,
                 &self.globals,
+                &self.books,
                 &self.bump,
                 &self.edge,
                 &self.sampler,
@@ -504,25 +570,39 @@ impl Renderer {
             );
         }
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&frame.globals));
-        let n = frame.leaves.len().min(books3d_sim::WINDOW);
+        let nb = frame.books.len().min(MAX_BOOKS);
+        if nb > 0 {
+            queue.write_buffer(&self.books, 0, bytemuck::cast_slice(&frame.books[..nb]));
+        }
+        let n = frame.leaves.len();
+        if n as u64 * SLOT > self.slots_capacity {
+            self.slots_capacity = (n as u64 * SLOT).next_power_of_two();
+            (self.slots, self.slots_group) = Self::slots(device, &self.slot_layout, self.slots_capacity);
+        }
         if n > 0 {
-            queue.write_buffer(&self.slots, 0, bytemuck::cast_slice(&frame.leaves[..n]));
+            queue.write_buffer(&self.slots, 0, bytemuck::cast_slice(frame.leaves));
         }
         let bytes = size_of_val(frame.meshes) as u64;
         if bytes > self.mesh_capacity {
             self.mesh_capacity = bytes.next_power_of_two();
-            self.mesh = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("meshes"),
-                size: self.mesh_capacity,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
+            self.mesh = vertex_buffer(device, self.mesh_capacity, "meshes");
         }
         if bytes > 0 {
             queue.write_buffer(&self.mesh, 0, bytemuck::cast_slice(frame.meshes));
         }
+        if let Some(fixed) = frame.fixed {
+            let fb = size_of_val(fixed) as u64;
+            if fb > self.fixed_capacity {
+                self.fixed_capacity = fb.next_power_of_two();
+                self.fixed = vertex_buffer(device, self.fixed_capacity, "books at rest");
+            }
+            if fb > 0 {
+                queue.write_buffer(&self.fixed, 0, bytemuck::cast_slice(fixed));
+            }
+            self.fixed_len = fixed.len() as u32;
+        }
         let total = frame.meshes.len() as u32;
-        let (faces, edges) = (frame.faces, frame.edges);
+        let fixed_bytes = u64::from(self.fixed_len) * size_of::<Vertex>() as u64;
         self.targets(device, width, height);
         let t = self.targets.as_ref().expect("made above");
         let p = &self.pipelines;
@@ -549,10 +629,14 @@ impl Renderer {
             }
             pass.set_bind_group(0, group, &[]);
             pass.set_bind_group(1, &self.slots_group, &[0]);
+            pass.set_pipeline(&p.mesh_shadow);
             if total > 0 {
-                pass.set_pipeline(&p.mesh_shadow);
                 pass.set_vertex_buffer(0, self.mesh.slice(..bytes));
                 pass.draw(0..total, 0..1);
+            }
+            if self.fixed_len > 0 {
+                pass.set_vertex_buffer(0, self.fixed.slice(..fixed_bytes));
+                pass.draw(0..self.fixed_len, 0..1);
             }
             pass.set_pipeline(&p.leaf_shadow);
             pass.set_vertex_buffer(0, self.grid.slice(..));
@@ -580,14 +664,22 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.main_group, &[]);
             pass.set_bind_group(1, &self.slots_group, &[0]);
-            if total > 0 {
-                pass.set_vertex_buffer(0, self.mesh.slice(..bytes));
-                pass.set_pipeline(&p.board);
-                pass.draw(faces + edges..total, 0..1);
-                pass.set_pipeline(&p.face);
-                pass.draw(0..faces, 0..1);
-                pass.set_pipeline(&p.edge);
-                pass.draw(faces..faces + edges, 0..1);
+            let mut bound = None;
+            for d in frame.draws.iter().filter(|d| d.end > d.start) {
+                if bound != Some(d.fixed) {
+                    if d.fixed {
+                        pass.set_vertex_buffer(0, self.fixed.slice(..fixed_bytes.max(1)));
+                    } else {
+                        pass.set_vertex_buffer(0, self.mesh.slice(..bytes.max(1)));
+                    }
+                    bound = Some(d.fixed);
+                }
+                pass.set_pipeline(match d.pipe {
+                    Pipe::Face => &p.face,
+                    Pipe::Edge => &p.edge,
+                    Pipe::Board => &p.board,
+                });
+                pass.draw(d.start..d.end, 0..1);
             }
             pass.set_pipeline(&p.leaf);
             pass.set_vertex_buffer(0, self.grid.slice(..));
@@ -602,6 +694,15 @@ impl Renderer {
         }
         queue.submit([encoder.finish()]);
     }
+}
+
+fn vertex_buffer(device: &wgpu::Device, size: u64, label: &str) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 /// `Mat4` as the shader's column arrays.

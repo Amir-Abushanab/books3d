@@ -24,6 +24,7 @@ mod curve;
 mod leaf;
 mod look;
 mod params;
+mod shelf;
 mod spin;
 
 pub use chunk::{duration_ms, turn_progress, Chunk, Phase};
@@ -34,6 +35,7 @@ use leaf::ease_pf;
 pub use leaf::{CurlUniforms, LiveLeaf, NODES};
 pub use look::{ease_out_cubic, Look};
 pub use params::Params;
+pub use shelf::{hint_offset, step_cost, Row, DRAG_STEP, STEP_MIN_MS, SWIPE_STEP, WHEEL_STEP};
 pub use spin::{shortest, Spin, DRAG_SLOP};
 use std::f32::consts::{FRAC_PI_2, PI};
 

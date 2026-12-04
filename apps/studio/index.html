@@ -14,6 +14,7 @@
       .nav output { min-width: 7ch; text-align: center; opacity: 0.7; }
       .nav input { font: inherit; color: inherit; width: 7ch; padding: 5px 8px; border-radius: 999px; border: 1px solid #8884; background: #8881; }
       .closed .nav .turn { visibility: hidden; }
+      .nav .view { color: inherit; opacity: 0.7; padding: 6px 10px; }
     </style>
   </head>
   <body>
@@ -24,6 +25,7 @@
       <button id="next" class="turn" aria-label="Next page">›</button>
       <input id="goto" class="turn" type="number" min="0" max="600" placeholder="go to" aria-label="Go to page" />
       <button id="toggle">Close</button>
+      <a id="view" class="view" href="?shelf">Shelf</a>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

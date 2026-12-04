@@ -10,7 +10,7 @@ set -e
 cd "$(dirname "$0")"
 WASM=../../target/wasm32-unknown-unknown/web/books3d_web.wasm
 OUT=../../packages/core/wasm
-BUDGET_pkg=${BUDGET_pkg:-110000}
+BUDGET_pkg=${BUDGET_pkg:-116000}
 BUDGET_pkg_webgl=${BUDGET_pkg_webgl:-800000}
 # Panic messages carry the source paths of the crates they come from: drop the machine-specific
 # prefixes, which shortens them and makes the build the same on every machine.

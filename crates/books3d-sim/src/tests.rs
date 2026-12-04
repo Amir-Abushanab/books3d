@@ -487,6 +487,9 @@ fn the_peek_lifts_the_front_board_and_the_front_half_follows() {
     r.seconds(1.5);
     let peek = r.book.board_angles()[0];
     assert!((peek - 5f32.to_radians()).abs() < 2e-3, "{}", peek.to_degrees());
+    // Held there, it comes to rest: no frames while the pointer just sits on the book.
+    r.settle(5.0);
+    assert!(!r.book.moving());
     let follow = BlockSpring::target(5f32.to_radians(), 0.0);
     assert!((r.book.fans[0].yaw - follow).abs() < 2e-3);
     assert!(r.book.fans[1].yaw.abs() < 1e-6);
@@ -810,4 +813,146 @@ fn a_flick_or_a_click_on_the_gathered_edge_turns_it_over() {
         assert_eq!(r.book.split(), 20, "flick {flick}");
         assert!(r.book.chunk().is_none());
     }
+}
+
+/// Runs a row's frames for `s` seconds at 60 Hz.
+fn row_for(row: &mut Row, now: &mut f64, s: f32) {
+    for _ in 0..(s * 60.0) as usize {
+        *now += 1000.0 / 60.0;
+        row.update(1.0 / 60.0, *now);
+    }
+}
+
+#[test]
+fn the_wheel_steps_every_80_px_at_most_once_per_150_ms() {
+    let mut row = Row::new(20, 5);
+    let mut now = 1000.0;
+    assert!(!row.wheel(79.0, now));
+    assert!(row.wheel(2.0, now + 10.0));
+    assert_eq!(row.selected, 6);
+    // A hard, steady scroll: steps keep coming, but never closer than 150 ms.
+    let mut steps = Vec::new();
+    for i in 0..40 {
+        now += 30.0;
+        if row.wheel(-120.0, now) {
+            steps.push(now);
+        }
+        let _ = i;
+    }
+    assert!(steps.len() >= 6, "{steps:?}");
+    assert!(steps.windows(2).all(|w| w[1] - w[0] >= STEP_MIN_MS));
+    // A trackpad's inertia after a step (each event smaller than the last) doesn't step again.
+    let mut row = Row::new(20, 5);
+    now += 1000.0;
+    assert!(row.wheel(90.0, now));
+    let mut mag = 90.0;
+    for _ in 0..40 {
+        now += 16.0;
+        mag *= 0.93;
+        assert!(!row.wheel(mag, now));
+    }
+    assert_eq!(row.selected, 6);
+}
+
+#[test]
+fn a_drag_steps_cheaply_at_first_then_dearer_while_fast() {
+    assert!((step_cost(0.0) - 115.0).abs() < 1e-3 && (step_cost(1.0) - 1200.0).abs() < 1e-2);
+    assert!((step_cost(2.0) - 900.0).abs() < 1e-2 && (step_cost(10.0) - 600.0).abs() < 1e-2);
+    // A fast drag of 1000 px: 60 px for the first book, then the ladder climbs.
+    let mut row = Row::new(40, 20);
+    let mut now = 1000.0;
+    row.press(1000.0, 400.0, now, false);
+    for k in 1..=50 {
+        now += 16.0;
+        row.drag(1000.0 - 20.0 * k as f32, 400.0, now);
+        row.update(0.016, now);
+    }
+    let fast = row.selected - 20;
+    row.release(now + 200.0);
+    // The same distance slowly (250 px/s): the ladder comes back down between books.
+    let mut row = Row::new(40, 20);
+    row.press(1000.0, 400.0, now, false);
+    for k in 1..=250 {
+        now += 16.0;
+        row.drag(1000.0 - 4.0 * k as f32, 400.0, now);
+        row.update(0.016, now);
+    }
+    let slow = row.selected - 20;
+    assert!((1..=3).contains(&fast), "fast: {fast}");
+    assert!(slow >= fast + 2, "slow {slow} vs fast {fast}");
+}
+
+#[test]
+fn a_touch_swipes_sideways_and_leaves_vertical_scrolls_alone() {
+    let mut row = Row::new(10, 3);
+    let mut now = 1000.0;
+    row.press(500.0, 400.0, now, true);
+    for k in 1..=10 {
+        now += 16.0;
+        row.drag(500.0 + k as f32, 400.0 + 12.0 * k as f32, now);
+    }
+    assert!(row.scrolling());
+    row.release(now + 200.0);
+    assert_eq!(row.selected, 3);
+    row.press(500.0, 400.0, now, true);
+    now += 16.0;
+    row.drag(470.0, 402.0, now);
+    assert_eq!(row.selected, 3, "under 64 px");
+    now += 16.0;
+    row.drag(434.0, 403.0, now);
+    assert_eq!(row.selected, 4);
+}
+
+#[test]
+fn a_fling_adds_up_to_three_books_one_per_150_ms_and_the_row_settles_without_overshoot() {
+    let mut row = Row::new(30, 10);
+    let mut now = 1000.0;
+    row.press(800.0, 400.0, now, false);
+    for k in 1..=6 {
+        now += 10.0;
+        row.drag(800.0 - 20.0 * k as f32, 400.0, now);
+        row.update(0.01, now);
+    }
+    assert_eq!(row.selected, 11);
+    row.release(now);
+    let mut times = Vec::new();
+    let mut last = row.selected;
+    let mut prev = row.offset;
+    let target = 14.0;
+    for _ in 0..120 {
+        now += 1000.0 / 60.0;
+        row.update(1.0 / 60.0, now);
+        if row.selected != last {
+            times.push(now);
+            last = row.selected;
+        }
+        assert!(row.offset <= target + 1e-4 && row.offset >= prev - 1e-4, "{} after {prev}", row.offset);
+        prev = row.offset;
+    }
+    assert_eq!(row.selected, 14, "a fling of 1200 px/s adds three");
+    assert!(times.windows(2).all(|w| w[1] - w[0] >= STEP_MIN_MS));
+    assert!(!row.update(1.0 / 60.0, now) && row.offset == 14.0);
+}
+
+#[test]
+fn the_hint_nudges_out_and_back() {
+    assert_eq!(hint_offset(0.0), 0.0);
+    assert!((hint_offset(352.0) - 0.42).abs() < 1e-3);
+    assert!(hint_offset(1100.0).abs() < 1e-6);
+    let mut row = Row::new(5, 0);
+    let mut now = 1000.0;
+    row.hint(now);
+    let mut peak = 0.0f32;
+    for _ in 0..80 {
+        now += 1000.0 / 60.0;
+        row.update(1.0 / 60.0, now);
+        peak = peak.max(row.display(now));
+    }
+    assert!((peak - 0.42).abs() < 0.01);
+    assert!(!row.update(1.0 / 60.0, now));
+    // A wheel step settles with a little give.
+    let mut row = Row::new(5, 0);
+    assert!(row.step(1, now));
+    row_for(&mut row, &mut now, 2.0);
+    assert_eq!(row.offset, 1.0);
 }

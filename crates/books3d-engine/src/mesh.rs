@@ -2,6 +2,7 @@
 //! edges, and the boards with the spine between them. Everything is in the page frame: x across from
 //! the spine, y up the page, z through the stack.
 
+use crate::gpu::{Draw, Pipe};
 use crate::{BOARD_SQUARE, SPINE_BULGE};
 use books3d_sim::{Book, BLOCK_NODES, BOARD, PAGE_HEIGHT, PAGE_WIDTH};
 use bytemuck::{Pod, Zeroable};
@@ -214,6 +215,35 @@ pub(crate) fn boards(book: &Book, out: &mut Vec<Vertex>) {
         let y = 0.5 * PAGE_HEIGHT;
         let v = |p: Vec2, up: bool| vtx(at(p, if up { y } else { -y }), 1.0, n, 0.0, Vec2::new(0.0, if up { 1.0 } else { 0.0 }), [0.0; 4]);
         quad(out, v(a, false), v(b, false), v(a, true), v(b, true));
+    }
+}
+
+/// A book's whole mesh: page faces, edges, then boards; returns how many of each.
+pub(crate) fn book_mesh(book: &Book, out: &mut Vec<Vertex>) -> [u32; 3] {
+    let start = out.len();
+    block_faces(book, out);
+    let faces = out.len() - start;
+    block_edges(book, out);
+    let edges = out.len() - start - faces;
+    boards(book, out);
+    let boards = out.len() - start - faces - edges;
+    [faces as u32, edges as u32, boards as u32]
+}
+
+/// Appends a book's mesh to a frame's buffer as book `index` (each vertex names its book in a0.w as
+/// kind + 8 × book), and its draws.
+pub(crate) fn append(out: &mut Vec<Vertex>, mesh: &[Vertex], counts: [u32; 3], index: usize, fixed: bool, draws: &mut Vec<Draw>) {
+    let base = out.len() as u32;
+    let tag = 8.0 * index as f32;
+    out.extend(mesh.iter().map(|v| {
+        let mut v = *v;
+        v.a0[3] += tag;
+        v
+    }));
+    let mut start = base;
+    for (count, pipe) in counts.into_iter().zip([Pipe::Face, Pipe::Edge, Pipe::Board]) {
+        draws.push(Draw { fixed, pipe, start, end: start + count });
+        start += count;
     }
 }
 

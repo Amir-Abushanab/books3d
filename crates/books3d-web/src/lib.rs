@@ -50,9 +50,10 @@ fn err(e: &dyn std::fmt::Display) -> JsValue {
 
 #[wasm_bindgen]
 impl BookView {
-    /// Starts the GPU on `canvas` (sized by the page, in device pixels) with a design and a feel
-    /// (`Design::from_slice`, `Params::from_slice` layouts).
-    pub async fn create(canvas: web_sys::HtmlCanvasElement, design: &[f32], params: &[f32]) -> Result<BookView, JsValue> {
+    /// Starts the GPU on `canvas` (sized by the page, in device pixels) with a feel
+    /// (`Params::from_slice` layout) and either one design (`Design::from_slice` layout) or, for a
+    /// shelf, several one after another with `selected` in hand.
+    pub async fn create(canvas: web_sys::HtmlCanvasElement, design: &[f32], params: &[f32], shelf: bool, selected: u32) -> Result<BookView, JsValue> {
         console_error_panic_hook::set_once();
         let (width, height) = (canvas.width().max(1), canvas.height().max(1));
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -87,7 +88,13 @@ impl BookView {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         surface.configure(&device, &config);
-        let stage = Stage::new(&device, &queue, format, Design::from_slice(design), Params::from_slice(params));
+        let params = Params::from_slice(params);
+        let stage = if shelf {
+            let designs = design.chunks(Design::FIELDS).map(Design::from_slice).collect();
+            Stage::new_shelf(&device, &queue, format, designs, params, selected as usize)
+        } else {
+            Stage::new(&device, &queue, format, Design::from_slice(design), params)
+        };
         if let Some(f) = failure.get() {
             return Err(JsValue::from_str(&f));
         }
@@ -130,6 +137,35 @@ impl BookView {
     /// whether the page changes.
     pub fn go_to(&mut self, page: u32) -> bool {
         self.stage.go_to(page as usize)
+    }
+
+    /// The shelf's book in hand, and how many it holds.
+    pub fn selected(&self) -> u32 {
+        self.stage.selected() as u32
+    }
+
+    pub fn books(&self) -> u32 {
+        self.stage.books() as u32
+    }
+
+    /// Picks a book from the shelf (only while the one in hand is closed). Returns whether it changed.
+    pub fn select(&mut self, i: u32) -> bool {
+        self.stage.select(i as usize)
+    }
+
+    /// Steps along the shelf by one book (`dir` ±1).
+    pub fn step(&mut self, dir: i32) -> bool {
+        self.stage.step(dir)
+    }
+
+    /// A wheel's travel (CSS pixels) at `t` seconds. Returns whether the shelf took it.
+    pub fn wheel(&mut self, dx: f32, dy: f32, t: f64) -> bool {
+        self.stage.wheel(dx, dy, t)
+    }
+
+    /// Nudges the shelf out and back, to show it moves.
+    pub fn hint(&mut self) {
+        self.stage.hint();
     }
 
     /// Opens (`true`) or closes the book.

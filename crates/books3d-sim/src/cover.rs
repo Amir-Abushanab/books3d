@@ -187,8 +187,8 @@ impl BlockSpring {
 pub(crate) fn ease_peek(peek: f32, hovered: bool, look: f32, fdt: f32) -> f32 {
     let target = if hovered { (5f32.to_radians() - look * 28f32.to_radians()).max(0.0) } else { 0.0 };
     let p = ease_pf(peek, target, 0.075, fdt);
-    if (p - target).abs() < 1e-4 && target == 0.0 {
-        0.0
+    if (p - target).abs() < 1e-4 {
+        target
     } else {
         p
     }
