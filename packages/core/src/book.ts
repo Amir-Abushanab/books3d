@@ -28,9 +28,12 @@ export interface Book {
   destroy(): void;
 }
 
+// `BookView.pointer` kinds.
 const KIND_DOWN = 0;
 const KIND_MOVE = 1;
 const KIND_UP = 2;
+const KIND_CANCEL = 3;
+const KIND_LEAVE = 4;
 
 async function hasWebGPU(): Promise<boolean> {
   const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
@@ -57,8 +60,9 @@ function freshCanvas(old: HTMLCanvasElement): HTMLCanvasElement {
 }
 
 /**
- * Puts a book on `canvas`. The canvas keeps its CSS size; the book renders at its device pixels (up
- * to `maxDpr`), draws only while something moves, and turns pages by drag, flick, click or arrow keys.
+ * Puts an open book on `canvas`. The canvas keeps its CSS size and a transparent background (the page
+ * behind it shows through); the book renders at its device pixels (up to `maxDpr`), draws only while
+ * something moves, and turns pages by drag, click or arrow keys.
  */
 export async function createBook(canvas: HTMLCanvasElement, options: BookOptions = {}): Promise<Book> {
   let design: Design = { ...DEFAULT_DESIGN, ...options.design };
@@ -66,9 +70,11 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
   const maxDpr = options.maxDpr ?? 2;
   let backend: Backend = options.backend && options.backend !== "auto" ? options.backend : (await hasWebGPU()) ? "webgpu" : "webgl";
 
+  let css = { width: 1, height: 1 };
   const size = () => {
     const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     const r = canvas.getBoundingClientRect();
+    css = { width: Math.max(1, r.width), height: Math.max(1, r.height) };
     canvas.width = Math.max(1, Math.round(r.width * dpr));
     canvas.height = Math.max(1, Math.round(r.height * dpr));
   };
@@ -85,6 +91,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     const mod = await load(backend);
     view = await mod.BookView.create(canvas, designArray(design), paramsArray(params));
   }
+  view.resize(canvas.width, canvas.height, css.width, css.height);
 
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   view.set_reduced_motion(reduced.matches);
@@ -120,34 +127,36 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     if (!frame && !destroyed) frame = requestAnimationFrame(tick);
   };
 
-  const ndc = (e: PointerEvent): [number, number] => {
+  const at = (e: PointerEvent): [number, number] => {
     const r = canvas.getBoundingClientRect();
-    return [((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2];
+    return [e.clientX - r.left, e.clientY - r.top];
   };
   const onDown = (e: PointerEvent) => {
     if (held != null || e.button > 0) return;
-    const [x, y] = ndc(e);
+    const [x, y] = at(e);
     if (view.pointer(KIND_DOWN, x, y, e.timeStamp / 1000)) {
       held = e.pointerId;
       canvas.setPointerCapture(e.pointerId);
       e.preventDefault();
-      wake();
     }
+    wake();
   };
   const onMove = (e: PointerEvent) => {
-    if (e.pointerId !== held) return;
-    // Every sample the browser batched into this event, with its own time: the engine fits a line
-    // through them for a steady hand and an honest release speed.
-    const samples = e.getCoalescedEvents?.() ?? [];
-    for (const s of samples.length ? samples : [e]) {
-      const [x, y] = ndc(s);
-      view.pointer(KIND_MOVE, x, y, s.timeStamp / 1000);
-    }
+    if (held != null && e.pointerId !== held) return;
+    // Hover moves matter too: the cursor curls the page under it and leans the stacks.
+    const [x, y] = at(e);
+    view.pointer(KIND_MOVE, x, y, e.timeStamp / 1000);
+    wake();
   };
   const onUp = (e: PointerEvent) => {
     if (e.pointerId !== held) return;
     held = null;
-    view.pointer(KIND_UP, 0, 0, e.timeStamp / 1000);
+    view.pointer(e.type === "pointercancel" ? KIND_CANCEL : KIND_UP, 0, 0, e.timeStamp / 1000);
+    wake();
+  };
+  const onLeave = () => {
+    if (held != null) return;
+    view.pointer(KIND_LEAVE, 0, 0, now());
     wake();
   };
   const onKey = (e: KeyboardEvent) => {
@@ -165,10 +174,11 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
   canvas.addEventListener("pointermove", onMove);
   canvas.addEventListener("pointerup", onUp);
   canvas.addEventListener("pointercancel", onUp);
+  canvas.addEventListener("pointerleave", onLeave);
   canvas.addEventListener("keydown", onKey);
   const resize = new ResizeObserver(() => {
     size();
-    view.resize(canvas.width, canvas.height);
+    view.resize(canvas.width, canvas.height, css.width, css.height);
     wake();
   });
   resize.observe(canvas);
@@ -182,7 +192,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
       return page;
     },
     flip(dir) {
-      const ok = view.flip(dir, now());
+      const ok = view.flip(dir);
       if (ok) wake();
       return ok;
     },
@@ -196,6 +206,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     setDesign(d) {
       design = { ...design, ...d };
       view.set_design(designArray(design));
+      page = view.opened();
       wake();
     },
     destroy() {
@@ -207,6 +218,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerup", onUp);
       canvas.removeEventListener("pointercancel", onUp);
+      canvas.removeEventListener("pointerleave", onLeave);
       canvas.removeEventListener("keydown", onKey);
       view.free();
     },

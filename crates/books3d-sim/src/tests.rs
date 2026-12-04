@@ -1,0 +1,358 @@
+use super::*;
+
+/// A book stepped by a fixed frame rate, with its own clock.
+struct Run {
+    book: Book,
+    now: f64,
+    hz: f32,
+}
+
+impl Run {
+    fn new(leaves: usize, split: usize, hz: f32) -> Self {
+        let mut r = Self { book: Book::new(leaves, split, 0.8, Params::default()), now: 1000.0, hz };
+        r.frames(2);
+        r
+    }
+
+    fn frame(&mut self) {
+        self.now += 1000.0 / f64::from(self.hz);
+        self.book.step(1.0 / self.hz, self.now);
+    }
+
+    fn frames(&mut self, n: usize) {
+        for _ in 0..n {
+            self.frame();
+        }
+    }
+
+    fn seconds(&mut self, s: f32) {
+        self.frames((s * self.hz).round() as usize);
+    }
+
+    fn leaf(&self, leaf: usize) -> &LiveLeaf {
+        self.book.live().iter().find(|l| l.leaf == leaf).expect("leaf is live")
+    }
+
+    /// Runs until the book stops moving; returns the seconds it took.
+    fn settle(&mut self, max: f32) -> f32 {
+        let mut t = 0.0;
+        while self.book.moving() && t < max {
+            self.frame();
+            t += 1.0 / self.hz;
+        }
+        t
+    }
+}
+
+fn length(nodes: &[Vec2]) -> f32 {
+    nodes.windows(2).map(|w| (w[1] - w[0]).length()).sum()
+}
+
+#[test]
+fn integrate_keeps_the_length() {
+    let mut out = [Vec2::ZERO; NODES];
+    for (amp, offset) in [(0.0, 0.0), (1.0, 0.0), (1.0, 0.3), (-0.6, -0.4), (0.4, 1.2)] {
+        let c = Curve::new(3.58, 4.0, 0.089, 1.99, 0.0, Thin { head: 0.38, turn_start: 0.015, turn_end: 0.13 }, amp);
+        integrate(|u| c.theta(u), PAGE_WIDTH, offset, &mut out);
+        let l = length(&out);
+        assert!((l - PAGE_WIDTH).abs() < PAGE_WIDTH * 0.01, "amp {amp} offset {offset}: length {l}");
+        // Equal spacing.
+        let seg = PAGE_WIDTH / (NODES - 1) as f32;
+        for w in out.windows(2) {
+            assert!(((w[1] - w[0]).length() - seg).abs() < seg * 0.05);
+        }
+    }
+}
+
+#[test]
+fn a_flat_curve_is_a_straight_offset_line() {
+    let mut out = [Vec2::ZERO; NODES];
+    let c = Curve::new(3.58, 4.0, 0.089, 1.99, 0.0, Thin { head: 0.38, turn_start: 0.015, turn_end: 0.13 }, 0.0);
+    integrate(|u| c.theta(u), PAGE_WIDTH, 0.25, &mut out);
+    for (k, p) in out.iter().enumerate() {
+        assert!((p.y - 0.25).abs() < 1e-5);
+        assert!((p.x - PAGE_WIDTH * k as f32 / (NODES - 1) as f32).abs() < 1e-3);
+    }
+}
+
+#[test]
+fn the_pose_is_pure() {
+    // Stepping with no time passing poses the same chain again.
+    let mut r = Run::new(40, 10, 60.0);
+    r.seconds(1.0);
+    let before: Vec<_> = r.book.live().iter().map(|l| l.nodes).collect();
+    let now = r.now;
+    r.book.step(0.0, now);
+    r.book.step(0.0, now);
+    let after: Vec<_> = r.book.live().iter().map(|l| l.nodes).collect();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn at_rest_leaves_lie_on_their_sides() {
+    let r = Run::new(40, 10, 60.0);
+    let pushed = r.book.pushed();
+    assert!((pushed - 10.0 / 39.0).abs() < 1e-3);
+    for l in r.book.live() {
+        let expect = if l.leaf < 10 { PI } else { 0.0 };
+        assert_eq!(l.angle, expect);
+        // The end of each leaf points the frame's way back to flat: right leaves end near −yaw, left
+        // ones near π − yaw (the frame's own turn puts both flat).
+        let end = l.nodes[NODES - 1] - l.nodes[NODES - 2];
+        let world = end.y.atan2(end.x) + r.book.frame_yaw();
+        let flat = if l.leaf < 10 { PI } else { 0.0 };
+        assert!((world - flat).abs() < 0.25, "leaf {} ends at {world}", l.leaf);
+    }
+}
+
+#[test]
+fn a_flip_turns_one_leaf_in_about_a_second_without_bouncing() {
+    let mut r = Run::new(40, 10, 60.0);
+    assert!(r.book.flip(1));
+    let mut peak = 0.0f32;
+    let mut prev = 0.0f32;
+    let mut t = 0.0;
+    let mut landed = None;
+    while t < 3.0 {
+        r.frame();
+        t += 1.0 / 60.0;
+        let a = r.leaf(10).angle;
+        assert!(a + 1e-6 >= prev, "the leaf swung back at {t}: {a} < {prev}");
+        prev = a;
+        peak = peak.max(a);
+        // Past 0.9π the shape is fully turned: the rest is a slow, invisible crawl.
+        if landed.is_none() && a >= 0.9 * PI {
+            landed = Some(t);
+        }
+    }
+    assert_eq!(r.book.split(), 11);
+    assert!(peak <= PI);
+    let landed = landed.expect("the leaf lands");
+    assert!((0.4..1.4).contains(&landed), "landed after {landed} s");
+}
+
+#[test]
+fn the_turn_takes_the_same_time_at_any_frame_rate() {
+    let mut times = Vec::new();
+    for hz in [30.0, 60.0, 144.0] {
+        let mut r = Run::new(40, 10, hz);
+        r.book.flip(1);
+        let mut t = 0.0;
+        while r.leaf(10).angle < 0.9 * PI && t < 3.0 {
+            r.frame();
+            t += 1.0 / hz;
+        }
+        times.push(t);
+    }
+    // 30 Hz runs 60 Hz substeps; faster displays integrate a little more finely.
+    assert!((times[0] - times[1]).abs() < 0.04, "{times:?}");
+    assert!((times[2] - times[1]).abs() < 0.15, "{times:?}");
+}
+
+#[test]
+fn a_leaf_never_passes_the_one_above() {
+    let mut r = Run::new(40, 10, 60.0);
+    r.book.flip(1);
+    r.frames(3);
+    r.book.flip(1);
+    r.frames(2);
+    r.book.flip(1);
+    for _ in 0..240 {
+        r.frame();
+        let live = r.book.live();
+        for w in live.windows(2) {
+            assert!(w[1].angle <= w[0].angle + 1e-5, "leaf {} at {} passed leaf {} at {}", w[1].leaf, w[1].angle, w[0].leaf, w[0].angle);
+        }
+    }
+    r.settle(12.0);
+    assert_eq!(r.book.split(), 13);
+}
+
+#[test]
+fn the_window_follows_the_reading_position() {
+    let mut r = Run::new(40, 0, 60.0);
+    for _ in 0..12 {
+        r.book.flip(1);
+        r.settle(12.0);
+    }
+    assert_eq!(r.book.split(), 12);
+    let live: Vec<_> = r.book.live().iter().map(|l| l.leaf).collect();
+    assert_eq!(live, (10..16).collect::<Vec<_>>());
+    assert_eq!((r.book.block(0).lo, r.book.block(0).hi), (0, 10));
+    assert_eq!((r.book.block(1).lo, r.book.block(1).hi), (16, 40));
+    for l in r.book.live() {
+        assert!((l.angle - if l.leaf < 12 { PI } else { 0.0 }).abs() < 0.06);
+    }
+    // Back again: the window keeps more leaves ahead.
+    for _ in 0..4 {
+        r.book.flip(-1);
+        r.settle(12.0);
+    }
+    assert_eq!(r.book.split(), 8);
+    let live: Vec<_> = r.book.live().iter().map(|l| l.leaf).collect();
+    assert_eq!(live, (5..11).collect::<Vec<_>>());
+}
+
+/// A drag on the right page from `x0` by `dx` pixels over `ms`, then release.
+fn drag(r: &mut Run, dx: f32, ms: f32) {
+    let hit = Hit { left: false, u: 0.8, v: 0.5 };
+    let x0 = 900.0;
+    assert!(r.book.pointer_down(x0, 480.0, Some(hit), r.now));
+    let frames = (ms / 1000.0 * r.hz).max(1.0) as usize;
+    for k in 1..=frames {
+        let x = x0 + dx * k as f32 / frames as f32;
+        r.book.pointer_move(x, 480.0, hit, 1200.0);
+        r.frame();
+    }
+    r.book.pointer_up(r.now, false);
+}
+
+#[test]
+fn a_short_drag_toward_the_turn_commits_it_and_drops_the_speed() {
+    let mut r = Run::new(40, 10, 60.0);
+    drag(&mut r, -12.0, 200.0);
+    let l = r.leaf(10);
+    assert_eq!(l.omega, 0.0, "release discards the velocity");
+    assert_eq!(l.snap, Some(PI));
+    r.settle(12.0);
+    assert_eq!(r.book.split(), 11);
+    assert!(PI - r.leaf(10).angle < 0.06);
+}
+
+#[test]
+fn a_drag_that_ends_back_where_it_started_falls_back() {
+    let mut r = Run::new(40, 10, 60.0);
+    let hit = Hit { left: false, u: 0.8, v: 0.5 };
+    // Out 360 px, then back to 3 px short of the start: under 5 px net, so it falls back.
+    assert!(r.book.pointer_down(900.0, 480.0, Some(hit), r.now));
+    for k in 1..=30 {
+        r.book.pointer_move(900.0 - 12.0 * k as f32, 480.0, hit, 1200.0);
+        r.frame();
+    }
+    assert!(r.leaf(10).angle > 1.0);
+    for k in 1..=30 {
+        r.book.pointer_move(540.0 + 11.9 * k as f32, 480.0, hit, 1200.0);
+        r.frame();
+    }
+    r.book.pointer_up(r.now, false);
+    r.settle(12.0);
+    assert_eq!(r.book.split(), 10);
+    assert!(r.leaf(10).angle < 0.06);
+    // Dragged the wrong way (to the right on a right-hand leaf): it stays.
+    r.now += 300.0;
+    drag(&mut r, 40.0, 200.0);
+    r.settle(12.0);
+    assert_eq!(r.book.split(), 10);
+}
+
+#[test]
+fn dragging_follows_the_pointer_mapping() {
+    let mut r = Run::new(40, 10, 60.0);
+    let hit = Hit { left: false, u: 0.9, v: 0.5 };
+    assert!(r.book.pointer_down(900.0, 480.0, Some(hit), r.now));
+    // 73% of the width is a half turn.
+    r.book.pointer_move(900.0 - 0.73 * 1200.0 * 0.5, 480.0, hit, 1200.0);
+    r.seconds(1.0);
+    let a = r.leaf(10).angle;
+    let f = 0.08 * (1.0 - (-0.73f32 * 600.0 / 12.0).exp()) + 0.92 * 0.5;
+    assert!((a - PI * f).abs() < 1e-3, "{a} vs {}", PI * f);
+    r.book.pointer_up(r.now, false);
+}
+
+#[test]
+fn a_click_turns_toward_its_half() {
+    let mut r = Run::new(40, 10, 60.0);
+    let right = Hit { left: false, u: 0.5, v: 0.5 };
+    assert!(r.book.pointer_down(900.0, 480.0, Some(right), r.now));
+    r.frame();
+    r.book.pointer_up(r.now, false);
+    r.settle(12.0);
+    assert_eq!(r.book.split(), 11);
+    r.now += 100.0;
+    let left = Hit { left: true, u: 0.5, v: 0.5 };
+    assert!(r.book.pointer_down(300.0, 480.0, Some(left), r.now));
+    r.frame();
+    r.book.pointer_up(r.now, false);
+    r.settle(12.0);
+    assert_eq!(r.book.split(), 10);
+    assert!(r.leaf(10).angle < 0.06);
+}
+
+#[test]
+fn a_press_brakes_a_flying_leaf() {
+    let flight = |press: bool| {
+        let mut r = Run::new(40, 10, 60.0);
+        r.book.flip(1);
+        r.seconds(0.3);
+        let a = r.leaf(10).angle;
+        assert!(a > 0.25 && a < PI - 0.25, "{a}");
+        if press {
+            assert!(r.book.pointer_down(300.0, 480.0, Some(Hit { left: true, u: 0.5, v: 0.5 }), r.now));
+        }
+        r.seconds(0.15);
+        (r.leaf(10).angle - a, r)
+    };
+    let (free, _) = flight(false);
+    let (braked, mut r) = flight(true);
+    assert!(braked < free * 0.8, "braked {braked} vs free {free}");
+    // Moving the pointer takes the flying leaf (it heads to the pressed side).
+    let hit = Hit { left: true, u: 0.5, v: 0.5 };
+    r.book.pointer_move(290.0, 480.0, hit, 1200.0);
+    r.frame();
+    assert!(r.leaf(10).dragging);
+    r.book.pointer_up(r.now, false);
+    r.settle(12.0);
+    assert!(r.book.live().iter().all(|l| l.angle < 0.06 || l.angle > PI - 0.06));
+}
+
+#[test]
+fn hover_curls_the_top_leaf() {
+    let mut r = Run::new(40, 10, 60.0);
+    r.book.set_hover(Some(Hover { ndc: Vec2::new(0.5, 0.0), hit: Some(Hit { left: false, u: 0.9, v: 0.5 }) }));
+    r.seconds(1.0);
+    let l = r.leaf(10);
+    assert!(l.hovered);
+    assert!(l.curl_uniforms.amount > 1.0, "{}", l.curl_uniforms.amount);
+    assert!(r.book.pushed() > 10.0 / 39.0, "the cursor pushes");
+    r.book.set_hover(None);
+    r.settle(12.0);
+    assert!(!r.book.moving());
+    assert_eq!(r.leaf(10).curl_uniforms.amount, 0.0);
+}
+
+#[test]
+fn blocks_and_boards_hold_the_rest_of_the_book() {
+    let r = Run::new(60, 20, 60.0);
+    let (left, right) = (r.book.block(0), r.book.block(1));
+    let live = r.book.live().len();
+    assert_eq!(left.hi - left.lo + right.hi - right.lo + live, 60);
+    // Each block's top is above its bottom along the stack (as seen from the side it lies on).
+    let n = r.book.leaf_step();
+    let thick = |b: &Block| (b.layers[0][0] - b.layers[2][0]).length();
+    assert!((thick(right) - (right.hi - right.lo) as f32 * n).abs() < 0.05);
+    // The boards sit outside the blocks.
+    let c = r.book.cover(1);
+    assert!((c.inner[0] - c.outer[0]).length() > BOARD * 0.9);
+    let len = length(&c.inner);
+    assert!((len - PAGE_WIDTH - BOARD_OVERHANG).abs() < 0.3, "{len}");
+}
+
+#[test]
+fn reduced_motion_lands_at_once() {
+    let mut r = Run::new(40, 10, 60.0);
+    r.book.set_instant(true);
+    r.book.flip(1);
+    r.frames(3);
+    assert_eq!(r.leaf(10).angle, PI);
+    assert_eq!(r.book.split(), 11);
+}
+
+#[test]
+fn params_round_trip() {
+    let p = Params::default();
+    assert_eq!(Params::from_slice(&p.to_array()), p);
+    assert_eq!(Params::from_slice(&[]), p);
+    let mut a = p.to_array();
+    a[1] = f32::NAN;
+    assert_eq!(Params::from_slice(&a).damping, p.damping);
+}

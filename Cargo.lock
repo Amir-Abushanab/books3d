@@ -76,7 +76,6 @@ dependencies = [
  "books3d-engine",
  "books3d-sim",
  "console_error_panic_hook",
- "glam",
  "log",
  "wasm-bindgen",
  "wasm-bindgen-futures",

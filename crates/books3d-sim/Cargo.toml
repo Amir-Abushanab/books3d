@@ -1,6 +1,6 @@
 [package]
 name = "books3d-sim"
-description = "The page physics: XPBD leaf chains on a fixed clock, pointer fitting, turns. No GPU, no platform code."
+description = "The page physics: live leaves on damped spine-angle springs, posed by an analytic curve; the drag, hover and push. No GPU, no platform code."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

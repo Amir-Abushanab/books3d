@@ -1,208 +1,279 @@
-//! One leaf as a chain of nodes across its width, in the book's cross-section: x runs from the spine
-//! to the right-hand stack, y is height above the book's base, a page is 1 wide, and the root node is
-//! pinned in the binding. Constraints are XPBD (Macklin, Müller and Chentanez 2016) solved with
-//! one iteration per substep ("Small Steps in Physics Simulation", Macklin et al. 2019), so stiffness
-//! is set by compliance and doesn't change with the step rate or an iteration count.
+//! A live leaf: its spine angle and the eased values layered on top (render angle, drag flop, drag
+//! curl, cursor lift), and its posed chain.
 
+use crate::curve::{clamp01, smooth_damp, smoothstep, smoothstep01};
+use crate::Params;
 use glam::Vec2;
+use std::f32::consts::{FRAC_PI_2, PI};
 
-/// Nodes per leaf. The renderer reads them as 33 control points of a cubic Hermite curve.
+/// Nodes across a leaf (spine to fore-edge).
 pub const NODES: usize = 33;
-/// Rest length of one segment.
-pub(crate) const SEG: f32 = 1.0 / (NODES - 1) as f32;
-/// Inverse mass of a node: the page weighs 1 in all.
-const W: f32 = NODES as f32;
-/// Joints out of the spine that bend like paper even on a board (a cover's hinge).
-const HINGE: usize = 2;
 
-pub(crate) struct Leaf {
-    pub(crate) pos: [Vec2; NODES],
-    pub(crate) vel: [Vec2; NODES],
-    /// Positions at the start of the substep (velocities come from the move).
-    start: [Vec2; NODES],
-    /// Nodes the stack pushed up this substep.
-    contact: [bool; NODES],
-    /// Positions at the previous fixed step, for the renderer's blend.
-    pub(crate) last: [Vec2; NODES],
-    /// The side the leaf is heading for or resting on: +1 right, -1 left.
-    pub(crate) side: f32,
-    /// The root's current lean, -1 (left) to 1 (right); eases toward `side`, or 0 while held.
-    pub(crate) lean: f32,
-    pub(crate) asleep: bool,
-    /// Seconds spent below the sleep speed.
-    pub(crate) quiet: f32,
-    /// The stack height under the leaf when it fell asleep (a change wakes it).
-    pub(crate) slept_on: f32,
-    /// Bending stiffness multiplier (covers are boards, not paper).
-    pub(crate) stiffness: f32,
+/// `x += (target − x)·k` once per 60 Hz frame, made frame-rate independent with `fdt = 60·dt`.
+pub(crate) fn ease_pf(x: f32, target: f32, k: f32, fdt: f32) -> f32 {
+    x + (target - x) * (1.0 - (1.0 - k).powf(fdt))
 }
 
-impl Leaf {
-    /// A leaf bound at `root` (in the spine), lying out toward `side`.
-    pub(crate) fn new(root: Vec2, side: f32, stiffness: f32) -> Self {
-        let a = if side > 0.0 { 0.05 } else { std::f32::consts::PI - 0.05 };
-        let dir = Vec2::from_angle(a);
-        let pos = std::array::from_fn(|i| root + dir * (i as f32 * SEG));
+/// What the vertex shader's drag curl needs (a roll of the page about a pivot line).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CurlUniforms {
+    /// Roll at full span, radians (0: no curl).
+    pub amount: f32,
+    pub power: f32,
+    /// Fold direction across the page, radians.
+    pub angle: f32,
+    pub pivot_u: f32,
+    pub pivot_v: f32,
+    pub span: f32,
+    pub stretch: f32,
+    /// +1 while the leaf faces right, −1 once past upright: keeps the roll lifting off the stack.
+    pub lift_sign: f32,
+}
+
+/// The drag curl's eased state.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Curl {
+    curl: f32,
+    angle: f32,
+    applied: f32,
+    applied_vel: f32,
+    glide: bool,
+    was_dragged: bool,
+}
+
+/// The tip flop after release: it relaxes as the leaf travels, not over time.
+#[derive(Clone, Copy, Debug)]
+struct FlopRelease {
+    p0: f32,
+    t0: f64,
+    held: f32,
+    exit: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct LiveLeaf {
+    /// The leaf's index in the book.
+    pub leaf: usize,
+    /// 0 lying on the right stack, π on the left, π/2 upright.
+    pub angle: f32,
+    /// `angle` low-passed: what the shape, curl and shading use.
+    pub render_angle: f32,
+    /// Radians per 60 Hz frame.
+    pub omega: f32,
+    pub drag_target: f32,
+    /// 0, π, π/2 (upright) or none.
+    pub snap: Option<f32>,
+    pub dragging: bool,
+    pub hovered: bool,
+    pub(crate) was_dragging_prev: bool,
+    pub(crate) brake_start: Option<f64>,
+    /// The side the leaf left from (0 or π).
+    pub(crate) trail_origin: f32,
+    /// Where the pointer is on the page: U 0 at the spine to 1 at the fore-edge, V 0 at the foot.
+    pub grab_u: f32,
+    pub grab_v: f32,
+    pub(crate) drag_flop: f32,
+    flop_armed: bool,
+    flop_release: Option<FlopRelease>,
+    pub(crate) cursor_lift: f32,
+    pub(crate) cursor_lift_offset: f32,
+    pub(crate) hide_frames: u32,
+    curl: Curl,
+    pub curl_uniforms: CurlUniforms,
+    /// The posed chain in the page frame (stack offset included).
+    pub nodes: [Vec2; NODES],
+}
+
+impl LiveLeaf {
+    pub(crate) fn new(leaf: usize, angle: f32) -> Self {
         Self {
-            pos,
-            vel: [Vec2::ZERO; NODES],
-            start: pos,
-            contact: [false; NODES],
-            last: pos,
-            side,
-            lean: side,
-            asleep: false,
-            quiet: 0.0,
-            slept_on: 0.0,
-            stiffness,
+            leaf,
+            angle,
+            render_angle: angle,
+            omega: 0.0,
+            drag_target: angle,
+            snap: Some(if angle > FRAC_PI_2 { PI } else { 0.0 }),
+            dragging: false,
+            hovered: false,
+            was_dragging_prev: false,
+            brake_start: None,
+            trail_origin: PI,
+            grab_u: 1.0,
+            grab_v: 0.5,
+            drag_flop: 0.0,
+            flop_armed: false,
+            flop_release: None,
+            cursor_lift: 0.0,
+            cursor_lift_offset: 0.0,
+            hide_frames: 0,
+            curl: Curl::default(),
+            curl_uniforms: CurlUniforms::default(),
+            nodes: [Vec2::ZERO; NODES],
         }
     }
 
-    /// Forces for one substep of `h` seconds: gravity, the turn toward the leaf's side (an angular
-    /// acceleration `turn` about the spine, in rad/s²; 0 while held), damping and air drag.
-    pub(crate) fn begin_substep(&mut self, gravity: f32, turn: f32, damping: f32, air: f32, h: f32) {
-        let keep = (-damping * h).exp();
-        let air_keep = (-air * h).exp();
-        for i in 1..NODES {
-            let mut v = self.vel[i];
-            v.y -= gravity * h;
-            // Like the spine's spring in a real binding: it carries a leaf over the top toward its side.
-            // On the stack it only presses the leaf down, like a little more gravity.
-            v -= (self.pos[i] - self.pos[0]).perp() * (self.side * turn * h);
-            // Air resists a sheet moving face-on far more than edge-on: damp the velocity along the
-            // page's normal. This is what lets a released page float down instead of dropping.
-            let t = (self.pos[(i + 1).min(NODES - 1)] - self.pos[i - 1]).normalize_or_zero();
-            let n = t.perp();
-            v -= n * (v.dot(n) * (1.0 - air_keep));
-            self.vel[i] = v * keep;
-        }
-        self.start = self.pos;
-        self.contact = [false; NODES];
-        for i in 1..NODES {
-            self.pos[i] += self.vel[i] * h;
+    /// Puts the leaf on a side at rest, forgetting any motion (a recycled or snapped leaf).
+    pub(crate) fn reset(&mut self, leaf: usize, side: f32, hide: u32) {
+        let nodes = self.nodes;
+        *self = Self::new(leaf, side);
+        self.nodes = nodes;
+        self.hide_frames = hide;
+    }
+
+    /// Whether the leaf is drawn this frame.
+    pub fn visible(&self) -> bool {
+        self.hide_frames == 0
+    }
+
+    /// Moving: off its snap, or gliding free.
+    pub(crate) fn moving(&self) -> bool {
+        match self.snap {
+            None => self.omega.abs() > 0.001,
+            Some(s) => (self.angle - s).abs() > 0.05,
         }
     }
 
-    pub(crate) fn end_substep(&mut self, h: f32) {
-        for i in 1..NODES {
-            self.vel[i] = (self.pos[i] - self.start[i]) / h;
-            // Contact is inelastic: being pushed out of the stack (a leaf landing under this one, a
-            // pose that started too low) must not launch the node.
-            if self.contact[i] {
-                self.vel[i].y = self.vel[i].y.min(0.0);
+    /// Still visibly on its way. The last few degrees of a landing are a slow crawl that barely shows
+    /// (the shape stops changing at 0.9π, see `Book::pose`): they don't keep the host drawing.
+    pub(crate) fn unsettled(&self) -> bool {
+        self.dragging
+            || match self.snap {
+                None => self.omega.abs() > 1e-4,
+                Some(s) => (self.angle - s).abs() > 0.05 || self.omega.abs() > 2e-3,
+            }
+    }
+
+    pub(crate) fn heading_left(&self) -> bool {
+        self.snap == Some(PI) || (self.snap.is_none() && self.omega > 0.0)
+    }
+
+    pub(crate) fn heading_right(&self) -> bool {
+        self.snap == Some(0.0) || (self.snap.is_none() && self.omega < 0.0)
+    }
+
+    /// Clears a brake; a leaf with a snap gets a nudge toward it.
+    pub(crate) fn unbrake(&mut self) {
+        self.brake_start = None;
+        if let Some(s) = self.snap {
+            let d = s - self.angle;
+            if d != 0.0 {
+                self.omega = 0.08 * d.signum();
             }
         }
     }
 
-    /// Bending: each node held to the midpoint of its neighbours (a discrete curvature, so the sheet
-    /// pushes back in proportion to how much it is bent, small bends included), then a board's
-    /// rigidity, then the root's lean in the gutter.
-    pub(crate) fn solve(&mut self, bend_compliance: f32, root_compliance: f32, root_lean: f32, h2: f32) {
-        for i in 1..NODES - 1 {
-            let wa = if i == 1 { 0.0 } else { W };
-            // A board is stiff except at its hinge, the first couple of joints out of the spine.
-            let stiffness = if i <= HINGE { 1.0 } else { self.stiffness };
-            curvature(&mut self.pos, i, wa, bend_compliance / stiffness / h2);
-        }
-        // A board is rigid past its hinge: chords as long as the arcs they span hold it straight.
-        if self.stiffness > 1.0 {
-            let mid = (HINGE + NODES - 1) / 2;
-            for (a, b) in [(HINGE, NODES - 1), (HINGE, mid), (mid, NODES - 1)] {
-                distance(&mut self.pos, a, b, W, W, (b - a) as f32 * SEG, 0.0);
-            }
-        }
-        // The root leaves the binding pointing up, leaning toward its side: rotate the first segment
-        // about the pinned root node toward that angle (a step of at most 0.2 rad, so a far-off lean
-        // eases in rather than kicking).
-        let e = self.pos[1] - self.pos[0];
-        let theta = Vec2::Y.angle_to(e);
-        // A board's hinge lies flat; paper rises out of the sewing before it curves over.
-        let lean = if self.stiffness > 1.0 { std::f32::consts::FRAC_PI_2 } else { root_lean };
-        let c = wrap(theta + self.lean * lean).clamp(-0.2, 0.2);
-        let g = e.perp() / e.length_squared();
-        let d = -c / (W * g.length_squared() + root_compliance / h2);
-        self.pos[1] += g * (W * d);
-    }
-
-    /// Inextensibility as XPBD distance constraints, swept out and back so neither end dominates.
-    /// (Follow-the-leader, exact in one pass, treats the root as infinitely heavy: it fought a hand
-    /// holding the edge and folded fast drags into creases.)
-    pub(crate) fn stretch(&mut self) {
-        for i in 0..NODES - 1 {
-            distance(&mut self.pos, i, i + 1, if i == 0 { 0.0 } else { W }, W, SEG, 0.0);
-        }
-        for i in (0..NODES - 1).rev() {
-            distance(&mut self.pos, i, i + 1, if i == 0 { 0.0 } else { W }, W, SEG, 0.0);
-        }
-    }
-
-    /// Holds node `k` to `target` with a soft spring (compliance `c`).
-    pub(crate) fn hold(&mut self, k: usize, target: Vec2, c: f32, h2: f32) {
-        let d = self.pos[k] - target;
-        let len = d.length();
-        if len < 1e-7 {
+    /// The drag flop: while held near upright, the outer half flops toward the pull; after release it
+    /// relaxes as the leaf travels on.
+    pub(crate) fn update_flop(&mut self, params: &Params, fdt: f32, now_ms: f64) {
+        let p = clamp01(self.render_angle / PI);
+        if self.dragging {
+            self.flop_release = None;
+            let band = params.tip_flop_band.max(0.02);
+            let x = ((p - 0.5).abs() / band).min(1.0);
+            let target = (1.0 - smoothstep01(x)) * ((self.drag_target - FRAC_PI_2) * 6.0).tanh();
+            self.drag_flop = ease_pf(self.drag_flop, target, 0.18, fdt);
+            self.flop_armed = true;
             return;
         }
-        let dl = -len / (W + c / h2);
-        self.pos[k] += d / len * (W * dl);
+        if self.flop_armed {
+            self.flop_armed = false;
+            let exit = if self.snap == Some(PI) { 0.75 } else { 0.25 };
+            self.flop_release = Some(FlopRelease { p0: p, t0: now_ms, held: self.drag_flop, exit });
+        }
+        let Some(r) = self.flop_release else { return };
+        // Released at or past the exit: relax over 140 ms; otherwise along the way to the exit.
+        let past = if r.exit > 0.5 { r.p0 >= r.exit - 0.001 } else { r.p0 <= r.exit + 0.001 };
+        let k = if past { ((now_ms - r.t0) as f32 / 140.0).min(1.0) } else { clamp01((p - r.p0) / (r.exit - r.p0)) };
+        self.drag_flop = r.held * (1.0 - smoothstep01(k));
+        if k >= 1.0 || self.drag_flop.abs() < 0.002 {
+            self.drag_flop = 0.0;
+            self.flop_release = None;
+        }
     }
 
-    /// Keeps every node on or above the stack under the leaf, with a little sliding friction.
-    pub(crate) fn collide(&mut self, ground: &impl Fn(f32) -> f32, friction: f32) {
-        for i in 1..NODES {
-            let g = ground(self.pos[i].x);
-            if self.pos[i].y < g {
-                self.pos[i].y = g;
-                self.contact[i] = true;
-                self.pos[i].x += (self.start[i].x - self.pos[i].x) * friction;
+    /// The drag, hover and glide curl, and the uniforms the vertex shader takes.
+    pub(crate) fn update_curl(&mut self, params: &Params, open: f32, dt: f32, fdt: f32, pointer_y: f32) {
+        let c = &mut self.curl;
+        let open = clamp01(open);
+        let full = params.curl_rad * open;
+        let hover_a = full * params.hover_frac * 2.0;
+        let drag_a = 1.82 * full;
+        let (a, w) = (self.angle, self.omega);
+        let side_snap = matches!(self.snap, Some(s) if s != FRAC_PI_2);
+        let settled = (a < 0.05 || a > PI - 0.05) && w.abs() < 0.01;
+        let was_glide = c.glide;
+        c.glide = open > 0.98 && !self.dragging && !self.hovered && side_snap && a > 0.15 && a < PI - 0.15 && w.abs() > 0.02;
+        if self.dragging {
+            c.was_dragged = true;
+        } else if settled {
+            c.was_dragged = false;
+        }
+        if was_glide && !c.glide && !self.dragging && !self.hovered {
+            c.curl = 0.0;
+            c.angle = 0.0;
+        }
+        if self.dragging {
+            c.curl = ease_pf(c.curl, drag_a, 0.04, fdt);
+        } else if self.hovered {
+            c.curl = if c.curl > hover_a { hover_a } else { ease_pf(c.curl, hover_a, 0.06, fdt) };
+        } else if c.glide {
+            c.curl = ease_pf(c.curl, drag_a, 0.1, fdt);
+        } else {
+            c.curl = ease_pf(c.curl, 0.0, 0.05, fdt);
+            if c.curl.abs() < 0.01 {
+                c.curl = 0.0;
             }
         }
-    }
-
-    /// The free edge, from the root.
-    pub(crate) fn tip(&self) -> Vec2 {
-        self.pos[NODES - 1] - self.pos[0]
-    }
-
-    /// Which side the leaf is over now: where its middle is.
-    pub(crate) fn over(&self) -> f32 {
-        if self.pos[NODES / 2].x >= 0.0 {
-            1.0
+        let tilt_max = params.fold_tilt_deg.to_radians();
+        let target = if c.glide {
+            let tilt = pointer_y * tilt_max;
+            if tilt == 0.0 {
+                0.0
+            } else {
+                tilt.signum() * 30f32.to_radians().max(tilt.abs())
+            }
         } else {
-            -1.0
+            (self.grab_v - 0.5) * 2.0 * tilt_max
+        };
+        c.angle = ease_pf(c.angle, target, if self.dragging { 0.15 } else { 0.3 }, fdt);
+        let ra = self.render_angle;
+        let toward = if self.snap == Some(PI) || (self.snap.is_none() && a < FRAC_PI_2) { ra / PI } else { (PI - ra) / PI };
+        let fade = (1.0 - smoothstep(0.6, 0.9, toward)) * 0.84;
+        let boost = 1.0 + 0.5 * (1.0 - smoothstep(0.35, 0.5, toward));
+        let inner = 1.0 - clamp01(if c.glide { 1.0 } else { self.grab_u });
+        if c.glide {
+            let e = c.curl * fade * boost;
+            if e > c.applied {
+                c.applied = smooth_damp(c.applied, e, &mut c.applied_vel, 0.1, dt.min(1.0 / 30.0));
+            } else {
+                c.applied = e;
+                c.applied_vel = 0.0;
+            }
+        } else {
+            c.applied = c.curl * (1.0 - 0.55 * inner);
+            c.applied_vel = 0.0;
         }
+        let cos = ra.cos().abs();
+        let facing = if c.glide && !c.was_dragged { cos } else { smoothstep(0.0, 0.17, cos) };
+        self.curl_uniforms = CurlUniforms {
+            amount: c.applied * facing,
+            power: params.curl_power.max(0.01),
+            angle: c.angle,
+            pivot_u: params.pivot_u,
+            pivot_v: params.pivot_v,
+            span: (params.span * (1.0 + 1.2 * inner)).max(0.001),
+            stretch: params.stretch,
+            lift_sign: if ra.cos() >= 0.0 { 1.0 } else { -1.0 },
+        };
     }
-}
 
-fn wrap(a: f32) -> f32 {
-    use std::f32::consts::{PI, TAU};
-    (a + PI).rem_euclid(TAU) - PI
-}
-
-/// XPBD constraint holding node `i` at the midpoint of its neighbours (C = |p_i - (p_{i-1} + p_{i+1})/2|),
-/// the left neighbour's inverse mass `wa` (0 when it is the pinned root).
-fn curvature(p: &mut [Vec2; NODES], i: usize, wa: f32, alpha: f32) {
-    let d = p[i] - (p[i - 1] + p[i + 1]) * 0.5;
-    let c = d.length();
-    if c < 1e-9 {
-        return;
+    /// Whether any eased value on this leaf is still on its way.
+    pub(crate) fn easing(&self) -> bool {
+        (self.render_angle - self.angle).abs() > 1e-3
+            || self.curl.curl != 0.0
+            || self.curl.applied > 1e-4
+            || self.drag_flop != 0.0
+            || self.cursor_lift > 1e-4
+            || self.hide_frames > 0
     }
-    let n = d / c;
-    let dl = -c / (W + 0.25 * wa + 0.25 * W + alpha);
-    p[i] += n * (W * dl);
-    p[i - 1] -= n * (0.5 * wa * dl);
-    p[i + 1] -= n * (0.5 * W * dl);
-}
-
-/// XPBD distance constraint between nodes `a` and `b`, at most `rest` apart (bending only pushes out).
-fn distance(p: &mut [Vec2; NODES], a: usize, b: usize, wa: f32, wb: f32, rest: f32, alpha: f32) {
-    let d = p[b] - p[a];
-    let len = d.length();
-    if len < 1e-9 {
-        return;
-    }
-    let n = d / len;
-    let dl = -(len - rest) / (wa + wb + alpha);
-    p[a] -= n * (wa * dl);
-    p[b] += n * (wb * dl);
 }

@@ -1,6 +1,6 @@
 [package]
 name = "books3d-engine"
-description = "The book renderer and stage on wgpu: leaves curved on the GPU from the physics' chains, the page block, light and contact shadow, picking. No platform code."
+description = "The book renderer and stage on wgpu: leaves bent on the GPU from the physics' chains, the blocks and boards, lights and shadow maps, picking. No platform code."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

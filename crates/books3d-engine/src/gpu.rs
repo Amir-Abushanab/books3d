@@ -1,68 +1,85 @@
-//! The renderer: one pipeline for the leaves (a shared sheet mesh, each leaf's chain in its slot of a
-//! uniform buffer, bent in the vertex shader) and one for the page block (rebuilt on the CPU each
-//! frame: a few hundred vertices). 4× MSAA, depth, a transparent background so the page behind the
-//! canvas shows through. Uniform buffers only, so the WebGL 2 build draws the same thing.
+//! The renderer: a key-light shadow map, then one 4× MSAA pass drawing the boards, the blocks (page
+//! faces and edges), the live leaves (a shared plane mesh, each leaf's chain and curl in its slot of
+//! a uniform buffer, bent in the vertex shader) and the wall that catches the shadow. Uniform buffers
+//! and plain textures only, so the WebGL 2 build draws the same thing. The background is transparent:
+//! the page behind the canvas shows through.
 
-use crate::Design;
+use crate::mesh::{self, Vertex};
+use crate::textures::{self, Image};
 use books3d_sim::NODES;
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 const SAMPLES: u32 = 4;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-/// Sheet mesh resolution: across the page (the curve), and down it.
-const ACROSS: u32 = 96;
-const DOWN: u32 = 8;
-/// Block profile resolution across each side.
-const BLOCK_STEPS: usize = 24;
+const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
+/// The leaf mesh: 48 × 73 segments (49 × 74 vertices) per face.
+const COLS: u32 = 48;
+const SPOT_SHADOW_SIZE: u32 = 2048;
+const ROWS: u32 = 73;
 
+/// Everything the shaders share; see `Globals` in book.wgsl.
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Globals {
-    view_proj: [[f32; 4]; 4],
-    eye: [f32; 4],
-    light: [f32; 4],
-    page: [f32; 4],
-    paper: [f32; 4],
-    ink: [f32; 4],
-    cover: [f32; 4],
-    misc: [f32; 4],
-    active: [[f32; 4]; NODES],
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+pub(crate) struct Globals {
+    pub(crate) view_proj: [[f32; 4]; 4],
+    pub(crate) light_view_proj: [[f32; 4]; 4],
+    pub(crate) model: [[f32; 4]; 4],
+    pub(crate) rot: [[f32; 4]; 4],
+    pub(crate) eye: [f32; 4],
+    pub(crate) ambient: [f32; 4],
+    pub(crate) key_dir: [f32; 4],
+    pub(crate) key_color: [f32; 4],
+    pub(crate) sun_dir: [f32; 4],
+    pub(crate) sun_color: [f32; 4],
+    pub(crate) spot_pos: [f32; 4],
+    pub(crate) spot_dir: [f32; 4],
+    pub(crate) spot_color: [f32; 4],
+    pub(crate) shadow: [f32; 4],
+    pub(crate) shadow2: [f32; 4],
+    pub(crate) tint_mid: [f32; 4],
+    pub(crate) tint_dark: [f32; 4],
+    pub(crate) hue: [f32; 4],
+    pub(crate) page: [f32; 4],
+    pub(crate) paper: [f32; 4],
+    pub(crate) ink: [f32; 4],
+    pub(crate) cover: [f32; 4],
+    pub(crate) endpaper: [f32; 4],
+    pub(crate) accent: [f32; 4],
+    pub(crate) bounce: [f32; 4],
+    pub(crate) bounce2: [f32; 4],
+    pub(crate) page_spec: [f32; 4],
+    pub(crate) misc: [f32; 4],
+    pub(crate) spot_view_proj: [[f32; 4]; 4],
+    pub(crate) spot_shadow: [f32; 4],
 }
 
+/// One live leaf's uniforms; see `Leaf` in book.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct LeafSlot {
-    info: [f32; 4],
-    nodes: [[f32; 4]; NODES],
-    /// Up to the 256-byte offset alignment WebGPU and WebGL 2 both accept (544 → 768).
-    pad: [[f32; 4]; 14],
+pub(crate) struct LeafSlot {
+    pub(crate) nodes: [[f32; 4]; NODES],
+    pub(crate) curl: [f32; 4],
+    pub(crate) curl2: [f32; 4],
+    pub(crate) info: [f32; 4],
+    pub(crate) info2: [f32; 4],
+    /// Up to the 256-byte offset alignment WebGPU and WebGL 2 both accept (592 → 768).
+    pub(crate) pad: [[f32; 4]; 11],
 }
 
 const SLOT: u64 = size_of::<LeafSlot>() as u64;
 const _: () = assert!(SLOT.is_multiple_of(256));
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct BlockVertex {
-    pos: [f32; 3],
-    normal: [f32; 3],
-    kind: f32,
-}
-
 /// What a frame draws.
-pub(crate) struct Scene<'a> {
-    pub(crate) view_proj: Mat4,
-    pub(crate) eye: Vec3,
-    pub(crate) design: &'a Design,
-    pub(crate) leaves: &'a [[Vec2; NODES]],
-    pub(crate) active: Option<usize>,
-    /// Each side's block, (bottom, top), left then right.
-    pub(crate) blocks: [(f32, f32); 2],
-    pub(crate) binding: f32,
-    pub(crate) thickness: f32,
-    pub(crate) gutter: f32,
+pub(crate) struct Frame<'a> {
+    pub(crate) globals: Globals,
+    pub(crate) leaves: &'a [LeafSlot],
+    /// Page faces, then edges, then boards, in one buffer.
+    pub(crate) meshes: &'a [Vertex],
+    pub(crate) faces: u32,
+    pub(crate) edges: u32,
+    pub(crate) shadow_size: u32,
 }
 
 struct Targets {
@@ -71,220 +88,385 @@ struct Targets {
     depth: wgpu::TextureView,
 }
 
+struct Pipelines {
+    leaf: wgpu::RenderPipeline,
+    face: wgpu::RenderPipeline,
+    edge: wgpu::RenderPipeline,
+    board: wgpu::RenderPipeline,
+    wall: wgpu::RenderPipeline,
+    leaf_shadow: wgpu::RenderPipeline,
+    mesh_shadow: wgpu::RenderPipeline,
+}
+
 pub struct Renderer {
     format: wgpu::TextureFormat,
-    leaf_pipeline: wgpu::RenderPipeline,
-    block_pipeline: wgpu::RenderPipeline,
+    pipelines: Pipelines,
     globals: wgpu::Buffer,
-    globals_group: wgpu::BindGroup,
-    slot_layout: wgpu::BindGroupLayout,
+    main_group: wgpu::BindGroup,
+    main_layout: wgpu::BindGroupLayout,
+    shadow_group: wgpu::BindGroup,
     slots: wgpu::Buffer,
     slots_group: wgpu::BindGroup,
-    capacity: usize,
-    sheet: wgpu::Buffer,
-    sheet_index: wgpu::Buffer,
-    sheet_count: u32,
-    block: wgpu::Buffer,
-    block_capacity: u64,
+    grid: wgpu::Buffer,
+    grid_index: wgpu::Buffer,
+    grid_count: u32,
+    mesh: wgpu::Buffer,
+    mesh_capacity: u64,
+    wall: wgpu::Buffer,
+    bump: wgpu::TextureView,
+    edge: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    compare: wgpu::Sampler,
+    shadow_size: u32,
+    shadow_view: wgpu::TextureView,
+    spot_view: wgpu::TextureView,
+    spot_globals: wgpu::Buffer,
+    spot_group: wgpu::BindGroup,
     targets: Option<Targets>,
 }
 
-fn uniform_layout(device: &wgpu::Device, dynamic: bool, size: u64) -> wgpu::BindGroupLayout {
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: None,
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: dynamic, min_binding_size: wgpu::BufferSize::new(size) },
-            count: None,
-        }],
-    })
+fn upload(device: &wgpu::Device, queue: &wgpu::Queue, image: &Image, format: wgpu::TextureFormat, label: &str) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: image.width, height: image.height, depth_or_array_layers: 1 },
+        mip_level_count: image.levels.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let (mut w, mut h) = (image.width, image.height);
+    for (level, data) in image.levels.iter().enumerate() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: level as u32, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            data,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * image.channels), rows_per_image: Some(h) },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        (w, h) = ((w / 2).max(1), (h / 2).max(1));
+    }
+    texture.create_view(&Default::default())
 }
 
-/// The shared sheet: two faces (front +1, back -1) and the head, foot and fore-edge strips. Each
-/// vertex is (across, down, face, edge kind).
-fn sheet() -> (Vec<[f32; 4]>, Vec<u32>) {
-    let mut v = Vec::new();
-    let mut idx = Vec::new();
-    let quad = |idx: &mut Vec<u32>, a: u32, b: u32, c: u32, d: u32| idx.extend_from_slice(&[a, b, c, b, d, c]);
+fn shadow_map(device: &wgpu::Device, size: u32) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("shadow map"),
+            size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: SHADOW_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
+
+/// The leaf plane: two faces of 49 × 74 vertices (u, v, face), the back wound the other way so both
+/// cull their back faces.
+fn grid() -> (Vec<[f32; 4]>, Vec<u32>) {
+    let (cols, rows) = (COLS + 1, ROWS + 1);
+    let mut v = Vec::with_capacity((2 * cols * rows) as usize);
+    let mut idx = Vec::with_capacity((12 * COLS * ROWS) as usize);
     for face in [1.0f32, -1.0] {
         let base = v.len() as u32;
-        for j in 0..=DOWN {
-            for i in 0..=ACROSS {
-                v.push([i as f32 / ACROSS as f32, j as f32 / DOWN as f32, face, 0.0]);
+        for j in 0..rows {
+            for i in 0..cols {
+                v.push([i as f32 / COLS as f32, j as f32 / ROWS as f32, face, 0.0]);
             }
         }
-        for j in 0..DOWN {
-            for i in 0..ACROSS {
-                let a = base + j * (ACROSS + 1) + i;
-                quad(&mut idx, a, a + 1, a + ACROSS + 1, a + ACROSS + 2);
+        for j in 0..ROWS {
+            for i in 0..COLS {
+                let a = base + j * cols + i;
+                let (b, c, d) = (a + 1, a + cols, a + cols + 1);
+                if face > 0.0 {
+                    idx.extend_from_slice(&[a, b, c, b, d, c]);
+                } else {
+                    idx.extend_from_slice(&[a, c, b, b, c, d]);
+                }
             }
         }
-    }
-    // Head and foot: across the page at down = 0 and 1, face to face.
-    for down in [0.0f32, 1.0] {
-        let base = v.len() as u32;
-        for i in 0..=ACROSS {
-            let s = i as f32 / ACROSS as f32;
-            v.push([s, down, 1.0, 1.0]);
-            v.push([s, down, -1.0, 1.0]);
-        }
-        for i in 0..ACROSS {
-            let a = base + 2 * i;
-            quad(&mut idx, a, a + 1, a + 2, a + 3);
-        }
-    }
-    // The fore-edge: down the page at across = 1.
-    let base = v.len() as u32;
-    for j in 0..=DOWN {
-        let d = j as f32 / DOWN as f32;
-        v.push([1.0, d, 1.0, 2.0]);
-        v.push([1.0, d, -1.0, 2.0]);
-    }
-    for j in 0..DOWN {
-        let a = base + 2 * j;
-        quad(&mut idx, a, a + 1, a + 2, a + 3);
     }
     (v, idx)
 }
 
+const MESH_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: size_of::<Vertex>() as u64,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4],
+};
+
+const GRID_LAYOUT: wgpu::VertexBufferLayout<'static> =
+    wgpu::VertexBufferLayout { array_stride: 16, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x4] };
+
 impl Renderer {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, leaves: usize) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, shadow_size: u32) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("book"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/book.wgsl").into()),
         });
-        let globals_layout = uniform_layout(device, false, size_of::<Globals>() as u64);
-        let slot_layout = uniform_layout(device, true, SLOT);
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
+        let uniform = |binding: u32, dynamic: bool, size: u64| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: vf,
+            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: dynamic, min_binding_size: wgpu::BufferSize::new(size) },
+            count: None,
+        };
+        let texture = |binding: u32, sample_type: wgpu::TextureSampleType| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture { sample_type, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+            count: None,
+        };
+        let globals_size = size_of::<Globals>() as u64;
+        let main_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("main"),
+            entries: &[
+                uniform(0, false, globals_size),
+                texture(1, wgpu::TextureSampleType::Float { filterable: true }),
+                texture(2, wgpu::TextureSampleType::Float { filterable: true }),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                texture(4, wgpu::TextureSampleType::Depth),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+                texture(6, wgpu::TextureSampleType::Depth),
+            ],
+        });
+        // The shadow pass can't bind the map it draws into: its own layout holds only the uniforms.
+        let shadow_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("shadow"), entries: &[uniform(0, false, globals_size)] });
+        let slot_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("leaf"), entries: &[uniform(0, true, SLOT)] });
+        let main_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &[Some(&globals_layout), Some(&slot_layout)],
+            bind_group_layouts: &[Some(&main_layout), Some(&slot_layout)],
             immediate_size: 0,
         });
-        let block_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&globals_layout)], immediate_size: 0 });
-        let pipeline = |label: &str, layout: &wgpu::PipelineLayout, vs: &str, fs: &str, buffers: &[Option<wgpu::VertexBufferLayout<'_>>]| {
+        let shadow_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&shadow_layout), Some(&slot_layout)],
+            immediate_size: 0,
+        });
+        let depth = |write: bool| wgpu::DepthStencilState {
+            format: DEPTH,
+            depth_write_enabled: Some(write),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        };
+        let opaque = [Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })];
+        // Straight alpha over a premultiplied canvas, as a transparent material is composited.
+        let blended = [Some(wgpu::ColorTargetState {
+            format,
+            blend: Some(wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::SrcAlpha,
+                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha: wgpu::BlendComponent::OVER,
+            }),
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+        let main = |label: &str,
+                    vs: &str,
+                    fs: &str,
+                    layout: wgpu::VertexBufferLayout<'static>,
+                    cull: Option<wgpu::Face>,
+                    write: bool,
+                    targets: &[Option<wgpu::ColorTargetState>]| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
-                layout: Some(layout),
-                vertex: wgpu::VertexState { module: &shader, entry_point: Some(vs), buffers, compilation_options: Default::default() },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(fs),
-                    targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
-                    compilation_options: Default::default(),
-                }),
-                // Both faces are separate geometry, and the edges are seen from either side.
-                primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
+                layout: Some(&main_pl),
+                vertex: wgpu::VertexState { module: &shader, entry_point: Some(vs), buffers: &[Some(layout)], compilation_options: Default::default() },
+                fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some(fs), targets, compilation_options: Default::default() }),
+                primitive: wgpu::PrimitiveState { cull_mode: cull, ..Default::default() },
+                depth_stencil: Some(depth(write)),
                 multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
                 multiview_mask: None,
                 cache: None,
             })
         };
-        let leaf_pipeline = pipeline(
-            "leaves",
-            &layout,
-            "vs_leaf",
-            "fs_leaf",
-            &[Some(wgpu::VertexBufferLayout {
-                array_stride: 16,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x4],
-            })],
-        );
-        let block_pipeline = pipeline(
-            "block",
-            &block_layout,
-            "vs_block",
-            "fs_block",
-            &[Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<BlockVertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32],
-            })],
-        );
+        let shadow = |label: &str, vs: &str, layout: wgpu::VertexBufferLayout<'static>| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&shadow_pl),
+                vertex: wgpu::VertexState { module: &shader, entry_point: Some(vs), buffers: &[Some(layout)], compilation_options: Default::default() },
+                fragment: None,
+                primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: SHADOW_FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipelines = Pipelines {
+            leaf: main("leaves", "vs_leaf", "fs_page", GRID_LAYOUT, Some(wgpu::Face::Back), true, &opaque),
+            face: main("block faces", "vs_page_face", "fs_page", MESH_LAYOUT, None, true, &opaque),
+            edge: main("block edges", "vs_mesh", "fs_edge", MESH_LAYOUT, None, true, &opaque),
+            board: main("boards", "vs_mesh", "fs_cover", MESH_LAYOUT, None, true, &opaque),
+            wall: main("wall", "vs_wall", "fs_wall", MESH_LAYOUT, None, false, &blended),
+            leaf_shadow: shadow("leaf shadow", "vs_leaf_shadow", GRID_LAYOUT),
+            mesh_shadow: shadow("mesh shadow", "vs_mesh_shadow", MESH_LAYOUT),
+        };
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
-            size: size_of::<Globals>() as u64,
+            size: globals_size,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let globals_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bump = upload(device, queue, &textures::paper_bump(), wgpu::TextureFormat::R8Unorm, "paper bump");
+        let edge = upload(device, queue, &textures::page_edge(), wgpu::TextureFormat::Rgba8UnormSrgb, "page edge");
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("linear"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 4,
+            ..Default::default()
+        });
+        let compare = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("shadow"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let shadow_view = shadow_map(device, shadow_size);
+        let spot_view = shadow_map(device, SPOT_SHADOW_SIZE);
+        // The spot's pass reads its camera from a second copy of the uniforms.
+        let spot_globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("spot globals"),
+            size: globals_size,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let spot_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
-            layout: &globals_layout,
+            layout: &shadow_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: spot_globals.as_entire_binding() }],
+        });
+        let main_group = Self::main_group(device, &main_layout, &globals, &bump, &edge, &sampler, &shadow_view, &compare, &spot_view);
+        let shadow_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &shadow_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() }],
         });
-        let (vertices, indices) = sheet();
-        let sheet = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("sheet"),
+        let slots = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("leaves"),
+            size: SLOT * books3d_sim::WINDOW as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let slots_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &slot_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &slots, offset: 0, size: wgpu::BufferSize::new(SLOT) }),
+            }],
+        });
+        let (vertices, indices) = grid();
+        let grid = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("leaf grid"),
             contents: bytemuck::cast_slice(&vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        let sheet_index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("sheet index"),
+        let grid_index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("leaf grid index"),
             contents: bytemuck::cast_slice(&indices),
             usage: wgpu::BufferUsages::INDEX,
         });
-        let block_capacity = 4096 * size_of::<BlockVertex>() as u64;
-        let block = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("block"),
-            size: block_capacity,
+        let mesh_capacity = 16384 * size_of::<Vertex>() as u64;
+        let mesh = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("meshes"),
+            size: mesh_capacity,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let (slots, slots_group) = Self::slots(device, &slot_layout, leaves);
+        let wall = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("wall"),
+            contents: bytemuck::cast_slice(&mesh::wall(crate::WALL_CENTER, crate::WALL_SIZE)),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
         Self {
             format,
-            leaf_pipeline,
-            block_pipeline,
+            pipelines,
             globals,
-            globals_group,
-            slot_layout,
+            main_group,
+            main_layout,
+            shadow_group,
             slots,
             slots_group,
-            capacity: leaves.max(1),
-            sheet,
-            sheet_index,
-            sheet_count: indices.len() as u32,
-            block,
-            block_capacity,
+            grid,
+            grid_index,
+            grid_count: indices.len() as u32,
+            mesh,
+            mesh_capacity,
+            wall,
+            bump,
+            edge,
+            sampler,
+            compare,
+            shadow_size,
+            shadow_view,
+            spot_view,
+            spot_globals,
+            spot_group,
             targets: None,
         }
     }
 
-    fn slots(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, leaves: usize) -> (wgpu::Buffer, wgpu::BindGroup) {
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("leaves"),
-            size: SLOT * leaves.max(1) as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
+    fn main_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        globals: &wgpu::Buffer,
+        bump: &wgpu::TextureView,
+        edge: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
+        shadow: &wgpu::TextureView,
+        compare: &wgpu::Sampler,
+        spot: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("main"),
             layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &buffer, offset: 0, size: wgpu::BufferSize::new(SLOT) }),
-            }],
-        });
-        (buffer, group)
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(bump) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(edge) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(sampler) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(shadow) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(compare) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(spot) },
+            ],
+        })
     }
 
-    pub(crate) fn resize_leaves(&mut self, device: &wgpu::Device, leaves: usize) {
-        if leaves > self.capacity {
-            (self.slots, self.slots_group) = Self::slots(device, &self.slot_layout, leaves);
-            self.capacity = leaves;
-        }
+    /// Whether the target encodes sRGB itself (the shaders then hand it linear values).
+    pub(crate) fn srgb_target(&self) -> bool {
+        self.format.is_srgb()
     }
 
-    fn targets(&mut self, device: &wgpu::Device, width: u32, height: u32) -> &Targets {
+    fn targets(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         if self.targets.as_ref().is_none_or(|t| t.size != (width, height)) {
             let make = |format, label| {
                 device
@@ -302,54 +484,84 @@ impl Renderer {
             };
             self.targets = Some(Targets { size: (width, height), colour: make(self.format, "msaa"), depth: make(DEPTH, "depth") });
         }
-        self.targets.as_ref().expect("made above")
     }
 
-    pub(crate) fn render(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, target: &wgpu::TextureView, width: u32, height: u32, scene: &Scene<'_>) {
+    pub(crate) fn render(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, target: &wgpu::TextureView, width: u32, height: u32, frame: &Frame<'_>) {
         let (width, height) = (width.max(1), height.max(1));
-        let d = scene.design;
-        let rgb = |c: [f32; 3]| [c[0], c[1], c[2], 1.0];
-        let mut active = [[0.0; 4]; NODES];
-        if let Some(a) = scene.active {
-            active = chain(&scene.leaves[a]);
+        if frame.shadow_size != self.shadow_size {
+            self.shadow_size = frame.shadow_size;
+            self.shadow_view = shadow_map(device, self.shadow_size);
+            self.main_group = Self::main_group(
+                device,
+                &self.main_layout,
+                &self.globals,
+                &self.bump,
+                &self.edge,
+                &self.sampler,
+                &self.shadow_view,
+                &self.compare,
+                &self.spot_view,
+            );
         }
-        let globals = Globals {
-            view_proj: scene.view_proj.to_cols_array_2d(),
-            eye: scene.eye.extend(1.0).to_array(),
-            light: Vec3::new(-0.35, 1.0, 0.55).normalize().extend(0.0).to_array(),
-            page: [d.aspect, scene.active.map_or(-1.0, |a| a as f32), scene.binding, if self.format.is_srgb() { 0.0 } else { 1.0 }],
-            paper: rgb(d.paper),
-            ink: rgb(d.ink),
-            cover: rgb(d.cover),
-            misc: [scene.leaves.len() as f32, scene.thickness, 0.0, 0.0],
-            active,
-        };
-        queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
-        let n = scene.leaves.len().min(self.capacity);
-        let mut slots = Vec::with_capacity(n);
-        for (i, nodes) in scene.leaves.iter().take(n).enumerate() {
-            let board = d.boards && (i == 0 || i + 1 == scene.leaves.len());
-            // Faces a little under half a sheet apart, so neighbours on a stack never share a depth.
-            let half = scene.thickness * if board { 3.0 } else { 0.42 };
-            slots.push(LeafSlot { info: [i as f32, if board { 1.0 } else { 0.0 }, half, 0.0], nodes: chain(nodes), pad: [[0.0; 4]; 14] });
+        queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&frame.globals));
+        let n = frame.leaves.len().min(books3d_sim::WINDOW);
+        if n > 0 {
+            queue.write_buffer(&self.slots, 0, bytemuck::cast_slice(&frame.leaves[..n]));
         }
-        queue.write_buffer(&self.slots, 0, bytemuck::cast_slice(&slots));
-        let block = block_mesh(scene);
-        let bytes = (block.len() * size_of::<BlockVertex>()) as u64;
-        if bytes > self.block_capacity {
-            self.block_capacity = bytes.next_power_of_two();
-            self.block = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("block"),
-                size: self.block_capacity,
+        let bytes = size_of_val(frame.meshes) as u64;
+        if bytes > self.mesh_capacity {
+            self.mesh_capacity = bytes.next_power_of_two();
+            self.mesh = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("meshes"),
+                size: self.mesh_capacity,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
         }
-        queue.write_buffer(&self.block, 0, bytemuck::cast_slice(&block));
-
+        if bytes > 0 {
+            queue.write_buffer(&self.mesh, 0, bytemuck::cast_slice(frame.meshes));
+        }
+        let total = frame.meshes.len() as u32;
+        let (faces, edges) = (frame.faces, frame.edges);
         self.targets(device, width, height);
         let t = self.targets.as_ref().expect("made above");
+        let p = &self.pipelines;
         let mut encoder = device.create_command_encoder(&Default::default());
+        let spot = frame.globals.spot_shadow[3] > 0.5;
+        if spot {
+            let mut g = frame.globals;
+            g.light_view_proj = g.spot_view_proj;
+            queue.write_buffer(&self.spot_globals, 0, bytemuck::bytes_of(&g));
+        }
+        for (view, group) in [(&self.shadow_view, &self.shadow_group), (&self.spot_view, &self.spot_group)] {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadow"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            if std::ptr::eq(group, &self.spot_group) && !spot {
+                continue;
+            }
+            pass.set_bind_group(0, group, &[]);
+            pass.set_bind_group(1, &self.slots_group, &[0]);
+            if total > 0 {
+                pass.set_pipeline(&p.mesh_shadow);
+                pass.set_vertex_buffer(0, self.mesh.slice(..bytes));
+                pass.draw(0..total, 0..1);
+            }
+            pass.set_pipeline(&p.leaf_shadow);
+            pass.set_vertex_buffer(0, self.grid.slice(..));
+            pass.set_index_buffer(self.grid_index.slice(..), wgpu::IndexFormat::Uint32);
+            for i in 0..n {
+                pass.set_bind_group(1, &self.slots_group, &[(i as u64 * SLOT) as u32]);
+                pass.draw_indexed(0..self.grid_count, 0, 0..1);
+            }
+        }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("book"),
@@ -366,74 +578,38 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
-            pass.set_bind_group(0, &self.globals_group, &[]);
-            pass.set_pipeline(&self.block_pipeline);
-            pass.set_vertex_buffer(0, self.block.slice(..bytes.max(1)));
-            pass.draw(0..block.len() as u32, 0..1);
-            pass.set_pipeline(&self.leaf_pipeline);
-            pass.set_vertex_buffer(0, self.sheet.slice(..));
-            pass.set_index_buffer(self.sheet_index.slice(..), wgpu::IndexFormat::Uint32);
+            pass.set_bind_group(0, &self.main_group, &[]);
+            pass.set_bind_group(1, &self.slots_group, &[0]);
+            if total > 0 {
+                pass.set_vertex_buffer(0, self.mesh.slice(..bytes));
+                pass.set_pipeline(&p.board);
+                pass.draw(faces + edges..total, 0..1);
+                pass.set_pipeline(&p.face);
+                pass.draw(0..faces, 0..1);
+                pass.set_pipeline(&p.edge);
+                pass.draw(faces..faces + edges, 0..1);
+            }
+            pass.set_pipeline(&p.leaf);
+            pass.set_vertex_buffer(0, self.grid.slice(..));
+            pass.set_index_buffer(self.grid_index.slice(..), wgpu::IndexFormat::Uint32);
             for i in 0..n {
                 pass.set_bind_group(1, &self.slots_group, &[(i as u64 * SLOT) as u32]);
-                pass.draw_indexed(0..self.sheet_count, 0, 0..1);
+                pass.draw_indexed(0..self.grid_count, 0, 0..1);
             }
+            pass.set_pipeline(&p.wall);
+            pass.set_vertex_buffer(0, self.wall.slice(..));
+            pass.draw(0..6, 0..1);
         }
         queue.submit([encoder.finish()]);
     }
 }
 
-/// A chain for the shader: each node's position and unit tangent (central differences inside,
-/// one-sided at the ends).
-fn chain(nodes: &[Vec2; NODES]) -> [[f32; 4]; NODES] {
-    std::array::from_fn(|i| {
-        let a = nodes[i.saturating_sub(1)];
-        let b = nodes[(i + 1).min(NODES - 1)];
-        let t = (b - a).normalize_or(Vec2::X);
-        [nodes[i].x, nodes[i].y, t.x, t.y]
-    })
+/// `Mat4` as the shader's column arrays.
+pub(crate) fn cols(m: Mat4) -> [[f32; 4]; 4] {
+    m.to_cols_array_2d()
 }
 
-/// The page block on each side: its top following the gutter's rise, the fore-edge, and the head and
-/// foot showing the sheets edge-on.
-fn block_mesh(scene: &Scene<'_>) -> Vec<BlockVertex> {
-    let mut out = Vec::with_capacity(2 * BLOCK_STEPS * 18);
-    let half = scene.design.aspect * 0.5;
-    let mut tri = |a: Vec3, b: Vec3, c: Vec3, n: Vec3, kind: f32| {
-        for p in [a, b, c] {
-            out.push(BlockVertex { pos: p.to_array(), normal: n.to_array(), kind });
-        }
-    };
-    for (side, &(bottom, top)) in [-1.0f32, 1.0].into_iter().zip(&scene.blocks) {
-        if top - bottom < 1e-5 {
-            continue;
-        }
-        // Slightly inside the leaves' footprint, so the turned leaves cover its top.
-        let width = 0.985;
-        let xs: Vec<f32> = (0..=BLOCK_STEPS).map(|k| side * width * k as f32 / BLOCK_STEPS as f32).collect();
-        let y = |x: f32| books3d_sim::gutter(scene.binding.min(top), top, x, scene.gutter).max(bottom);
-        for w in xs.windows(2) {
-            let (x0, x1) = (w[0], w[1]);
-            let (y0, y1) = (y(x0), y(x1));
-            // Top.
-            let n = Vec3::new(-(y1 - y0) / (x1 - x0), 1.0, 0.0).normalize();
-            let (a, b, c, d) = (Vec3::new(x0, y0, -half), Vec3::new(x1, y1, -half), Vec3::new(x0, y0, half), Vec3::new(x1, y1, half));
-            tri(a, b, c, n, 0.0);
-            tri(b, d, c, n, 0.0);
-            // Head and foot.
-            for (z, nz) in [(-half, -1.0), (half, 1.0)] {
-                let n = Vec3::new(0.0, 0.0, nz);
-                let (a, b, c, d) = (Vec3::new(x0, bottom, z), Vec3::new(x1, bottom, z), Vec3::new(x0, y0, z), Vec3::new(x1, y1, z));
-                tri(a, b, c, n, 1.0);
-                tri(b, d, c, n, 1.0);
-            }
-        }
-        // Fore-edge.
-        let x = side * width;
-        let yt = y(x);
-        let n = Vec3::new(side, 0.0, 0.0);
-        let (a, b, c, d) = (Vec3::new(x, bottom, -half), Vec3::new(x, bottom, half), Vec3::new(x, yt, -half), Vec3::new(x, yt, half));
-        tri(a, b, c, n, 1.0);
-        tri(b, d, c, n, 1.0);
-    }
-    out
+/// A vec3 and a scalar.
+pub(crate) fn v4(v: Vec3, w: f32) -> [f32; 4] {
+    [v.x, v.y, v.z, w]
 }

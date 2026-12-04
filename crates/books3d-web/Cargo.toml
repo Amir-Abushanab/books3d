@@ -19,7 +19,6 @@ webgl = ["wgpu/webgl"]
 books3d-engine.workspace = true
 books3d-sim.workspace = true
 wgpu.workspace = true
-glam.workspace = true
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }

@@ -1,259 +1,808 @@
-// The book: leaves bent on the GPU from their physics chains, and the page block.
+// The open book: turning leaves bent on the GPU from their 33-node chains (a cubic Hermite curve,
+// plus an analytic drag curl), the two page blocks and the boards (built on the CPU each frame), and a
+// backdrop wall that catches their shadow.
 //
-// A leaf's chain is 33 nodes across its width (position and unit tangent in the cross-section, x-y).
-// Each vertex reads its two nodes and evaluates the cubic Hermite curve between them, so the sheet is
-// C1-smooth and its normal comes from the curve's derivative at any mesh resolution. The sheet has two
-// faces half a thickness either side of the curve, and edges at the head, foot and fore-edge.
+// Colour: the paper, board and page shaders write their lit value straight to the 8-bit target, with
+// no tone mapping and no sRGB encode (page art is decoded from sRGB first; board colours are taken as
+// raw values). The "standard" materials (the blocks' edges and the wall's shadow) are tone mapped
+// with the ACES filmic fit and sRGB-encoded. `g.hue.w` is 1 when the target itself encodes sRGB, in
+// which case raw outputs are decoded first so the stored bytes stay the same.
 
-const SEGMENTS: f32 = 32.0;
+const PI: f32 = 3.14159265;
+const NODES_SEG: f32 = 32.0;
+const FACE_OFFSET: f32 = 0.0035;
+// The depth buffer's smallest resolvable step near the far end (what polygon-offset units count).
+const DEPTH_UNIT: f32 = 5.9604645e-8;
 
 struct Globals {
     view_proj: mat4x4<f32>,
+    light_view_proj: mat4x4<f32>,
+    // The page frame to world.
+    model: mat4x4<f32>,
+    // Its rotation (uniform scale removed).
+    rot: mat4x4<f32>,
+    // xyz: the camera, w: time (s).
     eye: vec4<f32>,
-    // Direction to the key light.
-    light: vec4<f32>,
-    // x: page height, y: the active leaf (-1: none), z: binding height, w: 1 to encode sRGB here.
+    ambient: vec4<f32>,
+    // Directional lights: direction toward the light, colour × intensity.
+    key_dir: vec4<f32>,
+    key_color: vec4<f32>,
+    sun_dir: vec4<f32>,
+    sun_color: vec4<f32>,
+    // The spot: position; direction toward it from its target (w: cos of the cone); colour × intensity
+    // (w: cos of the penumbra's inner edge).
+    spot_pos: vec4<f32>,
+    spot_dir: vec4<f32>,
+    spot_color: vec4<f32>,
+    // x: bias (depth units), y: normal bias (world), z: PCF radius (texels), w: map size.
+    shadow: vec4<f32>,
+    // x: radius for paper receivers, y: radius for the wall, z: wall opacity, w: 1 when shadows are on.
+    shadow2: vec4<f32>,
+    tint_mid: vec4<f32>,
+    tint_dark: vec4<f32>,
+    // rgb: the directional lights' hue (colour over its luma), w: 1 when the target encodes sRGB.
+    hue: vec4<f32>,
+    // x: page width, y: page height.
     page: vec4<f32>,
+    // sRGB colours.
     paper: vec4<f32>,
     ink: vec4<f32>,
     cover: vec4<f32>,
-    // x: leaf count, y: sheet thickness.
+    endpaper: vec4<f32>,
+    accent: vec4<f32>,
+    // Page bounce: rgb colour, w intensity.
+    bounce: vec4<f32>,
+    // x: bounce scale, y: bounce variation, z: grain, w: bump scale.
+    bounce2: vec4<f32>,
+    // Page Blinn-Phong: rgb specular colour, w shininess.
+    page_spec: vec4<f32>,
+    // x: page reflectiveness; y, z: cloth weave counts across and up a board.
     misc: vec4<f32>,
-    // The active leaf's chain, for the contact shadow it casts.
-    held: array<vec4<f32>, 33>,
+    // The spot's shadow (dark theme): its camera, and bias (depth units), normal bias, PCF radius,
+    // 1 when on.
+    spot_view_proj: mat4x4<f32>,
+    spot_shadow: vec4<f32>,
 };
 
 struct Leaf {
-    // x: index, y: 1 for a board, z: half thickness.
-    info: vec4<f32>,
+    // x, z of each node in the page frame, and the unit tangent.
     nodes: array<vec4<f32>, 33>,
+    // amount, power, angle, span
+    curl: vec4<f32>,
+    // pivot u, pivot v, stretch, lift sign
+    curl2: vec4<f32>,
+    // front page id, back page id, turn progress (render angle / π), depth-bias units
+    info: vec4<f32>,
+    // front bleed scale, back bleed scale
+    info2: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
+@group(0) @binding(1) var bump_tex: texture_2d<f32>;
+@group(0) @binding(2) var edge_tex: texture_2d<f32>;
+@group(0) @binding(3) var linear_sampler: sampler;
+@group(0) @binding(4) var shadow_tex: texture_depth_2d;
+@group(0) @binding(5) var shadow_sampler: sampler_comparison;
+@group(0) @binding(6) var spot_shadow_tex: texture_depth_2d;
 @group(1) @binding(0) var<uniform> leaf: Leaf;
 
-struct LeafOut {
-    @builtin(position) clip: vec4<f32>,
-    @location(0) world: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    // x: across the page from the spine, y: down the page from the head, z: face (+1 front, -1 back),
-    // w: 0 face, 1 head or foot, 2 fore-edge.
-    @location(2) uv: vec4<f32>,
+// ---------------------------------------------------------------------------------------------
+// Shared maths
+
+fn saturate(x: f32) -> f32 {
+    return clamp(x, 0.0, 1.0);
+}
+
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    let lo = c / 12.92;
+    let hi = pow((max(c, vec3<f32>(0.0)) + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let lo = c * 12.92;
+    let hi = pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) * 1.055 - 0.055;
+    return select(hi, lo, c <= vec3<f32>(0.0031308));
+}
+
+fn luma(c: vec3<f32>) -> f32 {
+    return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+fn rand2(p: vec2<f32>) -> f32 {
+    return fract(sin(dot(p, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+}
+
+// Integer hashes for the page art: float `sin` hashes fall apart for large arguments on some GPUs.
+fn uhash(x: u32) -> u32 {
+    var v = x;
+    v ^= v >> 16u;
+    v *= 0x7feb352du;
+    v ^= v >> 15u;
+    v *= 0x846ca68bu;
+    v ^= v >> 16u;
+    return v;
+}
+
+// A number in 0…1 from two non-negative integers (given as floats).
+fn hashu(a: f32, b: f32) -> f32 {
+    let h = uhash(u32(max(a, 0.0)) ^ uhash(u32(max(b, 0.0)) + 0x9e3779b9u));
+    return f32(h >> 8u) / 16777216.0;
+}
+
+fn hash2(p: vec2<f32>) -> f32 {
+    return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
+}
+
+// Writes a raw value so the stored bytes equal it, whatever the target's encoding.
+fn raw_out(c: vec3<f32>) -> vec3<f32> {
+    let v = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    return select(v, srgb_to_linear(v), g.hue.w > 0.5);
+}
+
+// Tone mapped and encoded, as the built-in materials are.
+fn standard_out(c: vec3<f32>) -> vec3<f32> {
+    let input = mat3x3<f32>(vec3<f32>(0.59719, 0.07600, 0.02840), vec3<f32>(0.35458, 0.90834, 0.13383), vec3<f32>(0.04823, 0.01566, 0.83777));
+    let output = mat3x3<f32>(vec3<f32>(1.60475, -0.10208, -0.00327), vec3<f32>(-0.53108, 1.10813, -0.07276), vec3<f32>(-0.07367, -0.00605, 1.07602));
+    var v = input * (c / 0.6);
+    let a = v * (v + 0.0245786) - 0.000090537;
+    let b = v * (0.983729 * v + 0.4329510) + 0.238081;
+    v = clamp(output * (a / b), vec3<f32>(0.0), vec3<f32>(1.0));
+    return select(linear_to_srgb(v), v, g.hue.w > 0.5);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shadows (an orthographic key-light map, compared in hardware with bilinear PCF)
+
+fn vogel(i: f32, n: f32, phi: f32) -> vec2<f32> {
+    let r = sqrt((i + 0.5) / n);
+    let a = i * 2.399963229728653 + phi;
+    return r * vec2<f32>(cos(a), sin(a));
+}
+
+fn ign(frag: vec2<f32>) -> f32 {
+    return 2.0 * PI * fract(52.9829189 * fract(dot(frag, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+// The receiver's coordinates in the map: xy in 0..1 (v down), z the compared depth.
+fn shadow_coord(world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    let p = g.light_view_proj * vec4<f32>(world + normal * g.shadow.y, 1.0);
+    let c = p.xyz / p.w;
+    return vec3<f32>(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5, c.z + g.shadow.x);
+}
+
+fn shadow_pcf(sc: vec3<f32>, radius: f32, taps: i32, phi: f32) -> f32 {
+    if (sc.x < 0.0 || sc.x > 1.0 || sc.y < 0.0 || sc.y > 1.0 || sc.z > 1.0 || g.shadow2.w < 0.5) {
+        return 1.0;
+    }
+    let r = radius / g.shadow.w;
+    var sum = 0.0;
+    for (var i = 0; i < taps; i++) {
+        let o = vogel(f32(i), f32(taps), phi) * r;
+        sum += textureSampleCompareLevel(shadow_tex, shadow_sampler, sc.xy + o, sc.z);
+    }
+    return sum / f32(taps);
+}
+
+// The spot's shadow (a perspective map): a plain 5-tap lookup, 1 when the spot casts none.
+fn spot_visibility(world: vec3<f32>, normal: vec3<f32>, frag: vec2<f32>) -> f32 {
+    if (g.spot_shadow.w < 0.5) {
+        return 1.0;
+    }
+    let p = g.spot_view_proj * vec4<f32>(world + normal * g.spot_shadow.y, 1.0);
+    if (p.w <= 0.0) {
+        return 1.0;
+    }
+    let c = p.xyz / p.w;
+    let sc = vec3<f32>(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5, c.z + g.spot_shadow.x);
+    if (sc.x < 0.0 || sc.x > 1.0 || sc.y < 0.0 || sc.y > 1.0 || sc.z > 1.0) {
+        return 1.0;
+    }
+    let r = g.spot_shadow.z / g.shadow.w;
+    let phi = ign(frag);
+    var sum = 0.0;
+    for (var i = 0; i < 5; i++) {
+        sum += textureSampleCompareLevel(spot_shadow_tex, shadow_sampler, sc.xy + vogel(f32(i), 5.0, phi) * r, sc.z);
+    }
+    return sum / 5.0;
+}
+
+fn shadowed_spot(world: vec3<f32>, normal: vec3<f32>, frag: vec2<f32>) -> Light {
+    let l = spot_light(world);
+    return Light(l.dir, l.color * spot_visibility(world, normal, frag));
+}
+
+// The paper receivers' lookup: two jittered passes, returned as a tint for the key light (warm grey
+// in shadow, not black).
+fn page_shadow_tint(world: vec3<f32>, normal: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
+    let sc = shadow_coord(world, normal);
+    let phi = ign(frag);
+    let radius = g.shadow2.x;
+    let base = shadow_pcf(sc, radius, 5, phi);
+    let spread = radius * 0.75;
+    var sum = 0.0;
+    for (var t = 0; t < 2; t++) {
+        let tf = f32(t);
+        let a = (tf + 0.5) * 2.3999632;
+        let rr = sqrt((tf + 0.5) / 2.0) * spread;
+        let jw = 0.35 * 0.00055 * saturate(1.4 * (1.0 - base));
+        let seed = sc.xy + vec2<f32>(1.7 * tf, 2.3 * tf);
+        let j = (vec2<f32>(rand2(seed), rand2(seed + vec2<f32>(3.13, 9.17))) - 0.5) * jw;
+        var c = sc;
+        c.x += j.x + cos(a) * rr / max(1.0, g.shadow.w);
+        c.y += j.y + sin(a) * rr / max(1.0, g.shadow.w);
+        sum += shadow_pcf(c, radius, 5, phi);
+    }
+    let vis = sum / 2.0;
+    if (vis < 0.5) {
+        return mix(g.tint_dark.rgb, g.tint_mid.rgb, 2.0 * vis);
+    }
+    return mix(g.tint_mid.rgb, vec3<f32>(1.0), 2.0 * vis - 1.0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lighting (Blinn-Phong as the paper and board shaders use it)
+
+struct Light {
+    dir: vec3<f32>,
+    color: vec3<f32>,
 };
 
-@vertex
-fn vs_leaf(@location(0) a: vec4<f32>) -> LeafOut {
-    let s = a.x;
-    let v = a.y;
-    let face = a.z;
-    let edge = a.w;
-    let x = clamp(s * SEGMENTS, 0.0, SEGMENTS);
-    let i = min(u32(floor(x)), 31u);
-    let t = x - f32(i);
-    let n0 = leaf.nodes[i];
-    let n1 = leaf.nodes[i + 1u];
-    let seg = 1.0 / SEGMENTS;
+fn spot_light(world: vec3<f32>) -> Light {
+    let l = normalize(g.spot_pos.xyz - world);
+    let cone = smoothstep(g.spot_dir.w, g.spot_color.w, dot(l, g.spot_dir.xyz));
+    return Light(l, g.spot_color.rgb * cone);
+}
+
+// `wrap` > 0 wraps the diffuse term around the terminator (cloth).
+fn blinn_phong(n: vec3<f32>, v: vec3<f32>, l: Light, albedo: vec3<f32>, spec: vec3<f32>, shininess: f32, strength: f32, wrap: f32) -> vec3<f32> {
+    let nl = saturate(dot(n, l.dir));
+    let diffuse_nl = saturate((dot(n, l.dir) + wrap) / (1.0 + wrap));
+    let h = normalize(l.dir + v);
+    let nh = saturate(dot(n, h));
+    let vh = saturate(dot(v, h));
+    let f = exp2((-5.55473 * vh - 6.98316) * vh);
+    let fres = spec * (1.0 - f) + f;
+    let d = (1.0 / PI) * (shininess * 0.5 + 1.0) * pow(nh, shininess);
+    return diffuse_nl * l.color * albedo / PI + nl * l.color * fres * 0.25 * d * strength;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Placeholder page art, drawn procedurally: greeked text in a type block, folios, running heads,
+// chapter openers and a title page. Returns sRGB. `uv` (0,0) is the page's bottom-left as read; `fw`
+// is the pixel footprint in page units and `blur` softens it further (the back page seen through).
+
+const PAGE_W: f32 = 15.046;
+const PAGE_H: f32 = 22.9515;
+
+fn box_cov(p: vec2<f32>, lo: vec2<f32>, hi: vec2<f32>, w: f32) -> f32 {
+    let a = smoothstep(lo - w, lo + w, p) * (1.0 - smoothstep(hi - w, hi + w, p));
+    return a.x * a.y;
+}
+
+// One line of greeked text from x0 to x1 on baseline y, x-height xh, characters cw wide.
+fn text_line(p: vec2<f32>, seed: f32, x0: f32, x1: f32, y: f32, xh: f32, cw: f32, w: f32, blur: f32) -> f32 {
+    let inside = box_cov(p, vec2<f32>(x0, y - 0.3 * xh), vec2<f32>(x1, y + 1.6 * xh), w);
+    if (inside <= 0.0) {
+        return 0.0;
+    }
+    let c = floor((p.x - x0) / cw);
+    let space = select(1.0, 0.0, hashu(c, seed) < 0.17);
+    let tall = select(1.0, 1.45, hashu(c + 4096.0, seed) > 0.72);
+    let lx = fract((p.x - x0) / cw);
+    let ww = w / cw;
+    let gx = smoothstep(0.12 - ww, 0.12 + ww, lx) * (1.0 - smoothstep(0.82 - ww, 0.82 + ww, lx));
+    let top = y + xh * tall;
+    let gy = smoothstep(y - w, y + w, p.y) * (1.0 - smoothstep(top - w, top + w, p.y));
+    let sharp = gx * gy * space * 0.85;
+    let soft = box_cov(p, vec2<f32>(x0, y), vec2<f32>(x1, y + xh), w) * 0.38;
+    return mix(sharp, soft, smoothstep(0.0, cw * 1.5, blur)) * inside;
+}
+
+fn page_art(id: f32, uv: vec2<f32>, fw: f32, blur: f32) -> vec3<f32> {
+    if (id < 0.0) {
+        // An endpaper leaf: plain coloured stock with a faint mottle.
+        let m = value_noise(uv * vec2<f32>(60.0, 90.0));
+        return g.endpaper.rgb * (0.96 + 0.05 * m);
+    }
+    let p = uv * vec2<f32>(PAGE_W, PAGE_H);
+    let w = max(fw, blur) * 0.7 + 1e-4;
+    let recto = fract(id * 0.5) > 0.25;
+    // Margins: the gutter margin is the narrower one.
+    let gutter = 1.75;
+    let outer = 2.15;
+    let left = select(outer, gutter, recto);
+    let right = PAGE_W - select(gutter, outer, recto);
+    let top = PAGE_H - 2.3;
+    let bottom = 3.0;
+    var ink = 0.0;
+    let opener = hashu(floor(id * 0.5), 1.0) < 0.09 || id == 5.0;
+    let lead = 0.5;
+    let xh = 0.15;
+    let cw = 0.105;
+    if (id == 3.0) {
+        // The title page.
+        ink += box_cov(p, vec2<f32>(left + 0.6, top - 3.6), vec2<f32>(right - 3.0, top - 2.3), w) * 0.9;
+        ink += box_cov(p, vec2<f32>(left + 0.6, top - 5.0), vec2<f32>(right - 5.5, top - 4.5), w) * 0.75;
+        ink += box_cov(p, vec2<f32>(left + 0.6, top - 5.9), vec2<f32>(right - 6.4, top - 5.4), w) * 0.75;
+        ink += box_cov(p, vec2<f32>(left + 0.6, bottom + 0.3), vec2<f32>(left + 4.2, bottom + 0.6), w) * 0.8;
+    } else if (id == 2.0 || id == 4.0 || hashu(id, 2.0) < 0.03) {
+        // Blank.
+        ink = 0.0;
+    } else {
+        var start = top;
+        if (opener) {
+            // A chapter opener: a number, a two-line heading, then text further down.
+            let cx = (left + right) * 0.5;
+            ink += box_cov(p, vec2<f32>(cx - 0.35, top - 3.2), vec2<f32>(cx + 0.35, top - 2.3), w) * 0.85;
+            let hw = 2.5 + 2.0 * hashu(id, 3.0);
+            ink += box_cov(p, vec2<f32>(cx - hw, top - 5.0), vec2<f32>(cx + hw, top - 4.35), w) * 0.85;
+            let hw2 = 1.5 + 2.2 * hashu(id, 4.0);
+            ink += box_cov(p, vec2<f32>(cx - hw2, top - 5.95), vec2<f32>(cx + hw2, top - 5.3), w) * 0.85;
+            start = top - 8.0;
+        }
+        let li = floor((start - p.y) / lead);
+        let lines = floor((start - bottom) / lead);
+        if (li >= 0.0 && li < lines) {
+            let seed = id * 97.0 + li;
+            let y = start - (li + 1.0) * lead + 0.12;
+            let para_end = hashu(seed, 5.0) < 0.13 || li == lines - 1.0;
+            let para_start = hashu(seed - 1.0, 5.0) < 0.13 || li == 0.0;
+            let x0 = left + select(0.0, 0.9, para_start);
+            let x1 = select(right, left + (right - left) * (0.3 + 0.55 * hashu(seed, 6.0)), para_end);
+            ink += text_line(p, seed, x0, x1, y, xh, cw, w, blur);
+        }
+        // The folio: the page number at the foot, toward the outer edge.
+        let fx = select(left + 0.2, right - 0.6, recto);
+        let digits = select(select(0.25, 0.4, id > 9.0), 0.55, id > 99.0);
+        ink += box_cov(p, vec2<f32>(fx, bottom - 1.25), vec2<f32>(fx + digits, bottom - 1.05), w) * 0.8;
+        // A running head on versos.
+        if (!recto && !opener) {
+            let rh = (right - left) * (0.18 + 0.1 * hashu(floor(id * 0.5), 7.0));
+            let cx = (left + right) * 0.5;
+            ink += box_cov(p, vec2<f32>(cx - rh * 0.5, top + 0.8), vec2<f32>(cx + rh * 0.5, top + 0.95), w) * 0.55;
+        }
+    }
+    return mix(g.paper.rgb, g.ink.rgb, saturate(ink));
+}
+
+fn value_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash2(i);
+    let b = hash2(i + vec2<f32>(1.0, 0.0));
+    let c = hash2(i + vec2<f32>(0.0, 1.0));
+    let d = hash2(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// The boards' inside: a small repeated mark on the endpaper colour. `fw` is the uv footprint.
+fn endpaper_motif(uv: vec2<f32>, fw: vec2<f32>) -> vec3<f32> {
+    let cell = uv * vec2<f32>(25.0, 38.0);
+    let row = floor(cell.y);
+    let shift = select(0.0, 0.5, fract(row * 0.5) > 0.25);
+    let q = fract(cell + vec2<f32>(shift, 0.0)) - 0.5;
+    let d = abs(q.x) + abs(q.y);
+    let px = max(max(fw.x * 25.0, fw.y * 38.0), 1e-3);
+    let mark = 1.0 - smoothstep(0.18 - px, 0.18 + px, d);
+    let ring = 1.0 - smoothstep(0.05 - px, 0.05 + px, abs(length(q) - 0.36));
+    let fade = 1.0 - smoothstep(0.15, 0.45, px);
+    let m = max(mark * 0.9, ring * 0.35) * fade + 0.2 * (1.0 - fade);
+    return mix(g.endpaper.rgb, g.accent.rgb, m);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Turning leaves: the base surface is a cubic Hermite through the chain; the drag curl rolls the page
+// about a pivot line on top of it, preserving arclength and lifting only away from the stack.
+
+struct ChainSample {
+    pos: vec2<f32>,
+    tan: vec2<f32>,
+};
+
+fn chain_at(uu: f32) -> ChainSample {
+    let c = clamp(uu, 0.0, 1.0) * NODES_SEG;
+    let i0 = min(u32(floor(c)), 31u);
+    let t = c - f32(i0);
+    let i1 = i0 + 1u;
+    let seg = g.page.x / NODES_SEG;
+    let n0 = leaf.nodes[i0];
+    let n1 = leaf.nodes[i1];
     let p0 = n0.xy;
-    let m0 = n0.zw * seg;
     let p1 = n1.xy;
+    let m0 = n0.zw * seg;
     let m1 = n1.zw * seg;
     let t2 = t * t;
     let t3 = t2 * t;
     let p = (2.0 * t3 - 3.0 * t2 + 1.0) * p0 + (t3 - 2.0 * t2 + t) * m0 + (-2.0 * t3 + 3.0 * t2) * p1 + (t3 - t2) * m1;
     let d = (6.0 * t2 - 6.0 * t) * p0 + (3.0 * t2 - 4.0 * t + 1.0) * m0 + (-6.0 * t2 + 6.0 * t) * p1 + (3.0 * t2 - 2.0 * t) * m1;
-    let tangent = normalize(d + vec2<f32>(1e-6, 0.0));
-    let n = vec2<f32>(-tangent.y, tangent.x);
-    let height = g.page.x;
-    var world = vec3<f32>(p + n * (face * leaf.info.z), (v - 0.5) * height);
-    var normal = vec3<f32>(n * face, 0.0);
-    if (edge > 1.5) {
-        normal = vec3<f32>(tangent, 0.0);
-    } else if (edge > 0.5) {
-        normal = vec3<f32>(0.0, 0.0, select(-1.0, 1.0, v > 0.5));
-    }
-    var out: LeafOut;
-    out.clip = g.view_proj * vec4<f32>(world, 1.0);
-    out.world = world;
-    out.normal = normal;
-    out.uv = vec4<f32>(s, v, face, edge);
-    return out;
+    let l = length(d);
+    return ChainSample(p, select(vec2<f32>(1.0, 0.0), d / max(l, 1e-6), l > 1e-4));
 }
 
-fn hash(p: vec2<f32>) -> f32 {
-    return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
-}
+struct Deformed {
+    pos: vec3<f32>,
+    normal: vec3<f32>,
+};
 
-// Ink coverage of a page of text: a heading on some pages, ragged paragraphs, a folio at the foot.
-// `u` runs from where reading starts (the inner margin on a right-hand page, the outer on a left);
-// `du` and `dv` are their screen derivatives (taken by the caller, in uniform control flow).
-fn text(u: f32, v: f32, page: f32, du: f32, dv: f32) -> f32 {
-    let top = 0.13;
-    let pitch = 0.031;
-    var ink = 0.0;
-    let heading = hash(vec2<f32>(page, 7.0)) > 0.55;
-    let first = select(top, top + 0.12, heading);
-    if (heading) {
-        let hv = (v - top) / 0.05;
-        let hu = (u - 0.14) / 0.42;
-        let bv = smoothstep(0.0, dv / 0.05, min(hv, 1.0 - hv));
-        let bu = smoothstep(0.0, du / 0.42, min(hu, 1.0 - hu));
-        ink = max(ink, bv * bu);
-    }
-    let row = floor((v - first) / pitch);
-    let local = fract((v - first) / pitch);
-    if (v > first && v < 0.86 && u > 0.14 && u < 0.86) {
-        let para = hash(vec2<f32>(page, floor(row / 7.0)));
-        let in_para = row - floor(row / 7.0) * 7.0;
-        var len = 0.72;
-        if (in_para > 5.5) {
-            len = 0.0;
-        } else if (in_para > 4.5) {
-            len = 0.72 * (0.2 + 0.6 * hash(vec2<f32>(page, row)));
-        }
-        let indent = select(0.0, 0.04, in_para < 0.5);
-        let start = 0.14 + indent;
-        let word = hash(vec2<f32>(row + page * 31.0, floor((u - start) / 0.037)));
-        let gap = select(1.0, 0.0, word < 0.16);
-        let fl = dv / pitch * 1.5;
-        let bar = smoothstep(0.32, 0.32 + fl, local) * (1.0 - smoothstep(0.62, 0.62 + fl, local));
-        let span = step(start, u) * step(u, start + len * para * 0.25 + len * 0.75);
-        ink = max(ink, bar * span * gap * 0.7 * (0.5 + 0.5 * para));
-    }
-    // The folio.
-    let fv = abs(v - 0.92) / 0.007;
-    let fu = abs(u - 0.5) / 0.02;
-    ink = max(ink, (1.0 - smoothstep(1.0 - dv / 0.007, 1.0, fv)) * (1.0 - smoothstep(1.0 - du / 0.02, 1.0, fu)) * 0.7);
-    return ink;
-}
-
-// How high the active leaf is above `x` (very low when it doesn't cover `x`).
-fn active_height(x: f32) -> f32 {
-    var h = -10.0;
-    for (var i = 0u; i < 32u; i = i + 1u) {
-        let a = g.held[i].xy;
-        let b = g.held[i + 1u].xy;
-        let lo = min(a.x, b.x);
-        let hi = max(a.x, b.x);
-        if (x >= lo && x <= hi && hi - lo > 1e-6) {
-            h = max(h, mix(a.y, b.y, (x - a.x) / (b.x - a.x)));
-        }
-    }
-    return h;
-}
-
-// The soft shadow a lifted leaf throws on what is under it: darker the closer it hangs.
-fn contact(p: vec3<f32>) -> f32 {
-    if (g.page.y < 0.0) {
-        return 1.0;
-    }
-    var occ = 0.0;
-    for (var k = -2; k <= 2; k = k + 1) {
-        let h = active_height(p.x + f32(k) * 0.025);
-        let gap = h - p.y;
-        if (gap > 0.003) {
-            occ = occ + exp(-gap * 5.0);
-        }
-    }
-    let inside = 1.0 - smoothstep(g.page.x * 0.5 - 0.02, g.page.x * 0.5 + 0.06, abs(p.z));
-    return 1.0 - 0.5 * occ / 5.0 * inside;
-}
-
-fn shade(base: vec3<f32>, n_in: vec3<f32>, p: vec3<f32>, translucent: f32, gloss: f32) -> vec3<f32> {
-    let n = normalize(n_in);
-    let l = normalize(g.light.xyz);
-    let diffuse = max(dot(n, l), 0.0);
-    // Paper lets some light through: a lifted page glows a little from behind.
-    let through = max(dot(-n, l), 0.0) * translucent;
-    let sky = 0.5 + 0.3 * n.y;
-    let v = normalize(g.eye.xyz - p);
-    let h = normalize(l + v);
-    let spec = pow(max(dot(n, h), 0.0), 60.0) * gloss;
-    return base * (0.42 * sky + 0.62 * diffuse + through) + vec3<f32>(spec);
-}
-
-fn encode(c: vec3<f32>) -> vec4<f32> {
-    var rgb = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
-    if (g.page.w > 0.5) {
-        let lo = rgb * 12.92;
-        let hi = 1.055 * pow(rgb, vec3<f32>(1.0 / 2.4)) - 0.055;
-        rgb = select(hi, lo, rgb <= vec3<f32>(0.0031308));
-    }
-    return vec4<f32>(rgb, 1.0);
-}
-
-@fragment
-fn fs_leaf(in: LeafOut) -> @location(0) vec4<f32> {
-    let index = leaf.info.x;
-    let board = leaf.info.y > 0.5;
-    let front = in.uv.z > 0.0;
-    let count = g.misc.x;
-    // Screen derivatives first: WGSL takes them only in uniform control flow.
-    let du = fwidth(in.uv.x);
-    let dv = fwidth(in.uv.y);
-    let u = select(1.0 - in.uv.x, in.uv.x, front);
-    let page = index * 2.0 + select(1.0, 0.0, front);
-    let ink = text(u, in.uv.y, page, du, dv);
-    var base = g.paper.rgb;
-    var gloss = 0.0;
-    var translucent = 0.22;
-    if (board) {
-        translucent = 0.0;
-        let outside = (index < 0.5 && front) || (index > count - 1.5 && !front);
-        if (outside || in.uv.w > 0.5) {
-            base = g.cover.rgb;
-            gloss = 0.08;
-            if (outside && in.uv.w < 0.5) {
-                // A blind-stamped disc on the front board.
-                let c = vec2<f32>(in.uv.x - 0.5, (in.uv.y - 0.42) * g.page.x);
-                let r = length(c);
-                let ring = 1.0 - smoothstep(0.0, (du + dv * g.page.x) * 1.5, abs(r - 0.16) - 0.006);
-                base = mix(base, base * 1.8 + vec3<f32>(0.04), ring * select(0.0, 1.0, index < 0.5));
+// A leaf vertex at plane coordinates (u across from the spine, v up), in the page frame.
+fn deform(u: f32, v: f32, normal_sign: f32) -> Deformed {
+    let w = g.page.x;
+    let h = g.page.y;
+    let amount = leaf.curl.x;
+    let power = leaf.curl.y;
+    let theta = leaf.curl.z;
+    let span = max(leaf.curl.w, 1e-3);
+    let lift = leaf.curl2.w;
+    let d = vec2<f32>(cos(theta), sin(theta));
+    let x = u * w;
+    let y = (v - 0.5) * h;
+    let pivot = vec2<f32>(leaf.curl2.x * w, (leaf.curl2.y - 0.5) * h);
+    let xi = dot(vec2<f32>(x, y) - pivot, d);
+    var d_along = 0.0;
+    var d_out = 0.0;
+    if (amount > 1e-5 && xi > 0.0) {
+        let step = span / 64.0;
+        let an = xi / step;
+        var roll = vec2<f32>(0.0);
+        for (var i = 0; i < 128; i++) {
+            let fi = f32(i);
+            if (fi >= an) {
+                break;
             }
-        } else {
-            // Endpapers: paper washed with the cover's colour.
-            base = mix(g.paper.rgb, g.cover.rgb, 0.35);
+            let wt = clamp(an - fi, 0.0, 1.0);
+            let sc = clamp(((fi + 0.5) * step) / span, 0.0, 1.0);
+            let a = min(amount * pow(sc, power), PI);
+            let len = step * (1.0 + leaf.curl2.z * sc);
+            roll += vec2<f32>(cos(a), sin(a)) * len * wt;
         }
-    } else if (in.uv.w > 0.5) {
-        base = g.paper.rgb * 0.9;
-    } else {
-        base = mix(g.paper.rgb, g.ink.rgb, ink);
-        // Paper darkens a touch into the gutter.
-        base = base * (0.86 + 0.14 * smoothstep(0.0, 0.12, in.uv.x));
+        d_along = roll.x - xi;
+        d_out = max(roll.y, 0.0);
     }
-    var shadow = 1.0;
-    if (abs(index - g.page.y) > 0.5) {
-        shadow = contact(in.world);
-    }
-    return encode(shade(base, in.normal, in.world, translucent, gloss) * shadow);
+    let x_land = x + d_along * d.x;
+    let u_land = clamp(x_land / w, 0.0, 1.0);
+    let cs = chain_at(u_land);
+    let tl = normalize(vec3<f32>(cs.tan.x, 0.0, cs.tan.y));
+    let b = vec3<f32>(0.0, 1.0, 0.0);
+    let nout = normalize(cross(tl, b)) * lift;
+    let dir = d.x * tl + d.y * b;
+    let pos = vec3<f32>(cs.pos.x, y + d_along * d.y, cs.pos.y) + tl * (x_land - u_land * w) + d_out * nout;
+    let av = min(amount * pow(clamp(xi / span, 0.0, 1.0), power), PI);
+    let n = normalize(cos(av) * nout - sin(av) * dir) * (normal_sign * lift);
+    return Deformed(pos, n);
 }
 
-struct BlockOut {
+struct PageOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
-    // 0: the top, 1: the page edges.
-    @location(2) kind: f32,
+    // vUv: x mirrored on the back, y down the page.
+    @location(2) uv: vec2<f32>,
+    // front id, back id, uv flip, turn progress
+    @location(3) @interpolate(flat) page: vec4<f32>,
+    // bleed scale, depth factor, depth units
+    @location(4) @interpolate(flat) misc: vec4<f32>,
 };
 
 @vertex
-fn vs_block(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) kind: f32) -> BlockOut {
-    var out: BlockOut;
-    out.clip = g.view_proj * vec4<f32>(pos, 1.0);
-    out.world = pos;
-    out.normal = normal;
-    out.kind = kind;
+fn vs_leaf(@location(0) a: vec4<f32>) -> PageOut {
+    let face = a.z;
+    let df = deform(a.x, a.y, face);
+    var local = df.pos;
+    local.z += FACE_OFFSET * face;
+    let world = (g.model * vec4<f32>(local, 1.0)).xyz;
+    var out: PageOut;
+    out.clip = g.view_proj * vec4<f32>(world, 1.0);
+    out.world = world;
+    out.normal = normalize((g.rot * vec4<f32>(df.normal, 0.0)).xyz);
+    let back = face < 0.0;
+    let flip = select(0.0, 1.0, back);
+    out.uv = vec2<f32>(mix(a.x, 1.0 - a.x, flip), 1.0 - a.y);
+    let p = leaf.info.z;
+    out.page = select(vec4<f32>(leaf.info.x, leaf.info.y, 0.0, p), vec4<f32>(leaf.info.y, leaf.info.x, 1.0, 1.0 - p), back);
+    out.misc = vec4<f32>(select(leaf.info2.x, leaf.info2.y, back), -1.5, leaf.info.w, 0.0);
+    return out;
+}
+
+@vertex
+fn vs_leaf_shadow(@location(0) a: vec4<f32>) -> @builtin(position) vec4<f32> {
+    let df = deform(a.x, a.y, a.z);
+    var local = df.pos;
+    local.z += FACE_OFFSET * a.z;
+    return g.light_view_proj * (g.model * vec4<f32>(local, 1.0));
+}
+
+// The blocks' page faces: positions from the CPU (page frame), the same page shading.
+// a0: position; a1: normal, bleed scale; a2: plane uv (x from the spine); a3: front id, back id,
+// flip, turn progress.
+@vertex
+fn vs_page_face(@location(0) a0: vec4<f32>, @location(1) a1: vec4<f32>, @location(2) a2: vec4<f32>, @location(3) a3: vec4<f32>) -> PageOut {
+    let world = (g.model * vec4<f32>(a0.xyz, 1.0)).xyz;
+    var out: PageOut;
+    out.clip = g.view_proj * vec4<f32>(world, 1.0);
+    out.world = world;
+    out.normal = normalize((g.rot * vec4<f32>(a1.xyz, 0.0)).xyz);
+    out.uv = vec2<f32>(mix(a2.x, 1.0 - a2.x, a3.z), 1.0 - a2.y);
+    out.page = a3;
+    out.misc = vec4<f32>(a1.w, 1.0, 4.0, 0.0);
+    return out;
+}
+
+struct FragDepthOut {
+    @location(0) color: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+};
+
+@fragment
+fn fs_page(in: PageOut) -> FragDepthOut {
+    // Everything that takes derivatives first (they need uniform control flow).
+    let page_uv = vec2<f32>(in.uv.x, 1.0 - in.uv.y);
+    let fw = max(fwidth(page_uv.x) * PAGE_W, fwidth(page_uv.y) * PAGE_H);
+    let dzx = dpdx(in.clip.z);
+    let dzy = dpdy(in.clip.z);
+    let bump_uv = page_uv * 0.75;
+    let duvx = dpdx(bump_uv);
+    let duvy = dpdy(bump_uv);
+    let bs = g.bounce2.w;
+    let h0 = bs * textureSampleGrad(bump_tex, linear_sampler, bump_uv, duvx, duvy).r;
+    let hx = bs * textureSampleGrad(bump_tex, linear_sampler, bump_uv + duvx, duvx, duvy).r - h0;
+    let hy = bs * textureSampleGrad(bump_tex, linear_sampler, bump_uv + duvy, duvx, duvy).r - h0;
+    let sx = dpdx(in.world);
+    let sy = dpdy(in.world);
+    // Screen directions as GL sees them (its y is up; ours runs down).
+    let edge_t = normalize(-sx + vec3<f32>(1e-9));
+    let edge_b = normalize(sy + vec3<f32>(1e-9));
+
+    let v = normalize(g.eye.xyz - in.world);
+    let n_geo = normalize(in.normal);
+    // 1. Paper bump.
+    let r1 = cross(sy, n_geo);
+    let r2 = cross(n_geo, sx);
+    let det = dot(sx, r1);
+    let n = normalize(abs(det) * n_geo - sign(det) * (hx * r1 + hy * r2));
+
+    // 2-3. The page, and the back page showing through.
+    let p = in.page.w;
+    let bleed_scale = in.misc.x;
+    var albedo = srgb_to_linear(page_art(in.page.x, page_uv, fw, 0.0));
+    if (bleed_scale > 0.0) {
+        let edge_fade = 1.0 - saturate((p - 0.85) / 0.15);
+        let outer = mix(0.1, 0.3, saturate(p / 0.5)) * edge_fade * saturate(50.0 * p);
+        let inner = saturate(p / 0.5) * 0.3 * (1.0 - saturate((p - 0.5) / 0.2)) * edge_fade;
+        let bleed = mix(inner, outer, page_uv.x) * bleed_scale;
+        let back_uv = vec2<f32>(1.0 - page_uv.x, page_uv.y);
+        let back = srgb_to_linear(page_art(in.page.y, back_uv, fw, fw * 2.0));
+        albedo = mix(albedo, 0.5 * back + 0.5 * albedo, bleed);
+        let ghost = srgb_to_linear(page_art(in.page.y, back_uv, fw, fw * 6.0 + 0.08));
+        albedo = mix(albedo, ghost, (0.0672 + 0.126 * sin(PI * p)) * bleed_scale * 0.6);
+    }
+
+    // 6. Light: the key's shadow comes back as a warm tint.
+    let spec = g.page_spec.rgb;
+    let shin = g.page_spec.w;
+    let refl = g.misc.x;
+    let tint = page_shadow_tint(in.world, n_geo, in.clip.xy);
+    var c = g.ambient.rgb * albedo / PI;
+    c += blinn_phong(n, v, Light(g.key_dir.xyz, g.key_color.rgb * tint), albedo, spec, shin, refl, 0.0);
+    c += blinn_phong(n, v, Light(g.sun_dir.xyz, g.sun_color.rgb), albedo, spec, shin, refl, 0.0);
+    c += blinn_phong(n, v, shadowed_spot(in.world, n_geo, in.clip.xy), albedo, spec, shin, refl, 0.0);
+
+    // 7. Light bounced into the gutter.
+    let spine = mix(page_uv.x, 1.0 - page_uv.x, in.page.z);
+    let fall = pow(1.0 - smoothstep(0.0, max(0.05, g.bounce2.x), spine), max(0.25, g.bounce2.y));
+    let curl = pow(saturate(1.0 - abs(dot(n_geo, v))), 1.5);
+    c += g.bounce.rgb * fall * (0.8 + 0.6 * curl) * g.bounce.w * 0.6;
+    // 8. The crease at the gutter.
+    let band = 1.0 - smoothstep(0.0, 0.14, spine);
+    var shade = 0.18 * band * band * (0.6 + 0.4 * curl);
+    let core = 1.0 - smoothstep(0.0, 0.045, spine);
+    shade = min(0.6, shade + 0.34 * core * core * core);
+    c *= (1.0 - shade) * mix(vec3<f32>(1.0), g.hue.rgb, clamp(3.3 * shade, 0.0, 0.6));
+    // 9. Coloured film grain, moving each frame.
+    let q = in.clip.xy + fract(g.eye.w * 7.13) * 100.0;
+    let grain = vec3<f32>(
+        fract(sin(dot(q, vec2<f32>(12.9898, 78.233))) * 43758.5453),
+        fract(sin(dot(q, vec2<f32>(39.3467, 11.1357))) * 24634.6345),
+        fract(sin(dot(q, vec2<f32>(63.7264, 92.1234))) * 19928.1863)
+    ) - 0.5;
+    let mask = 0.3 + 0.7 * (1.0 - smoothstep(0.3, 1.2, luma(c)));
+    c += grain * mask * g.bounce2.z * 0.75;
+    // 11. A fake edge thickness at the fore-edge, head and foot.
+    let eb = 0.006;
+    let fore = smoothstep(1.0 - eb, 1.0, in.uv.x) * max(0.0, dot(v, edge_t));
+    let topm = smoothstep(1.0 - eb, 1.0, in.uv.y) * max(0.0, dot(v, edge_b));
+    let bot = smoothstep(eb, 0.0, in.uv.y) * max(0.0, -dot(v, edge_b));
+    let e = max(fore, max(topm, bot));
+    c = mix(c, c * mix(1.4, 0.7, abs(dot(n, v))), e);
+
+    var o: FragDepthOut;
+    o.color = vec4<f32>(raw_out(c), 1.0);
+    // Polygon offset: factor × slope + units × the depth step.
+    let slope = max(abs(dzx), abs(dzy));
+    o.depth = clamp(in.clip.z + in.misc.y * slope + in.misc.z * DEPTH_UNIT, 0.0, 1.0);
+    return o;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Meshes built on the CPU: the blocks' edges, the boards and spine, the wall.
+// a0: position (page frame), kind; a1: normal; a2: uv; a3: extra (edge AO for the edges).
+
+struct MeshOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) @interpolate(flat) kind: f32,
+    @location(4) extra: vec4<f32>,
+};
+
+@vertex
+fn vs_mesh(@location(0) a0: vec4<f32>, @location(1) a1: vec4<f32>, @location(2) a2: vec4<f32>, @location(3) a3: vec4<f32>) -> MeshOut {
+    let world = (g.model * vec4<f32>(a0.xyz, 1.0)).xyz;
+    var out: MeshOut;
+    out.clip = g.view_proj * vec4<f32>(world, 1.0);
+    out.world = world;
+    out.normal = normalize((g.rot * vec4<f32>(a1.xyz, 0.0)).xyz);
+    out.uv = a2.xy;
+    out.kind = a0.w;
+    out.extra = a3;
+    return out;
+}
+
+@vertex
+fn vs_mesh_shadow(@location(0) a0: vec4<f32>) -> @builtin(position) vec4<f32> {
+    return g.light_view_proj * (g.model * vec4<f32>(a0.xyz, 1.0));
+}
+
+fn ggx_specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32) -> f32 {
+    let a = roughness * roughness;
+    let a2 = a * a;
+    let h = normalize(l + v);
+    let nl = saturate(dot(n, l));
+    let nv = saturate(dot(n, v));
+    let nh = saturate(dot(n, h));
+    let vh = saturate(dot(v, h));
+    let gv = nl * sqrt(a2 + (1.0 - a2) * nv * nv);
+    let gl = nv * sqrt(a2 + (1.0 - a2) * nl * nl);
+    let vis = 0.5 / max(gv + gl, 1e-6);
+    let dd = nh * nh * (a2 - 1.0) + 1.0;
+    let d = a2 / (PI * dd * dd);
+    let f = 0.04 + 0.96 * exp2((-5.55473 * vh - 6.98316) * vh);
+    return f * vis * d;
+}
+
+fn standard_light(n: vec3<f32>, v: vec3<f32>, l: Light, albedo: vec3<f32>, roughness: f32) -> vec3<f32> {
+    let nl = saturate(dot(n, l.dir));
+    return nl * l.color * (albedo / PI + vec3<f32>(ggx_specular(n, v, l.dir, roughness)));
+}
+
+// The page blocks' edges: a standard material over the paper-edge texture, with edge AO.
+@fragment
+fn fs_edge(in: MeshOut) -> @location(0) vec4<f32> {
+    let texel = textureSample(edge_tex, linear_sampler, in.uv);
+    let n = normalize(in.normal);
+    let v = normalize(g.eye.xyz - in.world);
+    var albedo = srgb_to_linear(vec3<f32>(0.851, 0.835, 0.804)) * texel.rgb;
+    let ao_band = in.extra;
+    let band_y = pow(1.0 - smoothstep(0.0, 1.0, ao_band.y), 2.0);
+    let band_z = pow(1.0 - smoothstep(0.0, 0.32, min(ao_band.z, ao_band.w)), 2.0);
+    let ao = (1.0 - 0.21 * band_y) * (1.0 - 0.12 * band_z);
+    albedo *= ao * mix(vec3<f32>(1.0), g.hue.rgb, clamp(2.0 * (1.0 - ao), 0.0, 0.6));
+    let vis = shadow_pcf(shadow_coord(in.world, n), g.shadow.z, 5, ign(in.clip.xy));
+    var c = g.ambient.rgb * albedo / PI;
+    c += standard_light(n, v, Light(g.key_dir.xyz, g.key_color.rgb * vis), albedo, 0.85);
+    c += standard_light(n, v, Light(g.sun_dir.xyz, g.sun_color.rgb), albedo, 0.85);
+    c += standard_light(n, v, shadowed_spot(in.world, n, in.clip.xy), albedo, 0.85);
+    return vec4<f32>(standard_out(c), 1.0);
+}
+
+// The boards: cloth outside (kind 0), endpaper inside (1), board edges (2), the spine's inside (3).
+fn cloth_height(uv: vec2<f32>) -> f32 {
+    let t = uv * vec2<f32>(g.misc.y, g.misc.z);
+    let warp = 0.5 + 0.5 * sin(t.x * 2.0 * PI) * sin(t.y * PI);
+    let weft = 0.5 + 0.5 * sin(t.y * 2.0 * PI) * sin(t.x * PI + PI * 0.5);
+    return 0.5 * (warp + weft);
+}
+
+@fragment
+fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
+    let uv = in.uv;
+    let duvx = dpdx(uv);
+    let duvy = dpdy(uv);
+    let fwv = fwidth(uv);
+    let sx = dpdx(in.world);
+    let sy = dpdy(in.world);
+    let tpp = max(fwv.x * g.misc.y, fwv.y * g.misc.z);
+    let vis_weave = 1.0 - smoothstep(0.3, 0.9, tpp);
+    let bh0 = textureSampleGrad(bump_tex, linear_sampler, uv * 0.75, duvx * 0.75, duvy * 0.75).r;
+    let bhx = textureSampleGrad(bump_tex, linear_sampler, (uv + duvx) * 0.75, duvx * 0.75, duvy * 0.75).r - bh0;
+    let bhy = textureSampleGrad(bump_tex, linear_sampler, (uv + duvy) * 0.75, duvx * 0.75, duvy * 0.75).r - bh0;
+    let kind = in.kind;
+    let v = normalize(g.eye.xyz - in.world);
+    let n_geo = normalize(in.normal);
+    let paper_like = kind > 0.5 && kind < 1.5;
+    // Bump: the cloth weave, or the paper grain on the endpaper.
+    let h0 = cloth_height(uv) * vis_weave;
+    let hx = cloth_height(uv + duvx) * vis_weave - h0;
+    let hy = cloth_height(uv + duvy) * vis_weave - h0;
+    let dh = select(vec2<f32>(hx, hy) * 0.06, vec2<f32>(bhx, bhy) * g.bounce2.w, paper_like);
+    let r1 = cross(sy, n_geo);
+    let r2 = cross(n_geo, sx);
+    let det = dot(sx, r1);
+    let n = normalize(abs(det) * n_geo - sign(det) * (dh.x * r1 + dh.y * r2));
+
+    var albedo = g.cover.rgb;
+    var shininess = 8.0 / 4.25;
+    var strength = 0.35;
+    var spec = vec3<f32>(1.0);
+    var cloth = 1.0;
+    if (paper_like) {
+        albedo = srgb_to_linear(endpaper_motif(uv, fwv));
+        shininess = 30.0 / 4.25;
+        strength = 0.0;
+        spec = vec3<f32>(0.02);
+        cloth = 0.0;
+    } else if (kind > 2.5) {
+        albedo = vec3<f32>(0.08);
+        cloth = 0.0;
+    } else {
+        // Cloth: a weave that fades once it is finer than a pixel, and fibres.
+        let gap = smoothstep(0.0, 0.3, 0.52 - cloth_height(uv));
+        let weave = 1.0 - 0.3 * gap * vis_weave;
+        let t = uv * vec2<f32>(g.misc.y, g.misc.z);
+        let fib = value_noise(t * vec2<f32>(9.0, 0.45)) + value_noise(t * vec2<f32>(0.45, 9.0)) - 1.0;
+        albedo *= weave * (1.0 + fib * 0.05 * vis_weave);
+    }
+    let wrap = 0.3 * cloth;
+    let key_vis = shadow_pcf(shadow_coord(in.world, n_geo), g.shadow.z, 5, ign(in.clip.xy));
+    var c = g.ambient.rgb * albedo / PI;
+    let lights = array<Light, 3>(Light(g.key_dir.xyz, g.key_color.rgb * key_vis), Light(g.sun_dir.xyz, g.sun_color.rgb), shadowed_spot(in.world, n_geo, in.clip.xy));
+    for (var i = 0; i < 3; i++) {
+        let l = lights[i];
+        c += blinn_phong(n, v, l, albedo, spec, shininess, strength * mix(1.0, 0.3, cloth), wrap);
+        if (cloth > 0.5) {
+            // Charlie sheen on bare cloth.
+            let h = normalize(l.dir + v);
+            let nh = saturate(dot(n, h));
+            let nl = saturate(dot(n, l.dir));
+            let nv = saturate(dot(n, v));
+            let r = 0.55;
+            let sin2h = max(1.0 - nh * nh, 0.0078125);
+            let d = (2.0 + 1.0 / r) * pow(sin2h, 0.5 / r) / (2.0 * PI);
+            let vis = 1.0 / (4.0 * (nl + nv - nl * nv) + 0.05);
+            c += nl * l.color * mix(albedo, vec3<f32>(1.0), 0.35) * d * vis * 0.6;
+        }
+    }
+    if (paper_like) {
+        let gr = rand2(in.clip.xy) - 0.5;
+        let mask = 0.3 + 0.7 * (1.0 - smoothstep(0.3, 1.2, luma(c)));
+        c += gr * mask * g.bounce2.z;
+    }
+    return vec4<f32>(raw_out(c), 1.0);
+}
+
+// The wall behind: transparent except where the book's shadow falls on it.
+struct WallOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+};
+
+@vertex
+fn vs_wall(@location(0) a0: vec4<f32>) -> WallOut {
+    var out: WallOut;
+    out.clip = g.view_proj * vec4<f32>(a0.xyz, 1.0);
+    out.world = a0.xyz;
     return out;
 }
 
 @fragment
-fn fs_block(in: BlockOut) -> @location(0) vec4<f32> {
-    var base = g.paper.rgb;
-    let f = in.world.y / g.misc.y;
-    let w = fwidth(f);
-    if (in.kind > 0.5) {
-        // Sheets seen edge-on: fine lines that fade out before they could alias.
-        let lines = 0.5 + 0.5 * cos(6.2831853 * f);
-        base = base * (0.8 + 0.08 * mix(lines, 0.5, clamp(w, 0.0, 1.0)));
-    }
-    return encode(shade(base, in.normal, in.world, 0.0, 0.0) * contact(in.world));
+fn fs_wall(in: WallOut) -> @location(0) vec4<f32> {
+    let sc = shadow_coord(in.world, vec3<f32>(0.0, 0.0, 1.0));
+    let lit = shadow_pcf(sc, g.shadow2.y, 16, ign(in.clip.xy));
+    let alpha = g.shadow2.z * (1.0 - lit);
+    let q = in.clip.xy + fract(g.eye.w * 7.13) * 100.0;
+    let grain = rand2(q);
+    let rgb = srgb_to_linear(vec3<f32>(0.039, 0.039, 0.071)) + (grain - 0.5) * 0.03 * vec3<f32>(0.824, 0.824, 0.816);
+    return vec4<f32>(standard_out(max(rgb, vec3<f32>(0.0))), alpha);
 }

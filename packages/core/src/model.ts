@@ -1,106 +1,214 @@
-/** The physics' feel. Units: a page is 1 wide; seconds; the page weighs 1. */
+/**
+ * The book's feel: the engine's tuning values (`books3d_sim::Params`). Angles in radians unless the
+ * name says degrees; "per frame" constants are per 60 Hz frame; lengths in scene units (a page is
+ * 15.046 wide).
+ */
 export interface Params {
-  /** Physics steps per second (the clock is fixed, whatever the display's refresh rate). */
-  hz: number;
-  /** Substeps per step, one constraint pass each. */
-  substeps: number;
-  gravity: number;
-  /** Bending compliance: higher is floppier paper. */
-  bend: number;
-  /** How firmly the binding holds a leaf's lean out of the spine. */
-  root: number;
-  /** That lean at rest, in radians from upright. */
-  rootLean: number;
-  /** Velocity damping per second. */
+  /** Paper stiffness: caps the curl sweep at 6× this. */
+  stiffness: number;
+  /** Snap-spring damping of a leaf's spine angle. */
   damping: number;
-  /** Face-on air drag per second: what lets a released page float down. */
-  air: number;
-  /** Softness of the hand's hold. */
-  hold: number;
-  /** How fast a released leaf's root swings toward its side, per second. */
-  snap: number;
-  /** The binding's pull toward a released leaf's side (rad/s²). */
-  turn: number;
-  /** Angular speed (rad/s) above which a release counts as a flick. */
-  flick: number;
-  /** Sheet thickness, as a fraction of the page width. */
-  thickness: number;
-  /** Width of the gutter, where the stack rises out of the spine. */
-  gutter: number;
-  /** Sliding friction on the stack, 0 to 1. */
-  friction: number;
+  /** How much dropping tips widen the gap between neighbouring leaves (0…1). */
+  tipFold: number;
+  /** Global time scale. */
+  timeScale: number;
+  /** A leaf's share of the stack, as a fraction of the nominal step. */
+  stackThickness: number;
+  /** Largest curl sweep, degrees. */
+  sweepMaxDeg: number;
+  /** Front power of a live leaf's and of the blocks' profile: how much of the bend sits at the spine. */
+  pageFrontPower: number;
+  stackFrontPower: number;
+  /** The slight reverse curl toward the fore-edge, and its power. */
+  endReverse: number;
+  reversePower: number;
+  /** The free end's flop near upright. */
+  flop: number;
+  /** The dragged leaf's tip flop: strength, where it starts across the page, falloff, and the band around upright. */
+  tipFlop: number;
+  tipFlopFrom: number;
+  tipFlopFalloff: number;
+  tipFlopBand: number;
+  /** The spine hinge ("thin" profile): head value, where it turns, from which side fill it takes over. */
+  thinHead: number;
+  thinTurnStart: number;
+  thinTurnEnd: number;
+  thinRampStart: number;
+  thinFrontRelax: number;
+  thinCurlEase: number;
+  /** The drag curl: roll at full drag (radians), its power, the fold's tilt with the grab height (degrees), pivot, span, stretch. */
+  curlRad: number;
+  curlPower: number;
+  foldTiltDeg: number;
+  pivotU: number;
+  pivotV: number;
+  span: number;
+  stretch: number;
+  /** Hover curl as a fraction of the drag curl. */
+  hoverFrac: number;
+  /** Screen widths of drag per half turn. */
+  halfTurnWidth: number;
+  /** The cursor's push on the stacks: easing rate (1/s), room near an edge, edge ease power, pull near the middle. */
+  pushEase: number;
+  edgeCurl: number;
+  edgeEasePower: number;
+  maxReading: number;
 }
 
 /** `Params`' keys in the engine's order (`books3d_sim::Params::to_array`). */
 export const PARAM_KEYS = [
-  "hz",
-  "substeps",
-  "gravity",
-  "bend",
-  "root",
-  "rootLean",
+  "stiffness",
   "damping",
-  "air",
-  "hold",
-  "snap",
-  "turn",
-  "flick",
-  "thickness",
-  "gutter",
-  "friction",
+  "tipFold",
+  "timeScale",
+  "stackThickness",
+  "sweepMaxDeg",
+  "pageFrontPower",
+  "stackFrontPower",
+  "endReverse",
+  "reversePower",
+  "flop",
+  "tipFlop",
+  "tipFlopFrom",
+  "tipFlopFalloff",
+  "tipFlopBand",
+  "thinHead",
+  "thinTurnStart",
+  "thinTurnEnd",
+  "thinRampStart",
+  "thinFrontRelax",
+  "thinCurlEase",
+  "curlRad",
+  "curlPower",
+  "foldTiltDeg",
+  "pivotU",
+  "pivotV",
+  "span",
+  "stretch",
+  "hoverFrac",
+  "halfTurnWidth",
+  "pushEase",
+  "edgeCurl",
+  "edgeEasePower",
+  "maxReading",
 ] as const satisfies readonly (keyof Params)[];
 
 export const DEFAULT_PARAMS: Params = {
-  hz: 120,
-  substeps: 4,
-  gravity: 30,
-  bend: 0.0001,
-  root: 0.02,
-  rootLean: 1.2,
-  damping: 0.6,
-  air: 7,
-  hold: 0.0005,
-  snap: 5,
-  turn: 14,
-  flick: 2,
-  thickness: 0.004,
-  gutter: 0.12,
-  friction: 0.3,
+  stiffness: 0.621,
+  damping: 0.32839134,
+  tipFold: 1,
+  timeScale: 1,
+  stackThickness: 0.632022,
+  sweepMaxDeg: 205.349254,
+  pageFrontPower: 4,
+  stackFrontPower: 4,
+  endReverse: 0.089355,
+  reversePower: 1.991211,
+  flop: 0.6,
+  tipFlop: 1.6,
+  tipFlopFrom: 0.5,
+  tipFlopFalloff: 1,
+  tipFlopBand: 0.28,
+  thinHead: 0.38,
+  thinTurnStart: 0.015,
+  thinTurnEnd: 0.13,
+  thinRampStart: 0.6,
+  thinFrontRelax: 0,
+  thinCurlEase: 0,
+  curlRad: 7.02,
+  curlPower: 0.86,
+  foldTiltDeg: 31.5,
+  pivotU: 0.74,
+  pivotV: 0.5,
+  span: 32.4,
+  stretch: 0,
+  hoverFrac: 0.14,
+  halfTurnWidth: 0.73,
+  pushEase: 7,
+  edgeCurl: 0.3,
+  edgeEasePower: 4,
+  maxReading: 0.2,
+};
+
+/** Tuning ranges for a panel: [min, max, step?]. */
+export const PARAM_RANGES: { [K in keyof Params]: [number, number, number?] } = {
+  stiffness: [0, 6],
+  damping: [0, 0.5],
+  tipFold: [0, 1],
+  timeScale: [0, 2],
+  stackThickness: [0.05, 2],
+  sweepMaxDeg: [30, 216],
+  pageFrontPower: [0.3, 4],
+  stackFrontPower: [0.3, 4],
+  endReverse: [0, 1.5],
+  reversePower: [0.3, 8],
+  flop: [-2, 2],
+  tipFlop: [0, 3],
+  tipFlopFrom: [0.2, 0.98],
+  tipFlopFalloff: [0.25, 4],
+  tipFlopBand: [0.05, 0.5],
+  thinHead: [0, 1],
+  thinTurnStart: [0, 0.3],
+  thinTurnEnd: [0, 0.5],
+  thinRampStart: [0, 0.99],
+  thinFrontRelax: [0, 1],
+  thinCurlEase: [0, 1],
+  curlRad: [0, 8],
+  curlPower: [0.2, 6],
+  foldTiltDeg: [0, 45],
+  pivotU: [0, 1],
+  pivotV: [0, 1],
+  span: [1, 40],
+  stretch: [0, 2],
+  hoverFrac: [0, 1],
+  halfTurnWidth: [0.2, 2],
+  pushEase: [0, 20],
+  edgeCurl: [0, 1],
+  edgeEasePower: [1, 8],
+  maxReading: [0, 0.5],
 };
 
 /** What the book looks like. Colours are CSS hex (sRGB). */
 export interface Design {
-  /** Turnable leaves, covers included when `boards`. */
+  /** Leaves in the book; the first and last are endpapers. */
   leaves: number;
-  /** Leaves on the left at the start (0: closed on its front cover). */
+  /** Leaves on the left at the start. */
   open: number;
-  /** Sheets in the block beyond the turnable leaves (its thickness). */
-  body: number;
-  /** Whether the first and last leaves are hard covers. */
-  boards: boolean;
-  /** Page height over page width. */
-  aspect: number;
+  /** The book's thickness in the reference book's units (3.374 is the reference). */
+  thickness: number;
+  /** Dark theme lights (the page behind the canvas should be dark too). */
+  dark: boolean;
+  /** Board cloth. */
   cover: string;
   paper: string;
   ink: string;
+  endpaper: string;
+  /** The mark printed on the boards' endpapers. */
+  accent: string;
 }
 
-export const DEFAULT_DESIGN: Design = { leaves: 10, open: 3, body: 60, boards: true, aspect: 1.45, cover: "#3e4f7c", paper: "#ede7da", ink: "#46423d" };
+export const DEFAULT_DESIGN: Design = {
+  leaves: 120,
+  open: 1,
+  thickness: 2.6,
+  dark: false,
+  cover: "#2b3352",
+  paper: "#f8f4ea",
+  ink: "#2a2824",
+  endpaper: "#263050",
+  accent: "#b89450",
+};
 
 export function paramsArray(p: Partial<Params>): Float32Array {
   const full = { ...DEFAULT_PARAMS, ...p };
   return Float32Array.from(PARAM_KEYS.map((k) => full[k]));
 }
 
-/** A CSS hex colour as linear RGB. */
-export function linear(hex: string): [number, number, number] {
+/** A CSS hex colour as sRGB channels in 0…1. */
+export function rgb(hex: string): [number, number, number] {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
   const n = m ? Number.parseInt(m[1], 16) : 0;
-  const ch = (v: number) => {
-    const c = v / 255;
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  };
-  return [ch((n >> 16) & 255), ch((n >> 8) & 255), ch(n & 255)];
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
 /** `Design` in the engine's layout (`books3d_engine::Design::from_slice`). */
@@ -109,11 +217,12 @@ export function designArray(d: Partial<Design>): Float32Array {
   return Float32Array.from([
     full.leaves,
     full.open,
-    full.body,
-    full.boards ? 1 : 0,
-    full.aspect,
-    ...linear(full.cover),
-    ...linear(full.paper),
-    ...linear(full.ink),
+    full.thickness,
+    full.dark ? 1 : 0,
+    ...rgb(full.cover),
+    ...rgb(full.paper),
+    ...rgb(full.ink),
+    ...rgb(full.endpaper),
+    ...rgb(full.accent),
   ]);
 }

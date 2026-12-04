@@ -5,12 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Book Studio</title>
     <style>
-      :root { color-scheme: light dark; --desk: #e4e1da; }
-      @media (prefers-color-scheme: dark) { :root { --desk: #1d1f24; } }
-      html, body { margin: 0; height: 100%; background: var(--desk); font: 13px/1.4 system-ui, sans-serif; }
+      :root { color-scheme: light; --surface-bg: #e8e7e0; --ink: #1d1c1a; }
+      :root.dark { color-scheme: dark; --surface-bg: #191715; --ink: #e8e7e0; }
+      html, body { margin: 0; height: 100%; background: var(--surface-bg); color: var(--ink); font: 13px/1.4 system-ui, sans-serif; }
       #book { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
       .nav { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; }
-      .nav button { font: inherit; padding: 6px 14px; border-radius: 999px; border: 1px solid #0002; background: #fff8; cursor: pointer; }
+      .nav button { font: inherit; color: inherit; padding: 6px 14px; border-radius: 999px; border: 1px solid #8884; background: #8881; cursor: pointer; }
       .nav output { min-width: 7ch; text-align: center; opacity: 0.7; }
     </style>
   </head>

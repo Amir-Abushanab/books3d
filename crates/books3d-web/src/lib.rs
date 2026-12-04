@@ -1,13 +1,12 @@
 //! The book engine in the browser: WebGPU (default features) or, built with `--features webgl`, the
 //! WebGL 2 fallback for browsers without WebGPU. `BookView` is the engine's stage on a canvas; the page
 //! owns the frame loop, input listeners and sizing (packages/core/src/book.ts) and forwards them, with
-//! times in seconds and pointer positions in normalised device coordinates.
+//! times in seconds and pointer positions in CSS pixels from the canvas's top-left.
 
 #![cfg(target_arch = "wasm32")]
 
 use books3d_engine::{Design, Stage};
 use books3d_sim::Params;
-use glam::Vec2;
 use std::sync::{Arc, Mutex};
 use wasm_bindgen::prelude::*;
 
@@ -32,6 +31,8 @@ impl Failure {
 const DOWN: u32 = 0;
 const MOVE: u32 = 1;
 const UP: u32 = 2;
+const CANCEL: u32 = 3;
+const LEAVE: u32 = 4;
 
 #[wasm_bindgen]
 pub struct BookView {
@@ -86,15 +87,16 @@ impl BookView {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         surface.configure(&device, &config);
-        let stage = Stage::new(&device, format, Design::from_slice(design), Params::from_slice(params));
+        let stage = Stage::new(&device, &queue, format, Design::from_slice(design), Params::from_slice(params));
         if let Some(f) = failure.get() {
             return Err(JsValue::from_str(&f));
         }
         Ok(BookView { device, queue, surface, config, stage, failure })
     }
 
-    /// The canvas's new size in device pixels.
-    pub fn resize(&mut self, width: u32, height: u32) {
+    /// The canvas's new size: in device pixels, and in CSS pixels (what pointer positions use).
+    pub fn resize(&mut self, width: u32, height: u32, css_width: f32, css_height: f32) {
+        self.stage.resize(css_width, css_height);
         let (width, height) = (width.max(1), height.max(1));
         if (width, height) != (self.config.width, self.config.height) {
             self.config.width = width;
@@ -103,17 +105,21 @@ impl BookView {
         }
     }
 
-    /// A pointer event (0 down, 1 move, 2 up or cancel) at normalised device coordinates, time `t` in
-    /// seconds. For a press, returns whether it took hold of a leaf.
+    /// A pointer event (0 down, 1 move, 2 up, 3 cancel, 4 left the canvas) at CSS pixel `(x, y)`, time
+    /// `t` in seconds. For a press, returns whether it took hold of the book.
     pub fn pointer(&mut self, kind: u32, x: f32, y: f32, t: f64) -> bool {
         match kind {
-            DOWN => self.stage.pointer_down(Vec2::new(x, y), t),
+            DOWN => self.stage.pointer_down(x, y, t),
             MOVE => {
-                self.stage.pointer_move(Vec2::new(x, y), t);
+                self.stage.pointer_move(x, y);
                 true
             }
-            UP => {
-                self.stage.pointer_up(t);
+            UP | CANCEL => {
+                self.stage.pointer_up(t, kind == CANCEL);
+                true
+            }
+            LEAVE => {
+                self.stage.pointer_leave();
                 true
             }
             _ => false,
@@ -121,11 +127,11 @@ impl BookView {
     }
 
     /// Turns a page (`dir` > 0 forward). Returns whether one turns.
-    pub fn flip(&mut self, dir: f32, t: f64) -> bool {
-        self.stage.flip(dir, t)
+    pub fn flip(&mut self, dir: i32) -> bool {
+        self.stage.flip(dir)
     }
 
-    /// Runs the physics to `t` (seconds). Returns whether the page should keep drawing frames.
+    /// Runs the book to `t` (seconds). Returns whether the page should keep drawing frames.
     pub fn advance(&mut self, t: f64) -> bool {
         self.stage.advance(t)
     }
@@ -161,7 +167,7 @@ impl BookView {
     }
 
     pub fn set_design(&mut self, design: &[f32]) {
-        self.stage.set_design(&self.device, Design::from_slice(design));
+        self.stage.set_design(Design::from_slice(design));
     }
 
     pub fn set_reduced_motion(&mut self, on: bool) {
@@ -171,5 +177,10 @@ impl BookView {
     /// The page the book is open at: how many leaves lie on the left.
     pub fn opened(&self) -> u32 {
         self.stage.opened() as u32
+    }
+
+    /// Leaves in the book.
+    pub fn leaves(&self) -> u32 {
+        self.stage.leaf_count() as u32
     }
 }

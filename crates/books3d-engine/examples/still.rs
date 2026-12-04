@@ -1,41 +1,60 @@
-//! Renders the book to a PNG without a window: `cargo run -p books3d-engine --example still -- out.png
-//! [seconds into a turn] [drag]`. With a time, the book starts a turn and is drawn that far into it.
-//! With `drag`, a hand holds the top right leaf at its edge and lifts it toward the spine instead.
+//! Renders the open book to a PNG without a window:
+//!
+//! ```sh
+//! cargo run -p books3d-engine --example still -- out.png [rest|drag|turn] [seconds] [dark] [open=N]
+//! ```
+//!
+//! `rest`: the pointer resting over the right page. `drag`: the pointer pressed on the right page and
+//! dragged left 12 px every 16 ms for `seconds`. `turn`: a turn started with the arrow key, drawn that
+//! far into it. 1200 × 800, composited over the page background.
 
 use books3d_engine::{Design, Stage};
 use books3d_sim::Params;
-use glam::Vec2;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let out = args.get(1).cloned().unwrap_or_else(|| "still.png".into());
-    let at: Option<f64> = args.get(2).and_then(|a| a.parse().ok());
-    let drag = args.get(3).is_some_and(|a| a == "drag");
+    let mode = args.get(2).map_or("rest", String::as_str);
+    let at: f64 = args.get(3).and_then(|a| a.parse().ok()).unwrap_or(0.3);
+    let dark = args.iter().any(|a| a == "dark");
     let (w, h) = (1200u32, 800u32);
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).expect("adapter");
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).expect("device");
     let format = wgpu::TextureFormat::Rgba8Unorm;
-    let mut stage = Stage::new(&device, format, Design::default(), Params::default());
-    stage.advance(0.0);
-    if let Some(at) = at {
-        if drag {
-            stage.pointer_down(Vec2::new(0.62, -0.1), 0.0);
-            let mut t = 0.0;
-            while t < at {
-                t += 1.0 / 120.0;
-                let u = (t / at) as f32;
-                stage.pointer_move(Vec2::new(0.62 - 0.55 * u, -0.1 + 0.5 * u), t);
-                stage.advance(t);
-            }
-        } else {
-            stage.flip(1.0, 0.0);
-            let mut t = 0.0;
-            while t < at {
-                t = (t + 1.0 / 120.0).min(at);
+    // `open=N` opens the book at leaf N.
+    let open = args.iter().find_map(|a| a.strip_prefix("open=")).and_then(|n| n.parse().ok()).unwrap_or(1);
+    let design = Design { dark, open, ..Design::default() };
+    let mut stage = Stage::new(&device, &queue, format, design, Params::default());
+    stage.resize(w as f32, h as f32);
+    let frame = 1.0 / 60.0;
+    let mut t = 1.0;
+    let run = |stage: &mut Stage, t: &mut f64, seconds: f64| {
+        let end = *t + seconds;
+        while *t < end {
+            *t += frame;
+            stage.advance(*t);
+        }
+    };
+    stage.advance(t);
+    let (x0, y0) = (900.0, 480.0);
+    stage.pointer_move(x0, y0);
+    run(&mut stage, &mut t, 2.0);
+    match mode {
+        "drag" => {
+            stage.pointer_down(x0, y0, t);
+            let steps = (at / 0.016).round() as usize;
+            for k in 1..=steps {
+                t += 0.016;
+                stage.pointer_move(x0 - 12.0 * k as f32, y0);
                 stage.advance(t);
             }
         }
+        "turn" => {
+            stage.flip(1);
+            run(&mut stage, &mut t, at);
+        }
+        _ => {}
     }
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: None,
@@ -65,15 +84,15 @@ fn main() {
     buffer.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map"));
     device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
     let data = buffer.slice(..).get_mapped_range().expect("mapped");
-    // Composite over a desk colour so the transparent background reads.
+    // Composite the premultiplied canvas over the page's background, as a browser does.
+    let bg: [u8; 3] = if dark { [0x19, 0x17, 0x15] } else { [0xe8, 0xe7, 0xe0] };
     let mut px = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
         for x in 0..w {
             let i = (y * row + x * 4) as usize;
             let a = f32::from(data[i + 3]) / 255.0;
             for c in 0..3 {
-                let bg = [222.0, 226.0, 232.0][c];
-                px.push((f32::from(data[i + c]) + bg * (1.0 - a)).min(255.0) as u8);
+                px.push((f32::from(data[i + c]) + f32::from(bg[c]) * (1.0 - a)).round().min(255.0) as u8);
             }
             px.push(255);
         }
