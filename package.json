@@ -15,25 +15,32 @@
     "build": "pnpm build:wasm && pnpm -r build",
     "build:wasm": "sh crates/books3d-web/build-web.sh",
     "build:packages": "pnpm -r --filter \"@books3d/*\" build",
+    "pack:check": "node scripts/check-pack.mjs",
     "changeset": "changeset",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "check:rust": "sh scripts/check-rust.sh",
+    "notices": "node scripts/third-party-rust.mjs",
+    "check:notices": "node scripts/third-party-rust.mjs --check",
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "knip": "knip",
+    "depcruise": "depcruise packages apps scripts",
     "deps:outdated": "ncu",
     "deps:update": "ncu -u && pnpm install",
-    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm knip && pnpm -r test"
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm knip && pnpm depcruise && pnpm check:notices && pnpm -r test"
   },
   "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.5",
     "@changesets/changelog-github": "^1.0.1",
     "@changesets/cli": "^3.0.3",
+    "dependency-cruiser": "18.8.0",
     "knip": "6.46.1",
     "npm-check-updates": "23.1.1",
     "oxfmt": "0.79.0",
     "oxlint": "1.94.0",
+    "publint": "0.3.25",
     "typescript": "^7.0.2"
   },
   "packageManager": "pnpm@12.21.0"

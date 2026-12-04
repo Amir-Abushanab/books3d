@@ -12,3 +12,6 @@ packages/core/wasm/pkg/
 packages/core/wasm/pkg-webgl/
 # third-party reference material: local only, never commit
 .reference/
+# copied in by each package's prepack (scripts/package-notices.mjs)
+packages/*/LICENSE
+packages/*/THIRD_PARTY_NOTICES.md

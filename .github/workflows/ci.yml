@@ -1,0 +1,164 @@
+# CI: the Rust engine, its two web builds, and the TypeScript package and Studio.
+#
+#   rust
+#   web (wasm builds → artifact engine-wasm) ── typescript (check, build, pack)
+#   changeset (pull requests: warns when a package changed without a changeset)
+#
+# The README's "Checks" section has the same commands for running locally.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same PR or branch cancels the run it supersedes; runs on main finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  # The toolchain the size budgets and lints are set against: bump on purpose.
+  RUST_TOOLCHAIN: "1.100.0"
+  NODE_VERSION: "26"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # scripts/check-rust.sh --online: rustfmt, taplo, typos, the crates' layering (the physics stays
+  # GPU-free), cargo-shear, cargo-deny with the RustSec advisories, the tests and clippy over the
+  # workspace (the wasm builds' clippy is the web job's).
+  rust:
+    name: Rust (fmt, layering, deny, clippy, tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # scripts/check-rust.sh's tools, at the versions it names.
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: cargo-deny@0.21.0,cargo-shear@1.14.1,taplo@0.10.0,typos@1.52.2
+      # Node runs check-rust.sh's layering check.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: cargo fetch --locked
+      - run: scripts/check-rust.sh --online
+
+  # Both web builds (WebGPU and the WebGL 2 fallback): lints for wasm32, then build-web.sh, which
+  # optimises them and fails over the size budgets. The output is gitignored, so the typescript job
+  # downloads the engine-wasm artifact.
+  web:
+    name: Web builds (wasm)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # build-web.sh's tools, at the versions it names.
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: wasm-bindgen@0.2.130
+      - name: Install binaryen (wasm-opt)
+        env:
+          BINARYEN: version_133
+          SHA256: 2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/binaryen.tar.gz" "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN/binaryen-$BINARYEN-x86_64-linux.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/binaryen.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/binaryen.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/binaryen-$BINARYEN/bin" >> "$GITHUB_PATH"
+      - name: Tool versions
+        run: |
+          wasm-bindgen --version
+          wasm-opt --version
+          command -v brotli >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends brotli; }
+          brotli --version
+      - run: cargo clippy -p books3d-web --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: cargo clippy -p books3d-web --target wasm32-unknown-unknown --locked --no-default-features --features webgl -- -D warnings
+      - run: sh crates/books3d-web/build-web.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-wasm
+          path: |
+            packages/core/wasm/pkg
+            packages/core/wasm/pkg-webgl
+          if-no-files-found: error
+          retention-days: 14
+
+  # Formatting (oxfmt), lints (oxlint), typecheck, unused files / exports / dependencies (knip), the
+  # module boundaries (dependency-cruiser), the Rust crates' notices (which read the crates' licence
+  # files from Cargo's registry: hence Rust and `cargo fetch`), unit tests, the builds, and what
+  # @books3d/core would publish (scripts/check-pack.mjs, with publint and attw). The tools come from the
+  # lockfile.
+  typescript:
+    name: TypeScript (check, build, pack)
+    needs: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-wasm
+          path: packages/core/wasm
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      # The registry only (nothing is compiled here).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-targets: "false"
+      - run: cargo fetch --locked
+      # The pnpm version comes from package.json's packageManager field.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # format:check + lint + typecheck + knip + depcruise + check:notices + unit tests
+      - run: pnpm check
+      # The package and Studio (the wasm builds come from the web job).
+      - run: pnpm -r build
+      - run: pnpm pack:check
+
+  # Pull requests only: a warning when a published @books3d package changed with no changeset in the
+  # PR. Never fails: docs, tests and refactors need no release (`pnpm changeset --empty` says so).
+  changeset:
+    name: Changeset
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Changeset status
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if ! pnpm exec changeset status --verbose --since="origin/$BASE_REF"; then
+            echo "::warning title=No changeset::A published @books3d package changed without a changeset. Add one with \`pnpm changeset\` (or \`pnpm changeset --empty\` when the change needs no release)."
+          fi

@@ -1,12 +1,13 @@
 #!/bin/sh
-# The Rust side's hygiene checks (card3d's, minus its crate-layering script), offline and fast enough to
+# The Rust side's hygiene checks (card3d's), offline and fast enough to
 # run before every push (`pnpm check:rust`). Run from anywhere:
 #
 #   scripts/check-rust.sh            all checks
 #   scripts/check-rust.sh --online   also fetches the RustSec advisory database
 #   scripts/check-rust.sh --fix      formats Rust and TOML first (cargo fmt, taplo fmt)
 #
-# What runs: cargo fmt, taplo (TOML), typos (spelling, the whole repository), cargo shear (unused
+# What runs: cargo fmt, taplo (TOML), typos (spelling, the whole repository), the crates' layering
+# (scripts/check-rust-layers.mjs: the physics stays GPU-free), cargo shear (unused
 # dependencies), cargo deny (licences, bans, sources, advisories), cargo test, and clippy -D warnings
 # over the workspace and both wasm builds. The lint policy is [workspace.lints] in Cargo.toml.
 #
@@ -49,6 +50,9 @@ RUST_LOG=warn taplo lint
 
 step "typos"
 typos
+
+step "crate layering"
+node scripts/check-rust-layers.mjs
 
 step "cargo shear (unused dependencies)"
 cargo shear

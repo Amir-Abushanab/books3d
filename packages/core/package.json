@@ -22,7 +22,8 @@
   },
   "files": [
     "dist",
-    "wasm"
+    "wasm",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "type": "module",
   "sideEffects": false,
@@ -42,6 +43,7 @@
   },
   "scripts": {
     "build": "tsdown",
+    "prepack": "node ../../scripts/package-notices.mjs --notices",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

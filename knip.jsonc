@@ -1,7 +1,12 @@
 {
   "$schema": "./node_modules/knip/schema-jsonc.json",
   "workspaces": {
-    ".": { "entry": [".ncurc.cjs"] },
+    ".": {
+      // .ncurc.cjs: npm-check-updates' config; scripts/*.mjs: run by package scripts and check-rust.sh.
+      "entry": ["scripts/*.mjs", ".ncurc.cjs"],
+      // scripts/check-pack.mjs runs them on the packed tarball (pnpm exec).
+      "ignoreDependencies": ["publint", "@arethetypeswrong/cli"],
+    },
     // tweakpane's types re-export @tweakpane/core without declaring it (pnpm-workspace.yaml's packageExtensions).
     "apps/studio": { "ignoreDependencies": ["@tweakpane/core"] },
   },

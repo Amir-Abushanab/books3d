@@ -112,6 +112,10 @@ The WebGL build carries naga's WGSL-to-GLSL translator and only loads where WebG
 ## Checks
 
 ```sh
-pnpm check        # format, lint, typecheck, knip, tests
-pnpm check:rust   # rustfmt, taplo, typos, cargo shear, cargo deny, tests, clippy (workspace and both wasm builds)
+pnpm check        # format, lint, typecheck, knip, dependency-cruiser, the Rust crates' notices, tests
+pnpm check:rust   # rustfmt, taplo, typos, crate layering, cargo shear, cargo deny, tests, clippy (workspace and both wasm builds)
+pnpm build && pnpm pack:check   # what @books3d/core would publish, with publint and attw (publishes nothing)
+pnpm notices      # regenerate THIRD_PARTY_NOTICES.md after a Cargo.lock change
 ```
+
+The module boundaries are dependency-cruiser's (`.dependency-cruiser.cjs`: no cycles, the package never imports the studio, the studio uses only the public entry point) and, for the crates, `scripts/check-rust-layers.mjs` (the physics depends on none of our crates and nothing GPU or platform; the engine on the physics; the web host on both). CI (`.github/workflows/ci.yml`) runs all of it on every push and pull request.
