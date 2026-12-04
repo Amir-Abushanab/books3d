@@ -8,8 +8,7 @@
  * - the required files are there (LICENSE, README, the dist entry, both engine builds,
  *   THIRD_PARTY_NOTICES.md identical to the repository's, with its generated Rust crates section);
  * - nothing workspace-only is: sources, tests, .reference/, docs/, build configs, tarballs;
- * - no packed text file names the reference material: the names come at run time from
- *   .reference/names.txt (one per line, local only), so this file names nothing.
+ * - no packed text file contains a denylisted term (.denylist: one per line, local only);
  * - then publint (--strict) and Are the Types Wrong (attw, ESM-only profile) on the same tarball.
  *
  * Prints each package's file list, grouped by directory, with sizes. `--list` prints every file.
@@ -41,16 +40,18 @@ const REQUIRED = {
 };
 /** Paths that must never ship. */
 const FORBIDDEN = [/(^|\/)\.reference(\/|$)/, /(^|\/)docs(\/|$)/, /^src\//, /\.test\.[cm]?[jt]sx?$/, /\.tgz$/, /(^|\/)tsdown\.config|vite\..*config/];
-const escape = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const FORBIDDEN_TEXT = [];
-const namesFile = join(root, ".reference/names.txt");
-if (existsSync(namesFile)) {
-  for (const word of readFileSync(namesFile, "utf8")
+/** Terms kept out of published files (working names and the like), from an uncommitted .denylist. */
+function loadDenylist() {
+  const file = join(root, ".denylist");
+  if (!existsSync(file)) return [];
+  const escape = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return readFileSync(file, "utf8")
     .split("\n")
     .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#")))
-    FORBIDDEN_TEXT.push(new RegExp(`\\b${escape(word)}\\b`, "i"));
-} else console.log("(no .reference/names.txt: the reference names check is skipped)");
+    .filter((l) => l && !l.startsWith("#"))
+    .map((t) => new RegExp(`\\b${escape(t)}\\b`, "i"));
+}
+const DENYLIST = loadDenylist();
 
 const tmp = mkdtempSync(join(tmpdir(), "books3d-pack-"));
 let failed = false;
@@ -107,7 +108,7 @@ try {
     for (const f of files) {
       if (!/\.(js|mjs|cjs|ts|map|json|md|txt)$/.test(f)) continue;
       const text = readFileSync(join(pkgDir, f), "utf8");
-      for (const re of FORBIDDEN_TEXT) if (re.test(text)) fail(pkg, `${f} names the reference material (${re})`);
+      for (const re of DENYLIST) if (re.test(text)) fail(pkg, `${f} contains a denylisted term`);
     }
 
     // The package's own manifest and types, from the same tarball.
