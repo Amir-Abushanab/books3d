@@ -356,3 +356,193 @@ fn params_round_trip() {
     a[1] = f32::NAN;
     assert_eq!(Params::from_slice(&a).damping, p.damping);
 }
+
+/// A closed book, stepped by a fixed frame rate.
+fn closed(leaves: usize, split: usize, hz: f32) -> Run {
+    let mut r = Run::new(leaves, split, hz);
+    r.book.set_instant(true);
+    r.book.set_open(false);
+    r.book.set_instant(false);
+    r.frames(2);
+    r
+}
+
+#[test]
+fn the_timeline_takes_its_time_at_any_frame_rate() {
+    for hz in [30.0f32, 60.0, 144.0] {
+        let mut look = Look::new(false);
+        look.open();
+        let (mut t, mut pages_from, mut cover_done, mut page_done) = (0.0f32, None, None, None);
+        let ms = 1000.0 / hz;
+        while page_done.is_none() && t < 3000.0 {
+            look.step(ms);
+            t += ms;
+            if pages_from.is_none() && look.page > 0.0 {
+                pages_from = Some(t);
+            }
+            if cover_done.is_none() && look.cover >= 1.0 {
+                cover_done = Some(t);
+            }
+            if page_done.is_none() && look.page >= 1.0 {
+                page_done = Some(t);
+            }
+        }
+        let tol = 2.0 * ms;
+        // The boards over 980 ms (t²): halfway at 980·√0.5 ms, where the pages start, for 900 ms.
+        let half = 980.0 * 0.5f32.sqrt();
+        assert!((cover_done.unwrap() - 980.0).abs() <= tol, "{hz} Hz: boards done at {cover_done:?}");
+        assert!((pages_from.unwrap() - half).abs() <= tol, "{hz} Hz: pages from {pages_from:?}");
+        assert!((page_done.unwrap() - half - 900.0).abs() <= tol, "{hz} Hz: pages done at {page_done:?}");
+        assert!(!look.moving());
+    }
+}
+
+#[test]
+fn the_reveal_and_the_boards_ease_as_specified() {
+    // The boards start slow (t²); the pages start slower still and settle without passing 1.
+    let mut look = Look::new(false);
+    look.open();
+    look.step(490.0);
+    assert!((look.cover - 0.25).abs() < 1e-3, "{}", look.cover);
+    let mut prev = 0.0;
+    for _ in 0..200 {
+        look.step(10.0);
+        assert!(look.page >= prev && look.page <= 1.0);
+        prev = look.page;
+    }
+    // Closing eases out (fast first), both at once, and a slow frame only counts 34 ms.
+    look.close();
+    look.step(500.0);
+    let one = 1.0 - (1.0 - 34.0 / 980.0f32).powi(3);
+    assert!((1.0 - look.cover - one).abs() < 1e-3, "{}", look.cover);
+    assert!(look.page < 1.0);
+}
+
+#[test]
+fn the_hinge_swings_by_its_chain_gain() {
+    let alpha = 28f32.to_radians();
+    let total: f32 = bone_angles(alpha).iter().sum();
+    assert!((total - alpha * CHAIN_GAIN).abs() < 1e-5);
+    // Closed, a board is flat; swung, its rigid part points along the total and keeps its length.
+    let flat = Cover::hinged(1.0, 0.0, true, PAGE_WIDTH);
+    assert!(flat.inner.iter().all(|p| (p.y - (1.0 - 0.5 * BOARD)).abs() < 1e-5));
+    for (alpha, up) in [(28f32.to_radians(), true), (56f32.to_radians(), true), (40f32.to_radians(), false)] {
+        let c = Cover::hinged(1.0, alpha, up, PAGE_WIDTH);
+        let mid = |i: usize| 0.5 * (c.inner[i] + c.outer[i]);
+        let d = mid(COVER_NODES - 1) - mid(COVER_NODES - 2);
+        let expect = if up { alpha * CHAIN_GAIN } else { -alpha * CHAIN_GAIN };
+        let got = d.y.atan2(d.x);
+        let diff = (got - expect).rem_euclid(2.0 * PI);
+        assert!(diff.min(2.0 * PI - diff) < 1e-3, "{got} vs {expect}");
+        let len: f32 = (1..COVER_NODES).map(|i| (mid(i) - mid(i - 1)).length()).sum();
+        assert!((len - PAGE_WIDTH).abs() < 1e-3, "{len}");
+    }
+}
+
+#[test]
+fn the_block_spring_never_overshoots_and_caps_its_step() {
+    for hz in [30.0f32, 60.0, 144.0] {
+        let (dt, fdt) = (1.0 / hz, 60.0 / hz);
+        let target = BlockSpring::target(28f32.to_radians(), 0.0);
+        assert!((target - 0.95 * CHAIN_GAIN * 28f32.to_radians() * 0.7).abs() < 1e-5);
+        let mut s = BlockSpring::default();
+        s.step(0.0, 0.0, dt, fdt);
+        let mut prev = s.yaw;
+        let mut reached = None;
+        for i in 0..(4.0 * hz) as usize {
+            s.step(target, 0.0, dt, fdt);
+            assert!(s.yaw <= target + 1e-6 && s.yaw >= prev - 1e-6, "{hz} Hz: {} after {prev}", s.yaw);
+            assert!(s.yaw - prev <= 15f32.to_radians() * fdt + 1e-5);
+            prev = s.yaw;
+            if reached.is_none() && s.settled(target) {
+                reached = Some(i as f32 / hz);
+            }
+        }
+        // Closed, it engages over about 22 frames, then tracks.
+        let t = reached.expect("the spring reaches its target");
+        assert!(t < 0.8, "{hz} Hz: {t} s");
+    }
+}
+
+#[test]
+fn a_closed_book_rests_and_draws_nothing() {
+    let mut r = closed(120, 1, 60.0);
+    r.frames(3);
+    assert!(!r.book.moving());
+    assert!(!r.book.leaves_shown());
+    assert_eq!(r.book.blocks_mode(), Blocks::Halves);
+    assert!(!r.book.flip(1), "a closed book doesn't turn");
+    // Both boards lie flat either side of the block.
+    let half = r.book.stack_half();
+    for (side, z) in [(0usize, half), (1, -half)] {
+        let c = r.book.cover(side);
+        assert!(c.inner.iter().all(|p| (p.y - z).abs() - BOARD_GAP < 1e-3), "side {side}");
+    }
+}
+
+#[test]
+fn the_peek_lifts_the_front_board_and_the_front_half_follows() {
+    let mut r = closed(120, 1, 60.0);
+    r.book.set_peek(true);
+    r.seconds(1.5);
+    let peek = r.book.board_angles()[0];
+    assert!((peek - 5f32.to_radians()).abs() < 2e-3, "{}", peek.to_degrees());
+    let follow = BlockSpring::target(5f32.to_radians(), 0.0);
+    assert!((r.book.fans[0].yaw - follow).abs() < 2e-3);
+    assert!(r.book.fans[1].yaw.abs() < 1e-6);
+    r.book.set_peek(false);
+    r.settle(5.0);
+    assert!(!r.book.moving());
+    assert_eq!(r.book.board_angles()[0], 0.0);
+}
+
+#[test]
+fn a_closed_book_opens_then_closes() {
+    let mut r = closed(120, 1, 60.0);
+    r.book.set_open(true);
+    let mut shown_at = None;
+    let mut t = 0.0;
+    while t < 4.0 {
+        r.frame();
+        t += 1.0 / 60.0;
+        if shown_at.is_none() && r.book.leaves_shown() {
+            shown_at = Some(t);
+            assert!(r.book.page_progress() >= 0.25);
+            // Revealed flat on their sides.
+            for l in r.book.live() {
+                assert_eq!(l.angle, if l.leaf < 1 { PI } else { 0.0 });
+            }
+        }
+        if !r.book.moving() {
+            break;
+        }
+    }
+    assert!(shown_at.is_some_and(|s| s > 0.69 && s < 1.6), "{shown_at:?}");
+    assert!(t < 2.5, "still moving after {t} s");
+    assert_eq!(r.book.blocks_mode(), Blocks::Live);
+    // The front board lies over on the left: 2·28° at the root (188° in all), less the reading.
+    let n = r.book.pushed();
+    assert!((r.book.board_angles()[0] - 28f32.to_radians() * (2.0 - 2.0 * n)).abs() < 1e-4);
+    assert!(r.book.flip(1));
+    r.settle(5.0);
+    assert_eq!(r.book.split(), 2);
+    r.book.set_open(false);
+    r.settle(5.0);
+    assert!(!r.book.moving());
+    assert_eq!(r.book.cover_progress(), 0.0);
+    assert_eq!(r.book.blocks_mode(), Blocks::Halves);
+    assert_eq!(r.book.split(), 2, "closing keeps the place");
+    assert!(r.book.board_angles().iter().all(|a| *a == 0.0));
+}
+
+#[test]
+fn reopening_mid_book_shares_the_swing_between_the_boards() {
+    let mut r = closed(120, 60, 60.0);
+    r.book.set_open(true);
+    r.settle(5.0);
+    let [front, back] = r.book.board_angles();
+    // Each board takes about half the 56° root swing; the page frame follows the back one.
+    assert!((front + back - 56f32.to_radians()).abs() < 0.03, "{} {}", front.to_degrees(), back.to_degrees());
+    assert!((back - 28f32.to_radians()).abs() < 0.03);
+    assert!((r.book.frame_yaw() - BlockSpring::target(back, 1.0)).abs() < 1e-3);
+}

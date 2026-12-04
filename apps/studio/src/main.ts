@@ -1,7 +1,7 @@
 import { createBook, DEFAULT_DESIGN, DEFAULT_PARAMS, PARAM_RANGES, type Backend, type Design, type Params } from "@books3d/core";
 import { Pane } from "tweakpane";
 
-const STORE = "books3d-studio-2";
+const STORE = "books3d-studio-3";
 type Saved = { params: Params; design: Design };
 const saved = ((): Partial<Saved> => {
   try {
@@ -35,10 +35,18 @@ const book = await createBook($<HTMLCanvasElement>("book"), {
   params,
   backend,
   onPage: (p) => (pageOut.value = `${p} / ${design.leaves}`),
+  onOpen: (o) => showOpen(o),
 });
 pageOut.value = `${book.page} / ${design.leaves}`;
 $("prev").addEventListener("click", () => book.prev());
 $("next").addEventListener("click", () => book.next());
+const toggle = $<HTMLButtonElement>("toggle");
+const showOpen = (o: boolean) => {
+  toggle.textContent = o ? "Close" : "Open";
+  document.documentElement.classList.toggle("closed", !o);
+};
+showOpen(book.isOpen);
+toggle.addEventListener("click", () => (book.isOpen ? book.close() : book.open()));
 
 const pane = new Pane({ title: `Book Studio (${book.backend})`, expanded: !query.has("nopanel") });
 const folders: [string, (keyof Params)[]][] = [
@@ -94,6 +102,7 @@ const redesign = () => {
   save();
 };
 look.addBinding(design, "dark").on("change", redesign);
+look.addBinding(design, "open", { label: "starts open" }).on("change", redesign);
 look.addBinding(design, "leaves", { min: 4, max: 400, step: 1 }).on("change", redesign);
 look.addBinding(design, "thickness", { min: 0.5, max: 6 }).on("change", redesign);
 look.addBinding(design, "cover").on("change", redesign);

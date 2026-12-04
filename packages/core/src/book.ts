@@ -12,6 +12,8 @@ export interface BookOptions {
   maxDpr?: number;
   /** Called when the open page changes (leaves on the left). */
   onPage?: (page: number) => void;
+  /** Called when the book starts to open (`true`) or close. */
+  onOpen?: (open: boolean) => void;
 }
 
 export interface Book {
@@ -19,6 +21,12 @@ export interface Book {
   readonly backend: Backend;
   /** Leaves on the left: the page the book is open at. */
   readonly page: number;
+  /** Whether the book is open (or opening). */
+  readonly isOpen: boolean;
+  /** Opens the closed book: the front board swings over, then the pages follow. */
+  open(): void;
+  /** Closes it again. */
+  close(): void;
   /** Turns a page forward (`dir` 1) or back (-1). Returns whether one turns. */
   flip(dir: 1 | -1): boolean;
   next(): boolean;
@@ -102,6 +110,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
   reduced.addEventListener("change", onReduced);
 
   let page = view.opened();
+  let isOpen = view.is_open();
   let frame = 0;
   let held: number | null = null;
   let destroyed = false;
@@ -121,10 +130,24 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
       canvas.setAttribute("aria-label", label());
       options.onPage?.(p);
     }
+    syncOpen();
     if (moving || held != null) frame = requestAnimationFrame(tick);
   };
   const wake = () => {
     if (!frame && !destroyed) frame = requestAnimationFrame(tick);
+  };
+  const syncOpen = () => {
+    const o = view.is_open();
+    if (o !== isOpen) {
+      isOpen = o;
+      canvas.setAttribute("aria-label", label());
+      options.onOpen?.(o);
+    }
+  };
+  const setOpen = (o: boolean) => {
+    view.set_open(o);
+    syncOpen();
+    wake();
   };
 
   const at = (e: PointerEvent): [number, number] => {
@@ -137,7 +160,9 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     if (view.pointer(KIND_DOWN, x, y, e.timeStamp / 1000)) {
       held = e.pointerId;
       canvas.setPointerCapture(e.pointerId);
+      // Taking the press stops the browser focusing the canvas: focus it here, for the keys.
       e.preventDefault();
+      canvas.focus({ preventScroll: true });
     }
     wake();
   };
@@ -160,10 +185,23 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     wake();
   };
   const onKey = (e: KeyboardEvent) => {
+    if (!isOpen && (e.key === "Enter" || e.key === " ")) {
+      setOpen(true);
+      e.preventDefault();
+      return;
+    }
+    if (isOpen && e.key === "Escape") {
+      setOpen(false);
+      e.preventDefault();
+      return;
+    }
     const dir = e.key === "ArrowRight" || e.key === "PageDown" ? 1 : e.key === "ArrowLeft" || e.key === "PageUp" ? -1 : 0;
     if (dir && book.flip(dir)) e.preventDefault();
   };
-  const label = () => `Book, open at leaf ${page} of ${design.leaves}. Drag a page or use the arrow keys to turn.`;
+  const label = () =>
+    isOpen
+      ? `Book, open at leaf ${page} of ${design.leaves}. Drag a page or use the arrow keys to turn; Escape closes it.`
+      : `Book, closed. Click or press Enter to open it.`;
 
   canvas.tabIndex = 0;
   canvas.setAttribute("role", "img");
@@ -191,6 +229,11 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     get page() {
       return page;
     },
+    get isOpen() {
+      return isOpen;
+    },
+    open: () => setOpen(true),
+    close: () => setOpen(false),
     flip(dir) {
       const ok = view.flip(dir);
       if (ok) wake();
@@ -207,6 +250,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
       design = { ...design, ...d };
       view.set_design(designArray(design));
       page = view.opened();
+      syncOpen();
       wake();
     },
     destroy() {

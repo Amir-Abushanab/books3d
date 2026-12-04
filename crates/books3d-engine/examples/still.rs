@@ -1,12 +1,14 @@
 //! Renders the open book to a PNG without a window:
 //!
 //! ```sh
-//! cargo run -p books3d-engine --example still -- out.png [rest|drag|turn] [seconds] [dark] [open=N]
+//! cargo run -p books3d-engine --example still -- out.png [rest|drag|turn|closed|opening|closing|peek] [seconds] [dark] [page=N]
 //! ```
 //!
 //! `rest`: the pointer resting over the right page. `drag`: the pointer pressed on the right page and
 //! dragged left 12 px every 16 ms for `seconds`. `turn`: a turn started with the arrow key, drawn that
-//! far into it. 1200 × 800, composited over the page background.
+//! far into it. `closed`: the closed book; `peek`: with the pointer over it. `opening`, `closing`:
+//! that far into opening the closed book, or closing the open one. 1200 × 800, composited over the
+//! page background.
 
 use books3d_engine::{Design, Stage};
 use books3d_sim::Params;
@@ -22,9 +24,10 @@ fn main() {
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).expect("adapter");
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).expect("device");
     let format = wgpu::TextureFormat::Rgba8Unorm;
-    // `open=N` opens the book at leaf N.
-    let open = args.iter().find_map(|a| a.strip_prefix("open=")).and_then(|n| n.parse().ok()).unwrap_or(1);
-    let design = Design { dark, open, ..Design::default() };
+    // `page=N` opens the book at leaf N.
+    let page = args.iter().find_map(|a| a.strip_prefix("page=")).and_then(|n| n.parse().ok()).unwrap_or(1);
+    let closed = matches!(mode, "closed" | "opening" | "peek");
+    let design = Design { dark, page, open: !closed, ..Design::default() };
     let mut stage = Stage::new(&device, &queue, format, design, Params::default());
     stage.resize(w as f32, h as f32);
     let frame = 1.0 / 60.0;
@@ -38,9 +41,21 @@ fn main() {
     };
     stage.advance(t);
     let (x0, y0) = (900.0, 480.0);
-    stage.pointer_move(x0, y0);
+    if mode == "peek" {
+        stage.pointer_move(600.0, 400.0);
+    } else if !closed {
+        stage.pointer_move(x0, y0);
+    }
     run(&mut stage, &mut t, 2.0);
     match mode {
+        "opening" => {
+            stage.set_open(true);
+            run(&mut stage, &mut t, at);
+        }
+        "closing" => {
+            stage.set_open(false);
+            run(&mut stage, &mut t, at);
+        }
         "drag" => {
             stage.pointer_down(x0, y0, t);
             let steps = (at / 0.016).round() as usize;

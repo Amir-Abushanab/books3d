@@ -15,7 +15,7 @@ pub struct Params {
     pub time_scale: f32,
 
     // The leaf and block shape (the analytic curve).
-    /// Fraction of the nominal leaf step a leaf takes up in the stack.
+    /// How much of the block between the boards the leaves fill (0.632: all of it).
     pub stack_thickness: f32,
     /// Largest curl sweep, degrees.
     pub sweep_max_deg: f32,

@@ -2,12 +2,10 @@
 //! edges, and the boards with the spine between them. Everything is in the page frame: x across from
 //! the spine, y up the page, z through the stack.
 
-use books3d_sim::{Book, BLOCK_NODES, COVER_NODES, PAGE_HEIGHT, PAGE_WIDTH};
+use crate::{BOARD_SQUARE, SPINE_BULGE};
+use books3d_sim::{Book, BLOCK_NODES, BOARD, PAGE_HEIGHT, PAGE_WIDTH};
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
-
-/// The board's reach past the head and foot of the pages.
-pub(crate) const BOARD_SQUARE: f32 = 0.36;
 
 /// Four vec4s: position and kind, normal and a scalar, uv, extra.
 #[repr(C)]
@@ -50,7 +48,8 @@ pub(crate) fn page_id(leaf: usize, leaves: usize, front: bool) -> f32 {
     (2 * leaf + if front { 1 } else { 2 }) as f32
 }
 
-/// The page faces of both blocks (the surface facing the reader), for the page shader.
+/// The page faces of both blocks, for the page shader: the face toward the reader (or, closed,
+/// toward the other half) and the one on the board.
 pub(crate) fn block_faces(book: &Book, out: &mut Vec<Vertex>) {
     let h = PAGE_HEIGHT;
     let leaves = book.leaf_count();
@@ -60,19 +59,23 @@ pub(crate) fn block_faces(book: &Book, out: &mut Vec<Vertex>) {
             continue;
         }
         let left = side == 0;
-        let top = &b.layers[0];
-        let leaf = if left { b.hi - 1 } else { b.lo };
-        let (shown, under) = (page_id(leaf, leaves, !left), page_id(leaf, leaves, left));
-        let bleed = if shown < 0.0 { 0.0 } else { 1.0 };
-        let page = [shown, under, if left { 1.0 } else { 0.0 }, 0.0];
-        let s = if left { -1.0 } else { 1.0 };
-        let v = |k: usize, up: bool| {
-            let n = left_normal(tangent(top, k)) * s;
-            let y = if up { 0.5 * h } else { -0.5 * h };
-            vtx(at(top[k], y), 0.0, n, bleed, Vec2::new(k as f32 / (BLOCK_NODES - 1) as f32, if up { 1.0 } else { 0.0 }), page)
-        };
-        for k in 0..BLOCK_NODES - 1 {
-            quad(out, v(k, false), v(k + 1, false), v(k, true), v(k + 1, true));
+        // The inner face shows the back of the left block's last leaf or the front of the right
+        // block's first; the outer face the other way round.
+        for (layer, back) in [(0usize, left), (2, !left)] {
+            let prof = &b.layers[layer];
+            let leaf = if back { b.hi - 1 } else { b.lo };
+            let (shown, under) = (page_id(leaf, leaves, !back), page_id(leaf, leaves, back));
+            let bleed = if shown < 0.0 { 0.0 } else { 1.0 };
+            let page = [shown, under, if back { 1.0 } else { 0.0 }, 0.0];
+            let s = if back { -1.0 } else { 1.0 };
+            let v = |k: usize, up: bool| {
+                let n = left_normal(tangent(prof, k)) * s;
+                let y = if up { 0.5 * h } else { -0.5 * h };
+                vtx(at(prof[k], y), 0.0, n, bleed, Vec2::new(k as f32 / (BLOCK_NODES - 1) as f32, if up { 1.0 } else { 0.0 }), page)
+            };
+            for k in 0..BLOCK_NODES - 1 {
+                quad(out, v(k, false), v(k + 1, false), v(k, true), v(k + 1, true));
+            }
         }
     }
 }
@@ -139,14 +142,16 @@ fn bezier(p: [Vec2; 4], t: f32) -> Vec2 {
 
 /// A slab between two profiles (`inner`, `outer`), `hc` tall: both faces, the end caps and the head
 /// and foot. `kinds`: inner face, outer face, edges. `u0` and `along` give the uv along the profile.
-fn slab(out: &mut Vec<Vertex>, inner: &[Vec2], outer: &[Vec2], hc: f32, kinds: [f32; 3], caps: [bool; 2]) {
+/// `across`: the uv's x runs 0…1 along the whole profile (else in page widths).
+fn slab(out: &mut Vec<Vertex>, inner: &[Vec2], outer: &[Vec2], hc: f32, kinds: [f32; 3], caps: [bool; 2], across: bool) {
     let n = inner.len();
     let mut along = vec![0.0f32; n];
     for k in 1..n {
         along[k] = along[k - 1] + (inner[k] - inner[k - 1]).length();
     }
+    let span = if across { along[n - 1].max(1e-4) } else { PAGE_WIDTH };
     let (y0, y1) = (-0.5 * hc, 0.5 * hc);
-    let uv = |k: usize, y: f32| Vec2::new(along[k] / PAGE_WIDTH, y / PAGE_HEIGHT + 0.5);
+    let uv = |k: usize, y: f32| Vec2::new(along[k] / span, y / PAGE_HEIGHT + 0.5);
     for (prof, kind, sign) in [(inner, kinds[0], 1.0f32), (outer, kinds[1], -1.0)] {
         let v = |k: usize, y: f32| {
             let nrm = (inner[k] - outer[k]).normalize_or(Vec2::Y) * sign;
@@ -174,25 +179,37 @@ fn slab(out: &mut Vec<Vertex>, inner: &[Vec2], outer: &[Vec2], hc: f32, kinds: [
     }
 }
 
-/// Both boards and the spine joining them, for the board material (kind 0 cloth outside, 1 the
-/// endpaper inside, 2 edges, 3 the spine's inside).
+/// Both boards and the spine joining them, for the board material (kinds: 0 the front board's
+/// cloth, 4 the back board's, 5 the spine's; 1 the endpaper inside, 2 edges, 3 the spine's inside),
+/// and the endpapers' hinge strips that bridge each board to the block in the gutter.
 pub(crate) fn boards(book: &Book, out: &mut Vec<Vertex>) {
     let hc = PAGE_HEIGHT + 2.0 * BOARD_SQUARE;
-    for side in 0..2 {
+    for (side, cloth) in [(0usize, 0.0), (1, 4.0)] {
         let c = book.cover(side);
-        slab(out, &c.inner, &c.outer, hc, [1.0, 0.0, 2.0], [false, true]);
+        slab(out, &c.inner, &c.outer, hc, [1.0, cloth, 2.0], [false, true], false);
     }
-    // The spine: a rounded back behind the blocks, from one board's root to the other's.
+    // The spine: a rounded back behind the block, from one board's root to the other's.
     let (l, r) = (book.cover(0), book.cover(1));
     let curve = |a: Vec2, b: Vec2, bulge: f32| {
         let k = Vec2::new(-(bulge + 0.25 * (a - b).length()), 0.0);
         let p = [a, a + k, b + k, b];
         (0..=12).map(|i| bezier(p, i as f32 / 12.0)).collect::<Vec<_>>()
     };
-    let outer = curve(l.outer[0], r.outer[0], 0.35 + 0.17);
-    let inner = curve(l.inner[0], r.inner[0], 0.35);
-    debug_assert_eq!(COVER_NODES, l.inner.len());
-    slab(out, &inner, &outer, hc, [3.0, 0.0, 2.0], [false, false]);
+    let outer = curve(l.outer[0], r.outer[0], SPINE_BULGE + BOARD);
+    let inner = curve(l.inner[0], r.inner[0], SPINE_BULGE);
+    slab(out, &inner, &outer, hc, [3.0, 5.0, 2.0], [false, false], true);
+    // The end-folds: each endpaper turns from its board, at the end of the hinge, onto the block.
+    let half = book.stack_half();
+    for (side, z) in [(0usize, half), (1, -half)] {
+        let c = book.cover(side);
+        let a = c.inner[c.hinge_end];
+        let b = Vec2::new(0.0, z);
+        let t = (b - a).normalize_or(Vec2::X);
+        let n = Vec3::new(-t.y, 0.0, t.x);
+        let y = 0.5 * PAGE_HEIGHT;
+        let v = |p: Vec2, up: bool| vtx(at(p, if up { y } else { -y }), 1.0, n, 0.0, Vec2::new(0.0, if up { 1.0 } else { 0.0 }), [0.0; 4]);
+        quad(out, v(a, false), v(b, false), v(a, true), v(b, true));
+    }
 }
 
 /// The wall behind the book (world space), facing the camera.

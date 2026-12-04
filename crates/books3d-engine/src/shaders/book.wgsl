@@ -722,11 +722,25 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
     let v = normalize(g.eye.xyz - in.world);
     let n_geo = normalize(in.normal);
     let paper_like = kind > 0.5 && kind < 1.5;
+    // Foil stamped on the front board and the spine: a title, an author line and a small device.
+    var foil = 0.0;
+    if (kind < 0.5) {
+        let fw = max(fwv.x, fwv.y) * 0.7 + 1e-4;
+        foil = box_cov(uv, vec2<f32>(0.22, 0.765), vec2<f32>(0.86, 0.805), fw);
+        foil = max(foil, box_cov(uv, vec2<f32>(0.22, 0.725), vec2<f32>(0.68, 0.745), fw));
+        foil = max(foil, box_cov(uv, vec2<f32>(0.22, 0.17), vec2<f32>(0.5, 0.185), fw));
+        let d = abs(uv.x - 0.82) + abs(uv.y - 0.17) * 0.66;
+        foil = max(foil, 1.0 - smoothstep(0.028 - fw, 0.028 + fw, d));
+    } else if (kind > 4.5) {
+        let fw = max(fwv.x, fwv.y) * 0.7 + 1e-4;
+        foil = box_cov(uv, vec2<f32>(0.44, 0.46), vec2<f32>(0.56, 0.86), fw);
+        foil = max(foil, box_cov(uv, vec2<f32>(0.44, 0.1), vec2<f32>(0.56, 0.16), fw));
+    }
     // Bump: the cloth weave, or the paper grain on the endpaper.
     let h0 = cloth_height(uv) * vis_weave;
     let hx = cloth_height(uv + duvx) * vis_weave - h0;
     let hy = cloth_height(uv + duvy) * vis_weave - h0;
-    let dh = select(vec2<f32>(hx, hy) * 0.06, vec2<f32>(bhx, bhy) * g.bounce2.w, paper_like);
+    let dh = select(vec2<f32>(hx, hy) * 0.06 * (1.0 - foil), vec2<f32>(bhx, bhy) * g.bounce2.w, paper_like);
     let r1 = cross(sy, n_geo);
     let r2 = cross(n_geo, sx);
     let det = dot(sx, r1);
@@ -743,7 +757,7 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
         strength = 0.0;
         spec = vec3<f32>(0.02);
         cloth = 0.0;
-    } else if (kind > 2.5) {
+    } else if (kind > 2.5 && kind < 3.5) {
         albedo = vec3<f32>(0.08);
         cloth = 0.0;
     } else {
@@ -753,6 +767,12 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
         let t = uv * vec2<f32>(g.misc.y, g.misc.z);
         let fib = value_noise(t * vec2<f32>(9.0, 0.45)) + value_noise(t * vec2<f32>(0.45, 9.0)) - 1.0;
         albedo *= weave * (1.0 + fib * 0.05 * vis_weave);
+        // Foil: the accent colour, smooth and bright where it catches the light.
+        albedo = mix(albedo, g.accent.rgb, foil);
+        cloth = 1.0 - foil;
+        shininess = mix(shininess, 40.0, foil);
+        strength = mix(strength, 2.4, foil);
+        spec = mix(spec, g.accent.rgb, foil);
     }
     let wrap = 0.3 * cloth;
     let key_vis = shadow_pcf(shadow_coord(in.world, n_geo), g.shadow.z, 5, ign(in.clip.xy));

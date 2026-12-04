@@ -12,7 +12,7 @@ export interface Params {
   tipFold: number;
   /** Global time scale. */
   timeScale: number;
-  /** A leaf's share of the stack, as a fraction of the nominal step. */
+  /** How much of the block between the boards the leaves fill (0.632: all of it). */
   stackThickness: number;
   /** Largest curl sweep, degrees. */
   sweepMaxDeg: number;
@@ -172,8 +172,10 @@ export const PARAM_RANGES: { [K in keyof Params]: [number, number, number?] } = 
 export interface Design {
   /** Leaves in the book; the first and last are endpapers. */
   leaves: number;
-  /** Leaves on the left at the start. */
-  open: number;
+  /** The page it opens at: leaves on the left. */
+  page: number;
+  /** Whether it starts open; closed, it shows its front board, and a click opens it. */
+  open: boolean;
   /** The book's thickness in the reference book's units (3.374 is the reference). */
   thickness: number;
   /** Dark theme lights (the page behind the canvas should be dark too). */
@@ -189,7 +191,8 @@ export interface Design {
 
 export const DEFAULT_DESIGN: Design = {
   leaves: 120,
-  open: 1,
+  page: 1,
+  open: true,
   thickness: 2.6,
   dark: false,
   cover: "#2b3352",
@@ -216,7 +219,7 @@ export function designArray(d: Partial<Design>): Float32Array {
   const full = { ...DEFAULT_DESIGN, ...d };
   return Float32Array.from([
     full.leaves,
-    full.open,
+    full.page,
     full.thickness,
     full.dark ? 1 : 0,
     ...rgb(full.cover),
@@ -224,5 +227,6 @@ export function designArray(d: Partial<Design>): Float32Array {
     ...rgb(full.ink),
     ...rgb(full.endpaper),
     ...rgb(full.accent),
+    full.open ? 1 : 0,
   ]);
 }

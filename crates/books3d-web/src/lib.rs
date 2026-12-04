@@ -126,6 +126,16 @@ impl BookView {
         }
     }
 
+    /// Opens (`true`) or closes the book.
+    pub fn set_open(&mut self, open: bool) {
+        self.stage.set_open(open);
+    }
+
+    /// Whether the book is open or opening.
+    pub fn is_open(&self) -> bool {
+        self.stage.is_open()
+    }
+
     /// Turns a page (`dir` > 0 forward). Returns whether one turns.
     pub fn flip(&mut self, dir: i32) -> bool {
         self.stage.flip(dir)

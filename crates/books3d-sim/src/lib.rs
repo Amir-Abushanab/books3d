@@ -18,14 +18,18 @@
 //! reader when the book lies open at its first page), the page's height along the third axis. The
 //! whole frame turns by `frame_yaw` about the spine as reading progresses (see `Book::frame_yaw`).
 
+mod cover;
 mod curve;
 mod leaf;
+mod look;
 mod params;
 
+pub use cover::{bone_angles, BlockSpring, Cover, BOARD, BOARD_GAP, BOARD_OVERHANG, CHAIN_GAIN, COVER_NODES};
 pub use curve::{clamp01, front_relax, integrate, lerp_exp, smooth_damp, smoothstep, smoothstep01, thin_ramp, Curve, Thin};
 use glam::Vec2;
 use leaf::ease_pf;
 pub use leaf::{CurlUniforms, LiveLeaf, NODES};
+pub use look::{ease_out_cubic, Look};
 pub use params::Params;
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -36,25 +40,26 @@ const LOOK_BEHIND: usize = 2;
 /// A page's size in scene units.
 pub const PAGE_WIDTH: f32 = 15.6 * 0.96 + 0.07;
 pub const PAGE_HEIGHT: f32 = 21.45 * 1.07;
-/// One leaf's share of the stack before the thickness factor.
-pub const LEAF_STEP: f32 = 0.0234;
+/// The page block's thickness in the reference book (its thickness 3.374): the block fills the
+/// boards, and a design's leaves share it out.
+pub const BLOCK_THICKNESS: f32 = 2.83;
+/// The default `stack_thickness`: at it the leaves fill the block exactly.
+const STACK_FULL: f32 = 0.632_022;
 /// The two faces of a leaf sit this far either side of its curve (along the stack normal).
 pub const FACE_OFFSET: f32 = 0.0035;
 /// The reference book's thickness: a design's thickness is taken relative to it.
 pub const MODEL_THICKNESS: f32 = 3.374;
-/// Profile nodes across a page block and a board.
+/// Profile nodes across a page block.
 pub const BLOCK_NODES: usize = 49;
-pub const COVER_NODES: usize = BLOCK_NODES + 1;
-/// Board thickness, its gap to the block, and how far it reaches past the fore-edge, head and foot.
-pub const BOARD: f32 = 0.17;
-pub const BOARD_GAP: f32 = 0.05;
-pub const BOARD_OVERHANG: f32 = 0.35;
 /// Half a leaf step: how far the leaf under the cursor rises.
 const CURSOR_LIFT: f32 = 0.0117;
-/// The board hinge's chain gain over five bones falling off by 0.8 each: (1 − 0.8⁵)/(1 − 0.8).
-const CHAIN_GAIN: f32 = 3.3616;
-/// The page frame's yaw at the end of the book: 95% of the back board's swing, 2·28° at the root.
-const FRAME_GAIN: f32 = 0.95 * CHAIN_GAIN * 56.0 * PI / 180.0;
+/// Each board's root angle with the book open: 28°, so the two swing 2·28° in all between them.
+const OPEN_ROOT: f32 = 28.0 * PI / 180.0;
+/// Live leaves are drawn (and take the pointer) from this page progress on.
+const REVEAL_AT: f32 = 0.25;
+/// The reveal: leaf by leaf, 90 ms apart, each over 420 ms.
+const REVEAL_STAGGER_MS: f32 = 90.0;
+const REVEAL_MS: f32 = 420.0;
 
 /// Where a pointer is over the open book: which half (left of the spine on screen), U from the spine
 /// (0) to the fore-edge (1) and V from the foot (0) to the head (1).
@@ -106,12 +111,15 @@ pub struct Block {
     pub layers: [[Vec2; BLOCK_NODES]; 3],
 }
 
-/// A board under a block: its inside (toward the pages) and outside faces, from the spine to past the
-/// fore-edge.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Cover {
-    pub inner: [Vec2; COVER_NODES],
-    pub outer: [Vec2; COVER_NODES],
+/// How the stack is cut into blocks this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blocks {
+    /// Closed: two halves, each following its board's flap.
+    Halves,
+    /// Opening or closing with the live leaves hidden: split at the reading position.
+    Split,
+    /// Open: either side of the live leaves.
+    Live,
 }
 
 pub struct Book {
@@ -130,21 +138,35 @@ pub struct Book {
     drop_start: Option<f64>,
     drop_scale: [f32; WINDOW],
     tip_fold: [f32; WINDOW],
-    /// Page progress of the open timeline (1: open).
+    /// The open/close timeline, and its page progress this frame (1: open).
+    look: Look,
     open: f32,
+    prev_open: f32,
+    closing: bool,
+    revealed_at: Option<f64>,
+    /// The front board's hover peek, and whether the pointer is over the closed book.
+    peek: f32,
+    peek_hover: bool,
+    /// The boards' flaps (root angles) from the closed book's spin.
+    flaps: [f32; 2],
+    /// The boards' root angles this frame (front, back).
+    alpha: [f32; 2],
+    /// The closed book's halves following their boards, and the open book's page frame.
+    fans: [BlockSpring; 2],
+    frame: BlockSpring,
     eased: f32,
     push: f32,
     push_side: f32,
     push_from: f32,
     push_target: f32,
     push_flip_at: f64,
-    frame_yaw: f32,
     grip: Grip,
     cooldown_until: f64,
     hover: Option<Hover>,
     now: f64,
     instant: bool,
     blocks: [Block; 2],
+    blocks_mode: Blocks,
     covers: [Cover; 2],
     moving: bool,
 }
@@ -156,7 +178,7 @@ impl Book {
         let leaf_count = leaf_count.max(2);
         let split = split.min(leaf_count - 1);
         let empty_block = Block { lo: 0, hi: 0, layers: [[Vec2::ZERO; BLOCK_NODES]; 3] };
-        let empty_cover = Cover { inner: [Vec2::ZERO; COVER_NODES], outer: [Vec2::ZERO; COVER_NODES] };
+        let empty_cover = Cover::hinged(0.0, 0.0, true, PAGE_WIDTH);
         let mut book = Self {
             params,
             leaf_count,
@@ -171,20 +193,30 @@ impl Book {
             drop_start: None,
             drop_scale: [0.0; WINDOW],
             tip_fold: [0.0; WINDOW],
+            look: Look::new(true),
             open: 1.0,
+            prev_open: 1.0,
+            closing: false,
+            revealed_at: Some(f64::NEG_INFINITY),
+            peek: 0.0,
+            peek_hover: false,
+            flaps: [0.0; 2],
+            alpha: [0.0; 2],
+            fans: [BlockSpring::default(); 2],
+            frame: BlockSpring::default(),
             eased: 0.0,
             push: 0.0,
             push_side: 0.0,
             push_from: 0.0,
             push_target: 0.0,
             push_flip_at: f64::NEG_INFINITY,
-            frame_yaw: 0.0,
             grip: Grip::Idle,
             cooldown_until: f64::NEG_INFINITY,
             hover: None,
             now: 0.0,
             instant: false,
             blocks: [empty_block.clone(), empty_block],
+            blocks_mode: Blocks::Live,
             covers: [empty_cover.clone(), empty_cover],
             moving: false,
         };
@@ -192,9 +224,120 @@ impl Book {
         let first = book.window_first();
         book.leaves = (first..first + w).map(|leaf| LiveLeaf::new(leaf, if leaf < split { PI } else { 0.0 })).collect();
         book.eased = book.reading_target();
-        book.frame_yaw = FRAME_GAIN * book.pushed();
+        book.settle_springs();
         book.pose();
         book
+    }
+
+    /// Opens (`true`) or closes the book: the boards swing, then the pages follow. With reduced motion
+    /// (`set_instant`) it lands at once.
+    pub fn set_open(&mut self, open: bool) {
+        if self.instant {
+            self.look.set(open);
+            self.open = self.look.page;
+            self.prev_open = self.open;
+            self.revealed_at = open.then_some(f64::NEG_INFINITY);
+            if open {
+                self.snap_all();
+            }
+            self.settle_springs();
+            self.pose();
+        } else if open {
+            self.look.open();
+        } else {
+            self.grip = Grip::Idle;
+            self.look.close();
+        }
+        self.moving = true;
+    }
+
+    /// Whether the book is open or opening.
+    pub fn is_open(&self) -> bool {
+        self.look.opening()
+    }
+
+    /// The boards' swing (0 closed … 1 open) and the pages' reveal.
+    pub fn cover_progress(&self) -> f32 {
+        self.look.cover
+    }
+
+    pub fn page_progress(&self) -> f32 {
+        self.open
+    }
+
+    /// Whether the live leaves are drawn (and take the pointer).
+    pub fn leaves_shown(&self) -> bool {
+        self.revealed_at.is_some()
+    }
+
+    /// How the stack is cut into blocks this frame.
+    pub fn blocks_mode(&self) -> Blocks {
+        self.blocks_mode
+    }
+
+    /// The pointer is over the closed book (the front board peeks open a little).
+    pub fn set_peek(&mut self, hovered: bool) {
+        if hovered != self.peek_hover {
+            self.peek_hover = hovered;
+            self.moving = true;
+        }
+    }
+
+    /// The boards' flaps from the closed book's spin: root angles, front and back.
+    pub fn set_flaps(&mut self, front: f32, back: f32) {
+        let f = [front.max(0.0), back.max(0.0)];
+        if f != self.flaps {
+            self.flaps = f;
+            self.moving = true;
+        }
+    }
+
+    /// The boards' root angles this frame: front, back.
+    pub fn board_angles(&self) -> [f32; 2] {
+        self.alpha
+    }
+
+    /// Half the stack's thickness: the closed block spans this either side of the frame's origin.
+    pub fn stack_half(&self) -> f32 {
+        0.5 * self.leaf_count as f32 * self.leaf_step()
+    }
+
+    /// Where the closed book's halves part.
+    pub fn half_split(&self) -> usize {
+        (self.leaf_count - 1) / 2
+    }
+
+    /// Reading progress for the boards: what the open book's swing is shared out by.
+    fn board_reading(&self) -> f32 {
+        clamp01(self.pushed()) * self.look.cover
+    }
+
+    /// The boards' root angles from the timeline, the peek and the flaps.
+    fn board_targets(&self) -> [f32; 2] {
+        let n = self.board_reading();
+        let front = self.flaps[0].max(self.look.cover * OPEN_ROOT * (2.0 - 2.0 * n)) + self.peek;
+        let back = self.flaps[1].max(2.0 * n * OPEN_ROOT);
+        [front, back]
+    }
+
+    /// The closed halves follow their boards' flaps and peek only (the open book's pages follow the
+    /// page system), fading out before the pages start to move.
+    fn fan_targets(&self) -> [f32; 2] {
+        let gate = 1.0 - smoothstep(0.3, 0.5, self.look.cover);
+        let look = self.look.cover;
+        [BlockSpring::target(self.flaps[0] + self.peek, look) * gate, BlockSpring::target(self.flaps[1], look) * gate]
+    }
+
+    fn frame_target(&self) -> f32 {
+        BlockSpring::target(2.0 * self.board_reading() * OPEN_ROOT, self.look.cover)
+    }
+
+    /// Every spring at its target, at once.
+    fn settle_springs(&mut self) {
+        self.alpha = self.board_targets();
+        let fans = self.fan_targets();
+        self.fans = [BlockSpring::at(fans[0]), BlockSpring::at(fans[1])];
+        self.frame = BlockSpring::at(self.frame_target());
     }
 
     pub fn leaf_count(&self) -> usize {
@@ -208,7 +351,7 @@ impl Book {
 
     /// One leaf's thickness in the stack.
     pub fn leaf_step(&self) -> f32 {
-        LEAF_STEP * self.params.stack_thickness * self.thickness
+        BLOCK_THICKNESS * self.thickness / self.leaf_count as f32 * self.params.stack_thickness / STACK_FULL
     }
 
     /// The live leaves, in leaf order.
@@ -230,7 +373,7 @@ impl Book {
     /// rolls as reading progresses, so that at the middle of the book the pages rise from the gutter
     /// and curl over to either side.
     pub fn frame_yaw(&self) -> f32 {
-        self.frame_yaw
+        self.frame.yaw
     }
 
     /// Reading progress with the cursor's push: what the stacks' droop follows.
@@ -255,7 +398,7 @@ impl Book {
 
     /// Asks for a turn: `dir` > 0 forward, < 0 back. Returns whether the reading index will change.
     pub fn flip(&mut self, dir: i32) -> bool {
-        self.request_turn(dir.signum())
+        self.look.opening() && self.request_turn(dir.signum())
     }
 
     /// Opens the book at `index` (several leaves at once land without a swing).
@@ -418,6 +561,24 @@ impl Book {
         let dt = raw.min(0.05) * self.params.time_scale;
         let fdt = 60.0 * dt;
         self.now = now_ms;
+        // The timeline runs on the wall clock.
+        self.look.step(raw * 1000.0 * self.params.time_scale);
+        self.prev_open = self.open;
+        self.open = self.look.page;
+        if self.open < self.prev_open && self.prev_open > 0.82 {
+            self.closing = true;
+        } else if (self.open > self.prev_open && self.prev_open < 0.12) || self.open > 0.985 {
+            self.closing = false;
+        }
+        // The live leaves show from a quarter of the way in, each snapped flat on its side.
+        if self.open >= REVEAL_AT && self.revealed_at.is_none() {
+            self.revealed_at = Some(now_ms);
+            self.grip = Grip::Idle;
+            self.snap_all();
+        } else if self.open < REVEAL_AT && self.revealed_at.is_some() {
+            self.revealed_at = None;
+            self.grip = Grip::Idle;
+        }
         for l in &mut self.leaves {
             l.hide_frames = l.hide_frames.saturating_sub(1);
         }
@@ -436,15 +597,36 @@ impl Book {
                 l.render_angle = l.angle;
             }
         }
+        // Closed (and not turning a chunk): every leaf sits on its target.
+        if self.open <= 0.01 {
+            self.tip_fold = [0.0; WINDOW];
+            for l in &mut self.leaves {
+                if let Some(s) = l.snap {
+                    if (l.angle - s).abs() > 0.01 || l.omega.abs() > 0.001 {
+                        l.angle = s;
+                        l.render_angle = s;
+                        l.omega = 0.0;
+                    }
+                }
+            }
+        }
         let target = self.reading_target();
         self.eased = ease_pf(self.eased, target, 0.25, fdt);
         if (self.eased - target).abs() < 5e-4 {
             self.eased = target;
         }
         let push_settled = self.update_push(dt);
-        let yaw_target = FRAME_GAIN * self.pushed();
-        let cap = 15f32.to_radians() * fdt.max(1e-3);
-        self.frame_yaw += (yaw_target - self.frame_yaw).clamp(-cap, cap);
+        // The boards, the closed halves and the page frame.
+        let peek_before = self.peek;
+        self.peek = cover::ease_peek(self.peek, self.peek_hover && self.grip == Grip::Idle, self.look.cover, fdt);
+        self.alpha = self.board_targets();
+        let fan_targets = self.fan_targets();
+        let look = self.look.cover;
+        for (spring, t) in self.fans.iter_mut().zip(fan_targets) {
+            spring.step(t, look, dt, fdt);
+        }
+        let frame_target = self.frame_target();
+        self.frame.step(frame_target, look, dt, fdt);
         self.update_hover();
         for l in &mut self.leaves {
             l.update_flop(&self.params, fdt, now_ms);
@@ -454,14 +636,20 @@ impl Book {
         self.update_cursor_lift(raw.min(0.25));
         self.pose();
         let drop_running = self.drop_start.is_some_and(|t| now_ms - t < (50.0 * WINDOW as f64 + 450.0));
+        let reveal_running = self.revealed_at.is_some_and(|t| now_ms - t < f64::from(REVEAL_STAGGER_MS * (WINDOW as f32 - 1.0) + REVEAL_MS));
         self.moving = self.grip != Grip::Idle
             || self.requested.is_some()
+            || self.look.moving()
             || drop_running
+            || reveal_running
             || !push_settled
             || self.eased != target
-            || (self.frame_yaw - yaw_target).abs() > 1e-5
+            || self.peek != peek_before
+            || !self.frame.settled(frame_target)
+            || self.fans.iter().zip(fan_targets).any(|(s, t)| !s.settled(t))
             || self.leaves.iter().any(|l| l.unsettled() || l.brake_start.is_some() || l.easing())
-            || self.tip_fold.iter().any(|t| *t > 1e-4);
+            // The tip fold only spaces out leaves in the air: its slow tail doesn't keep frames coming.
+            || (self.tip_fold.iter().any(|t| *t > 1e-4) && self.leaves.iter().any(|l| l.angle > 0.01 && l.angle < PI - 0.01));
     }
 
     /// The leaf controller (one call per frame for all live leaves).
@@ -471,11 +659,29 @@ impl Book {
         let damping = self.params.damping;
         let tip_setting = self.params.tip_fold;
         let now = self.now;
-        // A. The gravity drop: the bottom leaf first, 50 ms apart, each over 400 ms.
-        let start = *self.drop_start.get_or_insert(now);
-        for (i, d) in self.drop_scale.iter_mut().enumerate().take(w) {
-            let t = (now - start) as f32 - (50.0 + (w - 1 - i) as f32 * 50.0);
-            *d = smoothstep01(t / 400.0);
+        let progress = self.open;
+        let closing = self.closing;
+        // Before the pages are a fifth of the way out (and while closing) every leaf stands upright.
+        let hold = !closing && progress < 0.2;
+        let allow_turns = progress > 0.3 && !(closing && progress < 0.96);
+        // A. The gravity drop: the bottom leaf first, 50 ms apart, each over 400 ms; closing, it fades.
+        if closing && progress > 0.0 {
+            for d in self.drop_scale.iter_mut() {
+                *d *= 0.98f32.powf(fdt);
+                if *d < 0.001 {
+                    *d = 0.0;
+                }
+            }
+            self.drop_start = None;
+        } else if !hold && progress > 0.01 {
+            let start = *self.drop_start.get_or_insert(now);
+            for (i, d) in self.drop_scale.iter_mut().enumerate().take(w) {
+                let t = (now - start) as f32 - (50.0 + (w - 1 - i) as f32 * 50.0);
+                *d = smoothstep01(t / 400.0);
+            }
+        } else if progress <= 0.01 {
+            self.drop_start = None;
+            self.drop_scale = [0.0; WINDOW];
         }
         // B. Leaves flying to a side on their own.
         let flyers = self
@@ -493,10 +699,10 @@ impl Book {
                 if l.was_dragging_prev && !l.dragging {
                     self.last_dragged = Some(leaf_index);
                     self.fired = false;
-                    if l.snap == Some(PI) && l.angle >= FRAC_PI_2 && ii == current {
+                    if allow_turns && l.snap == Some(PI) && l.angle >= FRAC_PI_2 && ii == current {
                         turns += 1;
                         self.fired = true;
-                    } else if l.snap == Some(0.0) && l.angle <= FRAC_PI_2 && ii == current - 1 {
+                    } else if allow_turns && l.snap == Some(0.0) && l.angle <= FRAC_PI_2 && ii == current - 1 {
                         turns -= 1;
                         self.fired = true;
                     }
@@ -510,12 +716,14 @@ impl Book {
             let busy = (!l.dragging && l.snap.is_none() && l.omega.abs() > 1e-4)
                 || is_last
                 || (side_snap && l.snap.is_some_and(|s| (l.angle - s).abs() > 0.1) && l.omega.abs() > 0.001)
-                || (side_snap && l.angle > 0.1 && l.angle < PI - 0.1)
+                || (!closing && !hold && side_snap && l.angle > 0.1 && l.angle < PI - 0.1)
                 || l.brake_start.is_some()
                 || page_changed;
             // 3. Snap assignment.
             if !l.dragging && !busy {
-                if ii < current {
+                if (closing && progress < 0.995) || hold {
+                    l.snap = Some(FRAC_PI_2);
+                } else if ii < current {
                     l.snap = Some(PI);
                 } else if ii > current {
                     l.snap = Some(0.0);
@@ -591,7 +799,7 @@ impl Book {
                     }
                 }
                 // The dragged leaf's turn counts once it crosses upright.
-                if is_last && !self.fired {
+                if is_last && !self.fired && allow_turns {
                     if l.snap == Some(PI) && l.angle >= FRAC_PI_2 && before < FRAC_PI_2 {
                         turns += 1;
                         self.fired = true;
@@ -696,6 +904,26 @@ impl Book {
         Curve::new(p.sweep(), g, p.end_reverse, p.reverse_power, thin_ramp(a, p.thin_ramp_start), self.thin(), amp)
     }
 
+    /// A closed half's curve: it turns with its spring's yaw, bending at the spine (more softly as it
+    /// curls), `front` toward the front board.
+    fn half_curve(&self, front: bool) -> Curve {
+        let spring = &self.fans[if front { 0 } else { 1 }];
+        let k = spring.curl(self.look.cover);
+        let g = 12.0 - 8.0 * k / 0.9;
+        let amp = if front { 1.0 } else { -1.0 };
+        Curve::new(spring.yaw.abs(), g, 0.0, 1.0, 0.0, self.thin(), amp)
+    }
+
+    /// How far leaf `i` of the window is into the reveal (0…1): leaves on the left from the bottom
+    /// up, the right ones from the far end in, 90 ms apart.
+    fn reveal(&self, i: usize) -> f32 {
+        let Some(at) = self.revealed_at else { return 0.0 };
+        let w = self.leaves.len();
+        let current = self.split as isize - self.leaves[0].leaf as isize;
+        let d = if (i as isize) < current { i } else { w - 1 - i };
+        smoothstep01(((self.now - at) as f32 - REVEAL_STAGGER_MS * d as f32) / REVEAL_MS)
+    }
+
     /// Poses every live leaf, both blocks and both boards.
     fn pose(&mut self) {
         let p = self.params;
@@ -706,12 +934,13 @@ impl Book {
         let split = self.split as f32;
         let off = self.stack_offset();
         let thin = self.thin();
-        for l in &mut self.leaves {
+        let reveal: [f32; WINDOW] = std::array::from_fn(|i| if i < self.leaves.len() { self.reveal(i) } else { 0.0 });
+        for (l, reveal) in self.leaves.iter_mut().zip(reveal) {
             let a = l.render_angle;
             let pa = clamp01(a / PI);
             let prog = smoothstep(0.03, 0.9, pa);
             let fill = (1.0 - prog) * pushed + prog * (1.0 - pushed);
-            let live_curl = (-(1.0 - prog) * pushed + prog * (1.0 - pushed)) * open2;
+            let live_curl = (-(1.0 - prog) * pushed + prog * (1.0 - pushed)) * reveal * open2;
             let mut c = Curve::new(
                 sweep,
                 front_relax(fill, p.page_front_power, 0.0),
@@ -732,44 +961,50 @@ impl Book {
                 v.y += off;
             }
         }
-        let lo_live = self.leaves[0].leaf;
-        let hi_live = self.leaves[self.leaves.len() - 1].leaf + 1;
-        for (side, (lo, hi)) in [(0usize, (0, lo_live)), (1, (hi_live, self.leaf_count))] {
+        // The blocks: either side of the live leaves when they show, else either side of the
+        // reading position, or (closed) the two halves.
+        self.blocks_mode = if self.leaves_shown() {
+            Blocks::Live
+        } else if self.open > 0.0 {
+            Blocks::Split
+        } else {
+            Blocks::Halves
+        };
+        let count = self.leaf_count;
+        let (cut, pivot) = match self.blocks_mode {
+            Blocks::Live => ((self.leaves[0].leaf, self.leaves[self.leaves.len() - 1].leaf + 1), self.split),
+            Blocks::Split => ((self.split, self.split), self.split),
+            Blocks::Halves => ((self.half_split(), self.half_split()), self.half_split()),
+        };
+        // The curves bend about the stack's level at `pivot`.
+        let pivot_off = ((count as f32 - 1.0) * 0.5 - pivot as f32) * n;
+        for (side, (lo, hi)) in [(0usize, (0, cut.0)), (1, (cut.1, count))] {
             let left = side == 0;
-            let c = self.block_curve(left);
+            let c = if self.blocks_mode == Blocks::Halves { self.half_curve(left) } else { self.block_curve(left) };
             let mut b = Block { lo, hi, layers: [[Vec2::ZERO; BLOCK_NODES]; 3] };
             if hi > lo {
                 // Surface offsets: half a leaf above the top leaf and below the bottom one.
                 let (top_leaf, bottom_leaf) = if left { (hi - 1, lo) } else { (lo, hi - 1) };
                 let dir = if left { -1.0 } else { 1.0 };
-                let top = (split - top_leaf as f32) * n + dir * 0.5 * n;
-                let bottom = (split - bottom_leaf as f32) * n - dir * 0.5 * n;
+                let at = |leaf: usize| (pivot as f32 - leaf as f32) * n;
+                let top = at(top_leaf) + dir * 0.5 * n;
+                let bottom = at(bottom_leaf) - dir * 0.5 * n;
                 for (layer, o) in b.layers.iter_mut().zip([top, 0.5 * (top + bottom), bottom]) {
                     integrate(|u| c.theta(u), PAGE_WIDTH, o, layer);
                     for v in layer.iter_mut() {
-                        v.y += off;
+                        v.y += pivot_off;
                     }
                 }
             }
             self.blocks[side] = b;
-            // The board: below the deepest leaf on this side, its outside a board's thickness further.
-            let (deep, dir) = if left { (0.0, 1.0) } else { ((self.leaf_count - 1) as f32, -1.0) };
-            let inner_offset = (split - deep) * n + dir * (0.5 * n + BOARD_GAP);
-            let mut inner = [Vec2::ZERO; COVER_NODES];
-            integrate(|u| c.theta(u), PAGE_WIDTH, inner_offset, &mut inner[..BLOCK_NODES]);
-            let end = inner[BLOCK_NODES - 1];
-            let along = (end - inner[BLOCK_NODES - 2]).normalize_or(Vec2::X);
-            inner[BLOCK_NODES] = end + along * BOARD_OVERHANG;
-            let mut outer = inner;
-            for k in 0..COVER_NODES {
-                let t = (inner[(k + 1).min(COVER_NODES - 1)] - inner[k.saturating_sub(1)]).normalize_or(Vec2::X);
-                outer[k] = inner[k] + dir * BOARD * Vec2::new(-t.y, t.x);
-            }
-            for v in inner.iter_mut().chain(outer.iter_mut()) {
-                v.y += off;
-            }
-            self.covers[side] = Cover { inner, outer };
         }
+        // The boards, hinged either side of the stack; the hinge moves in when a side droops far.
+        let half = self.stack_half() + BOARD_GAP + 0.5 * BOARD;
+        let cover = self.look.cover;
+        let length = PAGE_WIDTH + BOARD_OVERHANG;
+        let inset = [cover::hinge_inset(self.open, cover, 1.0 - pushed), cover::hinge_inset(self.open, cover, pushed)];
+        self.covers[0] = Cover::hinged(half * inset[0], self.alpha[0], true, length);
+        self.covers[1] = Cover::hinged(-half * inset[1], self.alpha[1], false, length);
     }
 
     /// The leaf a press or hover on one half takes: a moving leaf heading (or lying) that way, the most
@@ -825,7 +1060,7 @@ impl Book {
     /// took hold (the host then captures the pointer).
     pub fn pointer_down(&mut self, x: f32, y: f32, hit: Option<Hit>, t: f64) -> bool {
         let Some(hit) = hit else { return false };
-        if self.grip != Grip::Idle {
+        if self.grip != Grip::Idle || !self.leaves_shown() || !self.look.opening() {
             return false;
         }
         let mut braked = false;

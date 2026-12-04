@@ -11,8 +11,8 @@ mod gpu;
 mod mesh;
 mod textures;
 
-use books3d_sim::{Book, Hit, Hover, Params, NODES, PAGE_HEIGHT, PAGE_WIDTH};
-use glam::{Mat4, Vec2, Vec3, Vec4Swizzles};
+use books3d_sim::{Book, Hit, Hover, Params, BOARD, BOARD_GAP, BOARD_OVERHANG, COVER_NODES, NODES, PAGE_HEIGHT, PAGE_WIDTH};
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4Swizzles};
 pub use gpu::Renderer;
 use std::f32::consts::PI;
 
@@ -22,8 +22,10 @@ use std::f32::consts::PI;
 pub struct Design {
     /// Leaves in the book (the first and last are endpapers).
     pub leaves: usize,
-    /// Leaves on the left at the start.
-    pub open: usize,
+    /// The page it opens at: leaves on the left.
+    pub page: usize,
+    /// Whether it starts open (otherwise closed, showing its front board).
+    pub open: bool,
     /// The book's thickness, in the reference book's units (3.374 is the reference).
     pub thickness: f32,
     /// The dark theme's lights.
@@ -37,10 +39,10 @@ pub struct Design {
 }
 
 impl Design {
-    /// The fields in a fixed order, for hosts that pass numbers: leaves, open, thickness, dark (0 or
-    /// 1), then the cover, paper, ink, endpaper and accent colours (sRGB, 0…1). `@books3d/core` writes
-    /// the same.
-    pub const FIELDS: usize = 19;
+    /// The fields in a fixed order, for hosts that pass numbers: leaves, page, thickness, dark (0 or
+    /// 1), then the cover, paper, ink, endpaper and accent colours (sRGB, 0…1), then open (0 or 1).
+    /// `@books3d/core` writes the same.
+    pub const FIELDS: usize = 20;
 
     /// Reads that layout; missing or non-finite values keep the defaults.
     pub fn from_slice(v: &[f32]) -> Self {
@@ -50,7 +52,8 @@ impl Design {
         let leaves = at(0, d.leaves as f32).round().clamp(4.0, 600.0) as usize;
         Self {
             leaves,
-            open: (at(1, d.open as f32).round().max(0.0) as usize).min(leaves - 1),
+            page: (at(1, d.page as f32).round().max(0.0) as usize).min(leaves - 1),
+            open: at(19, 1.0) > 0.5,
             thickness: at(2, d.thickness).clamp(0.3, 8.0),
             dark: at(3, 0.0) > 0.5,
             cover: rgb(4, d.cover),
@@ -67,7 +70,8 @@ impl Default for Design {
         let hex = |h: u32| [((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0];
         Self {
             leaves: 120,
-            open: 1,
+            page: 1,
+            open: true,
             thickness: 2.6,
             dark: false,
             cover: hex(0x2b_3352),
@@ -89,14 +93,26 @@ const BOOK_Z: f32 = -36.0;
 /// The wall that catches the shadow.
 pub(crate) const WALL_CENTER: Vec3 = Vec3::new(0.0, CENTRE_Y, -54.5);
 pub(crate) const WALL_SIZE: f32 = 172.736;
-/// The open book's pose (not specified by the reference: chosen to frame the spread as it does). The
-/// model's 0.85 scale times a look-inside zoom, a tilt with the head away from the reader, and an
-/// offset that centres the spread.
-const BOOK_SCALE: f32 = 0.85 * 0.93;
-const BOOK_TILT: f32 = 28.0 * PI / 180.0;
-const BOOK_OFFSET: Vec3 = Vec3::new(0.11, -1.3, 0.0);
+/// The model's scale.
+const MODEL_SCALE: f32 = 0.85;
+/// The open book's pose (not specified by the reference: chosen to frame the spread as it does): a
+/// look-inside zoom, a tilt with the head away from the reader, and an offset that centres the spread.
+const OPEN_ZOOM: f32 = 0.93;
+const OPEN_TILT: f32 = 28.0 * PI / 180.0;
+const OPEN_OFFSET: Vec3 = Vec3::new(0.11, -1.3, 0.0);
+/// The closed book's pose: standing nearer the camera (so its fore-edge recedes visibly), turned to
+/// show its spine, leaning, and seen slightly from below (chosen to match the reference's closed
+/// book; the open pose is the look-inside framing).
+const CLOSED_TURN: f32 = 30.0 * PI / 180.0;
+const CLOSED_LEAN: f32 = 6.0 * PI / 180.0;
+const CLOSED_PITCH: f32 = -10.0 * PI / 180.0;
+const CLOSED_NEAR: f32 = 28.0;
+/// The board's reach past the head and foot of the pages.
+pub(crate) const BOARD_SQUARE: f32 = 0.36;
+/// The closed book's spine bulges this far past the block's spine edge.
+pub(crate) const SPINE_BULGE: f32 = 0.35;
 
-/// A lighting preset. Colours are sRGB hex, converted to linear light.
+/// A lighting preset. Colours are sRGB hex.
 struct Preset {
     ambient: (u32, f32),
     key: (u32, f32, Vec3),
@@ -109,8 +125,37 @@ struct Preset {
     bias: f32,
     normal_bias: f32,
     radius: f32,
-    map: u32,
 }
+
+/// Browsing (a closed book), light theme.
+const BROWSE: Preset = Preset {
+    ambient: (0xff_ffff, 0.83),
+    key: (0xb3_aba2, 3.61, Vec3::new(-2.4, 3.5, 9.9)),
+    sun: (0xae_a7a7, 2.63, Vec3::new(22.5, 33.5, 6.8)),
+    spot: (0xff_fadb, 0.5, 0.36),
+    spot_base: Vec3::new(24.0, 5.4, 1.0),
+    half: 62.1,
+    near: 0.001,
+    far: 256.8,
+    bias: -0.002_53,
+    normal_bias: 0.0165,
+    radius: 6.0,
+};
+
+/// Browsing, dark theme.
+const BROWSE_DARK: Preset = Preset {
+    ambient: (0xdd_cbb4, 0.58),
+    key: (0xfd_b958, 1.77, Vec3::new(-35.8, 26.0, 41.4)),
+    sun: (0xd6_fffc, 2.33, Vec3::new(-4.5, -4.5, 7.5)),
+    spot: (0xff_fadb, 0.79, 0.36),
+    spot_base: Vec3::new(24.0, 5.4, 1.0),
+    half: 66.1,
+    near: 0.001,
+    far: 280.0,
+    bias: -0.006,
+    normal_bias: 0.0387,
+    radius: 10.44,
+};
 
 /// Look inside, light theme.
 const LOOK: Preset = Preset {
@@ -125,7 +170,6 @@ const LOOK: Preset = Preset {
     bias: -0.001_18,
     normal_bias: 0.0401,
     radius: 9.74,
-    map: 2048,
 };
 
 /// Look inside, dark theme.
@@ -141,8 +185,53 @@ const LOOK_DARK: Preset = Preset {
     bias: -0.001_23,
     normal_bias: 0.0387,
     radius: 10.44,
-    map: 2048,
 };
+
+/// A preset blended between two: numbers linearly, colours per 8-bit sRGB channel (rounded), then
+/// taken to linear light.
+struct Lights {
+    ambient: Vec3,
+    key: Vec3,
+    key_pos: Vec3,
+    sun: Vec3,
+    sun_pos: Vec3,
+    spot: Vec3,
+    spot_angle: f32,
+    spot_base: Vec3,
+    half: f32,
+    near: f32,
+    far: f32,
+    bias: f32,
+    normal_bias: f32,
+    radius: f32,
+}
+
+fn mix_lights(a: &Preset, b: &Preset, t: f32) -> Lights {
+    let f = |x: f32, y: f32| x + (y - x) * t;
+    let c = |x: (u32, f32), y: (u32, f32)| {
+        let ch = |s: u32| {
+            let (p, q) = (((x.0 >> s) & 255) as f32, ((y.0 >> s) & 255) as f32);
+            f(p, q).round() as u32
+        };
+        linear((ch(16) << 16) | (ch(8) << 8) | ch(0)) * f(x.1, y.1)
+    };
+    Lights {
+        ambient: c(a.ambient, b.ambient),
+        key: c((a.key.0, a.key.1), (b.key.0, b.key.1)),
+        key_pos: a.key.2.lerp(b.key.2, t),
+        sun: c((a.sun.0, a.sun.1), (b.sun.0, b.sun.1)),
+        sun_pos: a.sun.2.lerp(b.sun.2, t),
+        spot: c((a.spot.0, a.spot.1), (b.spot.0, b.spot.1)),
+        spot_angle: f(a.spot.2, b.spot.2),
+        spot_base: a.spot_base.lerp(b.spot_base, t),
+        half: f(a.half, b.half),
+        near: f(a.near, b.near),
+        far: f(a.far, b.far),
+        bias: f(a.bias, b.bias),
+        normal_bias: f(a.normal_bias, b.normal_bias),
+        radius: f(a.radius, b.radius),
+    }
+}
 
 fn linear(hex: u32) -> Vec3 {
     let c = |v: u32| {
@@ -160,6 +249,15 @@ fn linear(hex: u32) -> Vec3 {
 /// in front of the wall, which would clip a book posed nearer the camera; the direction and the
 /// receivers' bias in world units are unchanged).
 const SHADOW_BACK: f32 = 120.0;
+const SHADOW_MAP: u32 = 2048;
+
+/// A press on the closed book: where and when, and how far it has moved.
+#[derive(Clone, Copy, Debug)]
+struct ClosedPress {
+    at: Vec2,
+    t: f64,
+    max_move: f32,
+}
 
 pub struct Stage {
     book: Book,
@@ -176,6 +274,7 @@ pub struct Stage {
     light_pointer: Vec2,
     spot_pos: Vec3,
     spot_target: Vec3,
+    press: Option<ClosedPress>,
     last: Option<f64>,
     time: f64,
     reduced_motion: bool,
@@ -184,9 +283,9 @@ pub struct Stage {
 
 impl Stage {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, design: Design, params: Params) -> Self {
-        let book = Book::new(design.leaves, design.open, design.thickness / books3d_sim::MODEL_THICKNESS, params);
-        let renderer = Renderer::new(device, queue, format, 2048);
-        let p = if design.dark { &LOOK_DARK } else { &LOOK };
+        let book = Self::make_book(&design, design.page, params, false);
+        let renderer = Renderer::new(device, queue, format, SHADOW_MAP);
+        let p = if design.dark { &BROWSE_DARK } else { &BROWSE };
         let spot_pos = p.spot_base + Vec3::new(0.0, 0.0, 10.0 - p.spot_base.z);
         let mut s = Self {
             book,
@@ -201,6 +300,7 @@ impl Stage {
             light_pointer: Vec2::ZERO,
             spot_pos,
             spot_target: Vec3::new(0.0, 0.0, -50.0),
+            press: None,
             last: None,
             time: 0.0,
             reduced_motion: false,
@@ -208,6 +308,17 @@ impl Stage {
         };
         s.place();
         s
+    }
+
+    /// A book for `design`, open at `page` (or closed), landing there at once.
+    fn make_book(design: &Design, page: usize, params: Params, reduced: bool) -> Book {
+        let mut book = Book::new(design.leaves, page.min(design.leaves - 1), design.thickness / books3d_sim::MODEL_THICKNESS, params);
+        if !design.open {
+            book.set_instant(true);
+            book.set_open(false);
+        }
+        book.set_instant(reduced);
+        book
     }
 
     pub fn design(&self) -> &Design {
@@ -227,12 +338,28 @@ impl Stage {
         self.book.leaf_count()
     }
 
-    /// Rebuilds the book for a new design, open where it was when that page still exists.
+    /// Whether the book is open (or opening).
+    pub fn is_open(&self) -> bool {
+        self.book.is_open()
+    }
+
+    /// Opens or closes the book.
+    pub fn set_open(&mut self, open: bool) {
+        self.press = None;
+        self.book.set_open(open);
+    }
+
+    /// Rebuilds the book for a new design, at the page it was at when that page still exists, open
+    /// or closed as it was unless the design's `open` changed.
     pub fn set_design(&mut self, design: Design) {
         let params = self.book.params;
-        let open = if design.leaves == self.design.leaves && design.open == self.design.open { self.book.split() } else { design.open };
-        self.book = Book::new(design.leaves, open.min(design.leaves - 1), design.thickness / books3d_sim::MODEL_THICKNESS, params);
-        self.book.set_instant(self.reduced_motion);
+        let same = design.leaves == self.design.leaves && design.page == self.design.page;
+        let page = if same { self.book.split() } else { design.page };
+        let mut d = design.clone();
+        if design.open == self.design.open {
+            d.open = self.book.is_open();
+        }
+        self.book = Self::make_book(&d, page, params, self.reduced_motion);
         self.design = design;
         self.place();
     }
@@ -254,15 +381,27 @@ impl Stage {
         self.place();
     }
 
-    /// The camera, and the book's frame in the world.
+    /// The camera, and the book's frame in the world: the closed pose blends into the open one as
+    /// the boards swing, and the page frame turns about the spine as reading progresses.
     fn place(&mut self) {
         let proj = glam::camera::rh::proj::directx::perspective(FOV_Y, self.aspect, 1.0, 1000.0);
         let view = glam::camera::rh::view::look_at_mat4(EYE, PIVOT, Vec3::Y);
         self.view_proj = proj * view;
-        let pose = Mat4::from_translation(Vec3::new(0.0, CENTRE_Y, BOOK_Z) + BOOK_OFFSET) * Mat4::from_rotation_x(-BOOK_TILT);
+        let t = books3d_sim::smoothstep(0.0, 0.7, self.book.cover_progress());
+        let closed = Quat::from_rotation_z(CLOSED_LEAN) * Quat::from_rotation_y(CLOSED_TURN) * Quat::from_rotation_x(CLOSED_PITCH);
+        let open = Quat::from_rotation_x(-OPEN_TILT);
+        let q = closed.slerp(open, t);
+        let base = Vec3::new(0.0, CENTRE_Y, BOOK_Z);
+        let near = base + Vec3::new(0.0, 0.0, CLOSED_NEAR);
+        let pos = near.lerp(base + OPEN_OFFSET, t);
+        // Nearer, smaller: the same size on screen.
+        let closed_scale = MODEL_SCALE * (EYE.z - near.z) / (EYE.z - BOOK_Z);
+        let scale = closed_scale + (MODEL_SCALE * OPEN_ZOOM - closed_scale) * t;
+        // Closed, the book turns about its middle; open, about the spine.
+        let centre = Vec3::new(-0.5 * (PAGE_WIDTH + BOARD_OVERHANG - SPINE_BULGE) * (1.0 - t), 0.0, 0.0);
         let yaw = Mat4::from_rotation_y(-self.book.frame_yaw());
-        self.model = pose * Mat4::from_scale(Vec3::splat(BOOK_SCALE)) * yaw;
-        self.rot = Mat4::from_rotation_x(-BOOK_TILT) * yaw;
+        self.model = Mat4::from_translation(pos) * Mat4::from_quat(q) * Mat4::from_scale(Vec3::splat(scale)) * Mat4::from_translation(centre) * yaw;
+        self.rot = Mat4::from_quat(q) * yaw;
     }
 
     /// A point in the page frame on the canvas (CSS pixels).
@@ -272,13 +411,27 @@ impl Stage {
         Vec2::new((ndc.x + 1.0) * 0.5 * self.css.x, (1.0 - ndc.y) * 0.5 * self.css.y)
     }
 
+    /// Whether a point on the canvas is over the closed book (its box, on screen).
+    fn over_closed(&self, at: Vec2) -> bool {
+        let x = [-SPINE_BULGE - BOARD, PAGE_WIDTH + BOARD_OVERHANG];
+        let y = 0.5 * PAGE_HEIGHT + BOARD_SQUARE;
+        let z = self.book.stack_half() + BOARD_GAP + BOARD;
+        // Corner i has x from bit 2, y from bit 1, z from bit 0; over the box if over any face.
+        let c: [Vec2; 8] =
+            std::array::from_fn(|i| self.screen(Vec3::new(x[(i >> 2) & 1], if (i & 2) == 0 { -y } else { y }, if (i & 1) == 0 { -z } else { z })));
+        const FACES: [[usize; 4]; 6] = [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]];
+        FACES.iter().any(|f| {
+            let s: [f32; 4] = std::array::from_fn(|k| (c[f[(k + 1) % 4]] - c[f[k]]).perp_dot(at - c[f[k]]));
+            s.iter().all(|v| *v >= 0.0) || s.iter().all(|v| *v <= 0.0)
+        })
+    }
+
     /// Where a point on the canvas is over the open book: which half, and U, V on that page. With
     /// `clamp`, a point off the book is taken at the nearest point on it; otherwise it misses.
     fn hit(&self, at: Vec2, clamp: bool) -> Option<Hit> {
         let h = 0.5 * PAGE_HEIGHT;
-        let (l, r) = (self.book.cover(0), self.book.cover(1));
-        let le = l.inner[books3d_sim::BLOCK_NODES - 1];
-        let re = r.inner[books3d_sim::BLOCK_NODES - 1];
+        let le = self.book.cover(0).inner[COVER_NODES - 1];
+        let re = self.book.cover(1).inner[COVER_NODES - 1];
         let pts = [
             self.screen(Vec3::new(0.0, h, 0.0)),
             self.screen(Vec3::new(0.0, -h, 0.0)),
@@ -308,11 +461,24 @@ impl Stage {
         Vec2::new(at.x / self.css.x * 2.0 - 1.0, 1.0 - at.y / self.css.y * 2.0)
     }
 
-    /// A press at CSS pixel `(x, y)`, time `t` in seconds. Returns whether it took hold of a leaf (hosts
-    /// then capture the pointer).
+    /// Whether the open book takes the pointer (the pages are out).
+    fn reading(&self) -> bool {
+        self.book.is_open() && self.book.leaves_shown()
+    }
+
+    /// A press at CSS pixel `(x, y)`, time `t` in seconds. Returns whether it took hold of the book
+    /// (hosts then capture the pointer).
     pub fn pointer_down(&mut self, x: f32, y: f32, t: f64) -> bool {
         let at = Vec2::new(x, y);
         self.pointer = Some(at);
+        if !self.book.is_open() {
+            if self.over_closed(at) {
+                self.press = Some(ClosedPress { at, t, max_move: 0.0 });
+                self.book.set_peek(false);
+                return true;
+            }
+            return false;
+        }
         let hit = self.hit(at, false);
         self.book.pointer_down(x, y, hit, t * 1000.0)
     }
@@ -321,6 +487,16 @@ impl Stage {
     pub fn pointer_move(&mut self, x: f32, y: f32) {
         let at = Vec2::new(x, y);
         self.pointer = Some(at);
+        if let Some(p) = &mut self.press {
+            p.max_move = p.max_move.max((at - p.at).length());
+            return;
+        }
+        if !self.reading() {
+            let over = !self.book.is_open() && self.over_closed(at);
+            self.book.set_peek(over);
+            self.book.set_hover(None);
+            return;
+        }
         if self.book.is_held() {
             if let Some(hit) = self.hit(at, true) {
                 self.book.pointer_move(x, y, hit, self.css.x);
@@ -331,12 +507,20 @@ impl Stage {
         }
     }
 
-    /// The press ended (`cancel`: the pointer was lost).
+    /// The press ended (`cancel`: the pointer was lost). A click on the closed book opens it.
     pub fn pointer_up(&mut self, t: f64, cancel: bool) {
+        if let Some(p) = self.press.take() {
+            if !cancel && p.max_move < 5.0 && t - p.t < 0.5 {
+                self.book.set_open(true);
+            }
+            return;
+        }
         self.book.pointer_up(t * 1000.0, cancel);
         if let Some(at) = self.pointer {
-            let ndc = self.ndc(at);
-            self.book.set_hover(Some(Hover { ndc, hit: self.hit(at, false) }));
+            if self.reading() {
+                let ndc = self.ndc(at);
+                self.book.set_hover(Some(Hover { ndc, hit: self.hit(at, false) }));
+            }
         }
     }
 
@@ -344,6 +528,7 @@ impl Stage {
     pub fn pointer_leave(&mut self) {
         self.pointer = None;
         self.book.set_hover(None);
+        self.book.set_peek(false);
     }
 
     /// Turns a page: `dir` > 0 forward, < 0 back. Returns whether one turns.
@@ -359,7 +544,14 @@ impl Stage {
         self.book.step(dt, t * 1000.0);
         self.place();
         self.ease_lights(dt.min(0.05));
-        self.book.moving() || self.lights_moving
+        self.book.moving() || self.lights_moving || self.press.is_some()
+    }
+
+    /// The presets for this frame: browsing blended into look-inside as the boards swing.
+    fn lights(&self) -> Lights {
+        let (base, inside) = if self.design.dark { (&BROWSE_DARK, &LOOK_DARK) } else { (&BROWSE, &LOOK) };
+        let v = self.book.cover_progress();
+        mix_lights(base, inside, if v > 0.001 { books3d_sim::smoothstep01(v) } else { 0.0 })
     }
 
     /// The pointer-following spot eases toward its goal once per 60 Hz frame (6%).
@@ -367,7 +559,7 @@ impl Stage {
         if let Some(at) = self.pointer {
             self.light_pointer = self.ndc(at).clamp(Vec2::splat(-1.0), Vec2::ONE);
         }
-        let p = if self.design.dark { &LOOK_DARK } else { &LOOK };
+        let p = self.lights();
         let (px, py) = (self.light_pointer.x, self.light_pointer.y);
         let r = 36.0 * (px * 0.7 * PI).sin();
         let n = 36.0 * (py * 0.6 * PI).sin();
@@ -379,17 +571,17 @@ impl Stage {
         self.lights_moving = (goal - self.spot_pos).length() > 0.01 || (tgoal - self.spot_target).length() > 0.01;
     }
 
-    fn globals(&self) -> (gpu::Globals, u32) {
+    fn globals(&self) -> gpu::Globals {
         let d = &self.design;
-        let p = if d.dark { &LOOK_DARK } else { &LOOK };
+        let p = self.lights();
         let o = if d.dark { 0.0 } else { 1.0 };
         let (lift, z_push, gain) = (0.7 * o, 4.0 * o, 1.0 + 0.1 * o);
         let (px, py) = (self.light_pointer.x, self.light_pointer.y);
-        let key_pos = p.key.2 + Vec3::new(px * lift, py * lift, z_push);
+        let key_pos = p.key_pos + Vec3::new(px * lift, py * lift, z_push);
         let key_dir = key_pos.normalize();
-        let key_color = linear(p.key.0) * (p.key.1 * gain).max(0.0);
-        let sun_dir = (p.sun.2 + Vec3::new(px * lift, py * lift, z_push)).normalize();
-        let sun_color = linear(p.sun.0) * (p.sun.1 * gain).max(0.0);
+        let key_color = p.key * gain;
+        let sun_dir = (p.sun_pos + Vec3::new(px * lift, py * lift, z_push)).normalize();
+        let sun_color = p.sun * gain;
         // The shadow camera looks along the key's direction at the wall's centre.
         let c = WALL_CENTER;
         let off = c - c.dot(key_dir) * key_dir;
@@ -400,7 +592,7 @@ impl Stage {
         let range = far - p.near;
         let spot_dir = (self.spot_pos - self.spot_target).normalize();
         let spot_view = glam::camera::rh::view::look_at_mat4(self.spot_pos, self.spot_target, Vec3::Y);
-        let spot_proj = glam::camera::rh::proj::directx::perspective(2.0 * p.spot.2, 1.0, 1.0, 275.0);
+        let spot_proj = glam::camera::rh::proj::directx::perspective(2.0 * p.spot_angle, 1.0, 1.0, 275.0);
         let hue = {
             let c = key_color + sun_color;
             let l = c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
@@ -412,24 +604,27 @@ impl Stage {
         };
         let rgb = |c: [f32; 3]| [c[0], c[1], c[2], 1.0];
         let page_radius = p.radius * 0.6f32.max(0.25);
-        let wall_radius = p.radius * (1.0 + 1.69 * 0.06f32).max(0.25);
-        let g = gpu::Globals {
+        // The wall's shadow fades and softens as the book comes forward off its plane.
+        let dist = books3d_sim::smoothstep(2.0, 36.0, self.model.w_axis.z - BOOK_Z);
+        let wall_radius = p.radius * (1.0 + 1.69 * (1.0 + 2.25 * dist) * 0.06).max(0.25);
+        let wall_alpha = 0.855 * (1.0 - 0.875 * dist) * (1.0 - 0.5 * self.book.cover_progress());
+        gpu::Globals {
             view_proj: gpu::cols(self.view_proj),
             light_view_proj: gpu::cols(light_proj * light_view),
             model: gpu::cols(self.model),
             rot: gpu::cols(self.rot),
             eye: gpu::v4(EYE, (self.time % 1000.0) as f32),
-            ambient: gpu::v4(linear(p.ambient.0) * p.ambient.1, 0.0),
+            ambient: gpu::v4(p.ambient, 0.0),
             key_dir: gpu::v4(key_dir, 1.0),
             key_color: gpu::v4(key_color, 0.0),
             sun_dir: gpu::v4(sun_dir, 0.0),
             sun_color: gpu::v4(sun_color, 0.0),
             spot_pos: gpu::v4(self.spot_pos, 0.0),
-            spot_dir: gpu::v4(spot_dir, p.spot.2.cos()),
-            spot_color: gpu::v4(linear(p.spot.0) * p.spot.1, (p.spot.2 * (1.0 - 0.94)).cos()),
+            spot_dir: gpu::v4(spot_dir, p.spot_angle.cos()),
+            spot_color: gpu::v4(p.spot, (p.spot_angle * (1.0 - 0.94)).cos()),
             // The reference's bias is in depth units over its own range: kept the same in world units.
-            shadow: [p.bias * (p.far - p.near) / range, p.normal_bias, p.radius, p.map as f32],
-            shadow2: [page_radius, wall_radius, 0.855 * 0.5, 1.0],
+            shadow: [p.bias * (p.far - p.near) / range, p.normal_bias, p.radius, SHADOW_MAP as f32],
+            shadow2: [page_radius, wall_radius, wall_alpha, 1.0],
             tint_mid: [0.5, 0.452_857, 0.335, 0.0],
             tint_dark: [0.255, 0.3, 0.278_143, 0.0],
             hue: gpu::v4(hue, if self.renderer.srgb_target() { 1.0 } else { 0.0 }),
@@ -446,8 +641,7 @@ impl Stage {
             spot_view_proj: gpu::cols(spot_proj * spot_view),
             // The spot casts a shadow in the dark theme only.
             spot_shadow: [-0.000_04, 0.0165, 3.2, if d.dark { 1.0 } else { 0.0 }],
-        };
-        (g, p.map)
+        }
     }
 
     /// The live leaves' uniforms.
@@ -455,6 +649,9 @@ impl Stage {
         let split = self.book.split();
         let leaves = self.book.leaf_count();
         let mut out = Vec::with_capacity(books3d_sim::WINDOW);
+        if !self.book.leaves_shown() {
+            return out;
+        }
         for l in self.book.live().iter().filter(|l| l.visible()) {
             let nodes: [[f32; 4]; NODES] = std::array::from_fn(|i| {
                 let a = l.nodes[i.saturating_sub(1)];
@@ -492,7 +689,7 @@ impl Stage {
         if (self.css.x - width as f32).abs() > 0.5 && self.css == Vec2::ONE {
             self.resize(width as f32, height as f32);
         }
-        let (globals, shadow_size) = self.globals();
+        let globals = self.globals();
         let leaves = self.leaf_slots();
         let mut meshes = Vec::with_capacity(8192);
         mesh::block_faces(&self.book, &mut meshes);
@@ -500,7 +697,7 @@ impl Stage {
         mesh::block_edges(&self.book, &mut meshes);
         let edges = meshes.len() as u32 - faces;
         mesh::boards(&self.book, &mut meshes);
-        let frame = gpu::Frame { globals, leaves: &leaves, meshes: &meshes, faces, edges, shadow_size };
+        let frame = gpu::Frame { globals, leaves: &leaves, meshes: &meshes, faces, edges, shadow_size: SHADOW_MAP };
         self.renderer.render(device, queue, target, width, height, &frame);
     }
 }
