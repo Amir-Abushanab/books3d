@@ -742,12 +742,16 @@ impl Stage {
         let (active, pitch, spin) = (self.active, self.pitch, self.spin.as_ref().map_or((0.0, 0.0), |h| h.turn()));
         // The row parts around the book in hand as it comes out, so its neighbours stand clear of it:
         // each side moves out by what the book covers of the row (seen from the eye), past the gap a
-        // neighbour leaves anyway.
+        // neighbour leaves anyway, as far as the view's edge.
         let (part_left, part_right) = if self.row.is_some() {
             let (left, right) = self.hand_on_row(near);
             let half = 0.5 * (pitch - ROW_GAP);
             let out = books3d_sim::smoothstep01(self.slots[active].pull);
-            ((-left + ROW_GAP + half - pitch).max(0.0) * out, (right + ROW_GAP + half - pitch).max(0.0) * out)
+            // On a narrow view (a phone held upright) the book in hand covers most of it: there the
+            // nearest neighbours stop at the view's edges, still in sight.
+            let edge = (0.5 * FOV_Y).tan() * self.aspect * (EYE.z - ROW_Z) - 1.5 * half;
+            let side = |reach: f32| ((reach + ROW_GAP + half).min(edge.max(pitch)) - pitch).max(0.0) * out;
+            (side(-left), side(right))
         } else {
             (0.0, 0.0)
         };
