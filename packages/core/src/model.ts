@@ -186,8 +186,9 @@ export interface Design {
   cover: string;
   paper: string;
   ink: string;
+  /** The endpaper leaves' stock (the boards' insides are the paper, printed with the accent's mark). */
   endpaper: string;
-  /** The mark printed on the boards' endpapers. */
+  /** The mark printed on the boards' insides. */
   accent: string;
 }
 

@@ -39,8 +39,10 @@ pub struct Design {
     pub cover: [f32; 3],
     pub paper: [f32; 3],
     pub ink: [f32; 3],
+    /// The endpaper leaves' stock. The boards' insides (the pastedowns) are the paper, printed with
+    /// the accent's mark and a few lines of colophon in the ink.
     pub endpaper: [f32; 3],
-    /// The mark printed on the boards' endpapers.
+    /// The mark printed on the boards' insides.
     pub accent: [f32; 3],
 }
 
@@ -738,6 +740,17 @@ impl Stage {
         let t_active = books3d_sim::smoothstep(0.0, 0.7, self.book().cover_progress());
         let row_at = self.row.as_ref().map_or(0.0, |r| r.display(self.time * 1000.0));
         let (active, pitch, spin) = (self.active, self.pitch, self.spin.as_ref().map_or((0.0, 0.0), |h| h.turn()));
+        // The row parts around the book in hand as it comes out, so its neighbours stand clear of it:
+        // each side moves out by what the book covers of the row (seen from the eye), past the gap a
+        // neighbour leaves anyway.
+        let (part_left, part_right) = if self.row.is_some() {
+            let (left, right) = self.hand_on_row(near);
+            let half = 0.5 * (pitch - ROW_GAP);
+            let out = books3d_sim::smoothstep01(self.slots[active].pull);
+            ((-left + ROW_GAP + half - pitch).max(0.0) * out, (right + ROW_GAP + half - pitch).max(0.0) * out)
+        } else {
+            (0.0, 0.0)
+        };
         for (i, slot) in self.slots.iter_mut().enumerate() {
             let hand = if i == active { spin } else { (0.0, 0.0) };
             // Closed and out in front: the presentation tilt with the hand's turn, nearer the camera
@@ -748,8 +761,10 @@ impl Stage {
                 scale: MODEL_SCALE * (EYE.z - near.z) / (EYE.z - BOOK_Z),
             };
             // In the row: spine to the camera.
+            let d = i as f32 - row_at;
+            let parted = books3d_sim::smoothstep01(d.abs().min(1.0)) * if d < 0.0 { -part_left } else { part_right };
             let shelved = Pose {
-                pos: Vec3::new((i as f32 - row_at) * pitch, CENTRE_Y - ROW_DROP - ROW_SINK * t_active, ROW_Z),
+                pos: Vec3::new(d * pitch + parted, CENTRE_Y - ROW_DROP - ROW_SINK * t_active, ROW_Z),
                 rot: Quat::from_rotation_y(0.5 * PI),
                 scale: ROW_SCALE,
             };
@@ -764,6 +779,28 @@ impl Stage {
                 Mat4::from_translation(pose.pos) * Mat4::from_quat(pose.rot) * Mat4::from_scale(Vec3::splat(pose.scale)) * Mat4::from_translation(centre) * yaw;
             slot.rot = Mat4::from_quat(pose.rot) * yaw;
         }
+    }
+
+    /// How far the book in hand, out in front at rest (closed, not turned in the hand), reaches across
+    /// the row behind it, seen from the eye: its left and right edges where the row stands (world x).
+    fn hand_on_row(&self, near: Vec3) -> (f32, f32) {
+        let slot = &self.slots[self.active];
+        let rot = Quat::from_rotation_z(CLOSED_LEAN) * Quat::from_rotation_x(CLOSED_PITCH) * Quat::from_rotation_y(CLOSED_TURN);
+        let scale = MODEL_SCALE * (EYE.z - near.z) / (EYE.z - BOOK_Z);
+        let centre = Vec3::new(-0.5 * (PAGE_WIDTH + BOARD_OVERHANG - SPINE_BULGE), 0.0, 0.0);
+        let model = Mat4::from_translation(near) * Mat4::from_quat(rot) * Mat4::from_scale(Vec3::splat(scale)) * Mat4::from_translation(centre);
+        let x = [-SPINE_BULGE - BOARD, PAGE_WIDTH + BOARD_OVERHANG];
+        let y = 0.5 * PAGE_HEIGHT + BOARD_SQUARE;
+        let z = slot.book.stack_half() + BOARD_GAP + BOARD;
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        for k in 0..8 {
+            let p = model.transform_point3(Vec3::new(x[k & 1], if k & 2 == 0 { -y } else { y }, if k & 4 == 0 { -z } else { z }));
+            // Along the ray from the eye to the plane of the row.
+            let at = EYE.x + (p.x - EYE.x) * (EYE.z - ROW_Z) / (EYE.z - p.z);
+            lo = lo.min(at);
+            hi = hi.max(at);
+        }
+        (lo, hi)
     }
 
     /// Read mode's zoom and pan, after the projection: the spread's centre to the middle of the
