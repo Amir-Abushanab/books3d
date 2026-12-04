@@ -1,6 +1,6 @@
 # 📖 books3d
 
-3D books whose pages turn like paper. A closed book stands on its own: drag it to turn it over in your hand (its boards flap open as it spins), or click it and the front board swings over, then the pages fall open after it. Press a page and drag it: it lifts out of the gutter, rolls toward your hand and follows it over the spine. Let it go and it settles on the side you were pulling toward, without a bounce. Hover and the page under the cursor curls a little, and the whole book leans with you.
+3D books whose pages turn like paper. A closed book stands on its own: drag it to turn it over in your hand (its boards flap open as it spins), or click it and the front board swings over, then the pages fall open after it. Press a page and drag it: it lifts out of the gutter, rolls toward your hand and follows it over the spine. Let it go and it settles on the side you were pulling toward, without a bounce. Jump further and a whole bunch of leaves turns over together; hover the fore-edge and a bunch lifts there, ready to be flicked through. Hover and the page under the cursor curls a little, and the whole book leans with you.
 
 ## Run it
 
@@ -33,10 +33,11 @@ const book = await createBook(canvas, {
 });
 book.open();
 book.next();
+book.goTo(60);
 book.close();
 ```
 
-The book takes WebGPU when the browser has a usable adapter, and otherwise falls back to WebGL 2. The canvas is transparent: the page behind it is the background. It draws only while something moves (a book left upside down sleeps until it is due to right itself). A closed book (`design.open: false`) opens with a click, Enter or `open()`, and closes with Escape or `close()`, keeping its place (`design.page` is where it first opens). It turns pages by drag, click, arrow keys or `next()` / `prev()`. With reduced motion turned on, opening and turning land at once instead of swinging over.
+The book takes WebGPU when the browser has a usable adapter, and otherwise falls back to WebGL 2. The canvas is transparent: the page behind it is the background. It draws only while something moves (a book left upside down sleeps until it is due to right itself). A closed book (`design.open: false`) opens with a click, Enter or `open()`, and closes with Escape or `close()`, keeping its place (`design.page` is where it first opens). It turns pages by drag, click, arrow keys or `next()` / `prev()`, and jumps with `goTo(page)`, Home and End. With reduced motion turned on, opening and turning land at once instead of swinging over.
 
 ## How it works
 
@@ -51,6 +52,7 @@ How the pages move:
 - **The closed book's pages.** Each half of the block follows its board through the same spring (at 70% while closed) and bends more the further it swings; hovering the closed book lifts the front board 5° at the root.
 - **Turning it in the hand.** Dragging the closed book turns it (0.0084 rad per pixel for a mouse, yaw across and pitch up and down; a finger only turns it, after a 10 px sideways move); upside down, sideways drags are mirrored so the book still follows the hand. Let go and it carries on at the pointer's speed over its last 100 ms (capped at 0.42 rad a frame), slowing 5% a frame. Left upside down, it rights itself after 2 s, over 5 s.
 - **Flapping boards.** The book's angular velocity, smoothed at 11/s, sets a target for the front board (0.0592 × its average, capped at 28° at the root) and 1.5× that the other way for the back; each board follows with the exact step of a critically damped spring (ω₀ = 40), opening one way only and never past 80°.
+- **Many leaves at once.** A jump of more than three leaves turns as one chunk: a block of those leaves posed with the same curve as a single leaf at its angle, lifted 7° at the spine while it goes. It starts after 120 ms and takes 700 ms plus 45 ms per doubling of the count (at most 1.1 s), quick through the middle; meanwhile the reading position slides through it a fraction of a leaf at a time, so the whole book rolls as it goes, and the live leaves inside it are hidden. Hovering a block's fore-edge (the thin band of page edges) gathers the leaves from the reading position to the one under the pointer and lifts them 16°; a flick over 0.7 px/ms or a click sends them over, leaving the edge for 90 ms lets them down.
 - **Every rule is per 60 Hz frame**, applied through `60·dt`, with slow frames split into 60 Hz steps, so the feel holds at any refresh rate.
 - **Rendering on the GPU.** Each chain goes up as a uniform; the vertex shader draws a cubic Hermite through it and adds the curl. Two lights and a pointer-following spot, with soft shadow maps; the paper's own shading writes its lit colour straight out (no tone mapping), while the page edges and the shadow on the wall go through a filmic curve.
 
@@ -69,18 +71,17 @@ The workspace has the same shape as card3d. The engine is Rust on wgpu, which co
 - a WebGL 2 build of the same code for browsers without WebGPU;
 - Metal, Vulkan or DX12 for native apps.
 
-The physics lives in its own crate with no GPU dependency. Every host runs the same numbers, and the feel is unit-tested without a GPU: a turn's timing at any frame rate, landing without a bounce, leaves never passing each other, the release rule, the drag mapping, curves keeping their length, a pure pose, the open and close timeline at 30, 60 and 144 Hz, the hinge's gain, the follow spring never overshooting, a closed book drawing nothing while idle, a fling's travel at any frame rate, flaps that open one way and close after, the flap step being exact.
+The physics lives in its own crate with no GPU dependency. Every host runs the same numbers, and the feel is unit-tested without a GPU: a turn's timing at any frame rate, landing without a bounce, leaves never passing each other, the release rule, the drag mapping, curves keeping their length, a pure pose, the open and close timeline at 30, 60 and 144 Hz, the hinge's gain, the follow spring never overshooting, a closed book drawing nothing while idle, a fling's travel at any frame rate, flaps that open one way and close after, the flap step being exact, a chunk's landing time at any frame rate and its leaves staying hidden while it turns, gathering at the edge and flicking through.
 
 | Build | wasm (gzip) | JS glue (gzip) |
 | --- | --- | --- |
-| WebGPU | 102 KB | 13 KB |
-| WebGL 2 fallback | 713 KB | 12 KB |
+| WebGPU | 104 KB | 13 KB |
+| WebGL 2 fallback | 716 KB | 12 KB |
 
-The WebGL build carries naga's WGSL-to-GLSL translator and only loads where WebGPU isn't available. `build-web.sh` fails if the WebGPU build's wasm grows past 108 KB gzipped (about 10 KB of it is the shader's source).
+The WebGL build carries naga's WGSL-to-GLSL translator and only loads where WebGPU isn't available. `build-web.sh` fails if the WebGPU build's wasm grows past 110 KB gzipped (about 10 KB of it is the shader's source).
 
 ## Next
 
-- Turning many leaves at once.
 - A shelf of books.
 - Page content as textures (images, live DOM), with real text kept in the DOM for search and screen readers.
 - `@books3d/element` and `@books3d/react`.

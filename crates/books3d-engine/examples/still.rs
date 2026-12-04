@@ -1,12 +1,12 @@
 //! Renders the open book to a PNG without a window:
 //!
 //! ```sh
-//! cargo run -p books3d-engine --example still -- out.png [rest|drag|turn|closed|opening|closing|peek|spin] [seconds] [dark] [page=N]
+//! cargo run -p books3d-engine --example still -- out.png [rest|drag|turn|jump|closed|opening|closing|peek|spin] [seconds] [dark] [page=N]
 //! ```
 //!
 //! `rest`: the pointer resting over the right page. `drag`: the pointer pressed on the right page and
 //! dragged left 12 px every 16 ms for `seconds`. `turn`: a turn started with the arrow key, drawn that
-//! far into it. `closed`: the closed book; `peek`: with the pointer over it. `opening`, `closing`:
+//! far into it. `jump`: forty leaves turning over together, that far in. `closed`: the closed book; `peek`: with the pointer over it. `opening`, `closing`:
 //! that far into opening the closed book, or closing the open one. `spin`: the closed book flung
 //! sideways, that long after letting go. 1200 × 800, composited over the
 //! page background.
@@ -55,6 +55,11 @@ fn main() {
         }
         "closing" => {
             stage.set_open(false);
+            run(&mut stage, &mut t, at);
+        }
+        "jump" => {
+            // Forty leaves on at once, drawn that far into it.
+            stage.go_to(stage.opened() + 40);
             run(&mut stage, &mut t, at);
         }
         "spin" => {

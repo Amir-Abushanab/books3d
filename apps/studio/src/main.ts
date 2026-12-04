@@ -40,6 +40,8 @@ const book = await createBook($<HTMLCanvasElement>("book"), {
 pageOut.value = `${book.page} / ${design.leaves}`;
 $("prev").addEventListener("click", () => book.prev());
 $("next").addEventListener("click", () => book.next());
+const goto = $<HTMLInputElement>("goto");
+goto.addEventListener("change", () => book.goTo(Number(goto.value)));
 const toggle = $<HTMLButtonElement>("toggle");
 const showOpen = (o: boolean) => {
   toggle.textContent = o ? "Close" : "Open";

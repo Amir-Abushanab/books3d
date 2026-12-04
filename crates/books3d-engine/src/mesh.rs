@@ -48,12 +48,14 @@ pub(crate) fn page_id(leaf: usize, leaves: usize, front: bool) -> f32 {
     (2 * leaf + if front { 1 } else { 2 }) as f32
 }
 
-/// The page faces of both blocks, for the page shader: the face toward the reader (or, closed,
-/// toward the other half) and the one on the board.
+/// The page faces of both blocks and of a chunk turning over, for the page shader: the face toward
+/// the reader (or, closed, toward the other half) and the one underneath. The chunk is drawn in
+/// front of the stacks it leaves (a stronger depth bias: factor −1.5, −160 units).
 pub(crate) fn block_faces(book: &Book, out: &mut Vec<Vertex>) {
     let h = PAGE_HEIGHT;
     let leaves = book.leaf_count();
-    for side in 0..2 {
+    for side in 0..3 {
+        let depth = if side == 2 { [-1.5, -160.0] } else { [1.0, 4.0] };
         let b = book.block(side);
         if b.hi <= b.lo {
             continue;
@@ -71,7 +73,10 @@ pub(crate) fn block_faces(book: &Book, out: &mut Vec<Vertex>) {
             let v = |k: usize, up: bool| {
                 let n = left_normal(tangent(prof, k)) * s;
                 let y = if up { 0.5 * h } else { -0.5 * h };
-                vtx(at(prof[k], y), 0.0, n, bleed, Vec2::new(k as f32 / (BLOCK_NODES - 1) as f32, if up { 1.0 } else { 0.0 }), page)
+                let mut v = vtx(at(prof[k], y), 0.0, n, bleed, Vec2::new(k as f32 / (BLOCK_NODES - 1) as f32, if up { 1.0 } else { 0.0 }), page);
+                v.a2[2] = depth[0];
+                v.a2[3] = depth[1];
+                v
             };
             for k in 0..BLOCK_NODES - 1 {
                 quad(out, v(k, false), v(k + 1, false), v(k, true), v(k + 1, true));
@@ -85,7 +90,7 @@ pub(crate) fn block_faces(book: &Book, out: &mut Vec<Vertex>) {
 pub(crate) fn block_edges(book: &Book, out: &mut Vec<Vertex>) {
     let (w, h) = (PAGE_WIDTH, PAGE_HEIGHT);
     let leaves = book.leaf_count() as f32;
-    for side in 0..2 {
+    for side in 0..3 {
         let b = book.block(side);
         if b.hi <= b.lo {
             continue;

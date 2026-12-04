@@ -195,13 +195,13 @@ fn the_window_follows_the_reading_position() {
 
 /// A drag on the right page from `x0` by `dx` pixels over `ms`, then release.
 fn drag(r: &mut Run, dx: f32, ms: f32) {
-    let hit = Hit { left: false, u: 0.8, v: 0.5 };
+    let hit = Hit { left: false, u: 0.8, v: 0.5, edge: None };
     let x0 = 900.0;
     assert!(r.book.pointer_down(x0, 480.0, Some(hit), r.now));
     let frames = (ms / 1000.0 * r.hz).max(1.0) as usize;
     for k in 1..=frames {
         let x = x0 + dx * k as f32 / frames as f32;
-        r.book.pointer_move(x, 480.0, hit, 1200.0);
+        r.book.pointer_move(x, 480.0, hit, 1200.0, r.now);
         r.frame();
     }
     r.book.pointer_up(r.now, false);
@@ -222,16 +222,16 @@ fn a_short_drag_toward_the_turn_commits_it_and_drops_the_speed() {
 #[test]
 fn a_drag_that_ends_back_where_it_started_falls_back() {
     let mut r = Run::new(40, 10, 60.0);
-    let hit = Hit { left: false, u: 0.8, v: 0.5 };
+    let hit = Hit { left: false, u: 0.8, v: 0.5, edge: None };
     // Out 360 px, then back to 3 px short of the start: under 5 px net, so it falls back.
     assert!(r.book.pointer_down(900.0, 480.0, Some(hit), r.now));
     for k in 1..=30 {
-        r.book.pointer_move(900.0 - 12.0 * k as f32, 480.0, hit, 1200.0);
+        r.book.pointer_move(900.0 - 12.0 * k as f32, 480.0, hit, 1200.0, r.now);
         r.frame();
     }
     assert!(r.leaf(10).angle > 1.0);
     for k in 1..=30 {
-        r.book.pointer_move(540.0 + 11.9 * k as f32, 480.0, hit, 1200.0);
+        r.book.pointer_move(540.0 + 11.9 * k as f32, 480.0, hit, 1200.0, r.now);
         r.frame();
     }
     r.book.pointer_up(r.now, false);
@@ -248,10 +248,10 @@ fn a_drag_that_ends_back_where_it_started_falls_back() {
 #[test]
 fn dragging_follows_the_pointer_mapping() {
     let mut r = Run::new(40, 10, 60.0);
-    let hit = Hit { left: false, u: 0.9, v: 0.5 };
+    let hit = Hit { left: false, u: 0.9, v: 0.5, edge: None };
     assert!(r.book.pointer_down(900.0, 480.0, Some(hit), r.now));
     // 73% of the width is a half turn.
-    r.book.pointer_move(900.0 - 0.73 * 1200.0 * 0.5, 480.0, hit, 1200.0);
+    r.book.pointer_move(900.0 - 0.73 * 1200.0 * 0.5, 480.0, hit, 1200.0, r.now);
     r.seconds(1.0);
     let a = r.leaf(10).angle;
     let f = 0.08 * (1.0 - (-0.73f32 * 600.0 / 12.0).exp()) + 0.92 * 0.5;
@@ -262,14 +262,14 @@ fn dragging_follows_the_pointer_mapping() {
 #[test]
 fn a_click_turns_toward_its_half() {
     let mut r = Run::new(40, 10, 60.0);
-    let right = Hit { left: false, u: 0.5, v: 0.5 };
+    let right = Hit { left: false, u: 0.5, v: 0.5, edge: None };
     assert!(r.book.pointer_down(900.0, 480.0, Some(right), r.now));
     r.frame();
     r.book.pointer_up(r.now, false);
     r.settle(12.0);
     assert_eq!(r.book.split(), 11);
     r.now += 100.0;
-    let left = Hit { left: true, u: 0.5, v: 0.5 };
+    let left = Hit { left: true, u: 0.5, v: 0.5, edge: None };
     assert!(r.book.pointer_down(300.0, 480.0, Some(left), r.now));
     r.frame();
     r.book.pointer_up(r.now, false);
@@ -287,7 +287,7 @@ fn a_press_brakes_a_flying_leaf() {
         let a = r.leaf(10).angle;
         assert!(a > 0.25 && a < PI - 0.25, "{a}");
         if press {
-            assert!(r.book.pointer_down(300.0, 480.0, Some(Hit { left: true, u: 0.5, v: 0.5 }), r.now));
+            assert!(r.book.pointer_down(300.0, 480.0, Some(Hit { left: true, u: 0.5, v: 0.5, edge: None }), r.now));
         }
         r.seconds(0.15);
         (r.leaf(10).angle - a, r)
@@ -296,8 +296,8 @@ fn a_press_brakes_a_flying_leaf() {
     let (braked, mut r) = flight(true);
     assert!(braked < free * 0.8, "braked {braked} vs free {free}");
     // Moving the pointer takes the flying leaf (it heads to the pressed side).
-    let hit = Hit { left: true, u: 0.5, v: 0.5 };
-    r.book.pointer_move(290.0, 480.0, hit, 1200.0);
+    let hit = Hit { left: true, u: 0.5, v: 0.5, edge: None };
+    r.book.pointer_move(290.0, 480.0, hit, 1200.0, r.now);
     r.frame();
     assert!(r.leaf(10).dragging);
     r.book.pointer_up(r.now, false);
@@ -308,7 +308,7 @@ fn a_press_brakes_a_flying_leaf() {
 #[test]
 fn hover_curls_the_top_leaf() {
     let mut r = Run::new(40, 10, 60.0);
-    r.book.set_hover(Some(Hover { ndc: Vec2::new(0.5, 0.0), hit: Some(Hit { left: false, u: 0.9, v: 0.5 }) }));
+    r.book.set_hover(Some(Hover { ndc: Vec2::new(0.5, 0.0), hit: Some(Hit { left: false, u: 0.9, v: 0.5, edge: None }) }));
     r.seconds(1.0);
     let l = r.leaf(10);
     assert!(l.hovered);
@@ -686,4 +686,128 @@ fn a_book_left_upside_down_rights_itself() {
     s.drag(500.0, 400.0, now + 16.0);
     s.release(now + 300.0);
     assert_eq!(s.wakes_in(now + 300.0), None);
+}
+
+#[test]
+fn chunk_durations_follow_the_count() {
+    assert_eq!(duration_ms(1), 700.0);
+    assert!((duration_ms(30) - (700.0 + 45.0 * 30f32.log2())).abs() < 1e-3);
+    assert_eq!(duration_ms(100_000), 1100.0);
+    // Quick through the middle, from 3% to 90%, then 1 on landing.
+    assert!((turn_progress(0.0) - 0.03).abs() < 1e-6);
+    assert!((turn_progress(0.999_99) - 0.9).abs() < 1e-3);
+    assert_eq!(turn_progress(1.0), 1.0);
+    let mut prev = 0.0;
+    for i in 0..=100 {
+        let p = turn_progress(i as f32 / 100.0);
+        assert!(p >= prev);
+        prev = p;
+    }
+    assert!(turn_progress(0.55) - turn_progress(0.45) > turn_progress(0.1) - turn_progress(0.0));
+}
+
+#[test]
+fn a_far_jump_turns_over_as_one_chunk_at_any_frame_rate() {
+    let mut landed = Vec::new();
+    for hz in [30.0f32, 60.0, 144.0] {
+        let mut r = Run::new(120, 10, hz);
+        assert!(r.book.go_to(50));
+        let mut t = 0.0;
+        let mut at = None;
+        while t < 3.0 {
+            r.frame();
+            t += 1.0 / hz;
+            if let Some(c) = r.book.chunk() {
+                assert_eq!((c.lo, c.hi), (10, 50));
+                // Its live leaves are hidden while it turns, the blocks stop short of it.
+                for l in r.book.live().iter().filter(|l| c.contains(l.leaf)) {
+                    assert!(!l.visible());
+                }
+                assert!(r.book.block(0).hi <= 10 && r.book.block(1).lo >= 50);
+                assert_eq!(r.book.block(2).hi - r.book.block(2).lo, 40);
+                assert!(r.book.split_f() >= 10.0 && r.book.split_f() <= 50.0);
+            }
+            if at.is_none() && r.book.split() == 50 {
+                at = Some(t);
+            }
+            if r.book.chunk().is_none() && at.is_some() && !r.book.moving() {
+                break;
+            }
+        }
+        landed.push(at.expect("it lands"));
+        assert!(r.book.chunk().is_none());
+        assert!(!r.book.moving(), "{hz} Hz: still moving");
+        for l in r.book.live() {
+            assert!(l.visible() && (l.angle - if l.leaf < 50 { PI } else { 0.0 }).abs() < 1e-6);
+        }
+    }
+    // 120 ms, then 700 + 45·log2(40) ms.
+    let expect = (120.0 + duration_ms(40)) / 1000.0;
+    for (t, hz) in landed.iter().zip([30.0f32, 60.0, 144.0]) {
+        assert!((t - expect).abs() <= 1.5 / hz, "{hz} Hz: landed at {t} s, not {expect}");
+    }
+}
+
+#[test]
+fn a_near_jump_turns_leaf_by_leaf() {
+    let mut r = Run::new(120, 10, 60.0);
+    assert!(r.book.go_to(13));
+    r.frames(2);
+    assert!(r.book.chunk().is_none());
+    r.settle(10.0);
+    assert_eq!(r.book.split(), 13);
+    // A jump asked for while a chunk turns waits for it.
+    assert!(r.book.go_to(40));
+    r.frames(10);
+    assert!(r.book.go_to(80));
+    r.settle(10.0);
+    assert_eq!(r.book.split(), 80);
+}
+
+/// Hovers the right block's fore-edge over leaf `leaf`.
+fn hover_edge(r: &mut Run, leaf: Option<usize>) {
+    let hit = Hit { left: false, u: 0.98, v: 0.5, edge: leaf };
+    r.book.set_hover(Some(Hover { ndc: Vec2::new(0.8, 0.0), hit: Some(hit) }));
+}
+
+#[test]
+fn hovering_the_fore_edge_gathers_leaves_and_leaving_lets_them_down() {
+    let mut r = Run::new(120, 10, 60.0);
+    hover_edge(&mut r, Some(25));
+    r.frames(30);
+    let c = r.book.chunk().expect("a gathered bunch");
+    assert_eq!(c.phase, Phase::Gather);
+    assert_eq!((c.lo, c.hi), (10, 26));
+    assert!(c.lift > 0.9, "{}", c.lift);
+    // Off the edge for more than 90 ms: it drops back, nothing turns.
+    hover_edge(&mut r, None);
+    r.settle(5.0);
+    assert!(r.book.chunk().is_none());
+    assert_eq!(r.book.split(), 10);
+    // A single leaf under the pointer isn't a bunch.
+    hover_edge(&mut r, Some(10));
+    r.frames(10);
+    assert!(r.book.chunk().is_none());
+}
+
+#[test]
+fn a_flick_or_a_click_on_the_gathered_edge_turns_it_over() {
+    for flick in [true, false] {
+        let mut r = Run::new(120, 10, 60.0);
+        hover_edge(&mut r, Some(19));
+        r.frames(20);
+        let hit = Hit { left: false, u: 0.98, v: 0.5, edge: Some(19) };
+        assert!(r.book.pointer_down(1000.0, 400.0, Some(hit), r.now));
+        if flick {
+            for k in 1..=3 {
+                r.book.pointer_move(1000.0 - 20.0 * k as f32, 400.0, hit, 1200.0, r.now + 16.0 * f64::from(k));
+            }
+            assert!(matches!(r.book.chunk().unwrap().phase, Phase::Release { target } if target == 1.0));
+        }
+        r.frame();
+        r.book.pointer_up(r.now, false);
+        r.settle(5.0);
+        assert_eq!(r.book.split(), 20, "flick {flick}");
+        assert!(r.book.chunk().is_none());
+    }
 }

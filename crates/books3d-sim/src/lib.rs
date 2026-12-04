@@ -18,6 +18,7 @@
 //! reader when the book lies open at its first page), the page's height along the third axis. The
 //! whole frame turns by `frame_yaw` about the spine as reading progresses (see `Book::frame_yaw`).
 
+mod chunk;
 mod cover;
 mod curve;
 mod leaf;
@@ -25,6 +26,7 @@ mod look;
 mod params;
 mod spin;
 
+pub use chunk::{duration_ms, turn_progress, Chunk, Phase};
 pub use cover::{bone_angles, BlockSpring, Cover, BOARD, BOARD_GAP, BOARD_OVERHANG, CHAIN_GAIN, COVER_NODES};
 pub use curve::{clamp01, front_relax, integrate, lerp_exp, smooth_damp, smoothstep, smoothstep01, thin_ramp, Curve, Thin};
 use glam::Vec2;
@@ -64,12 +66,14 @@ const REVEAL_STAGGER_MS: f32 = 90.0;
 const REVEAL_MS: f32 = 420.0;
 
 /// Where a pointer is over the open book: which half (left of the spine on screen), U from the spine
-/// (0) to the fore-edge (1) and V from the foot (0) to the head (1).
+/// (0) to the fore-edge (1) and V from the foot (0) to the head (1), and the leaf under it if it is
+/// on the fore-edge of that side's block (or of a bunch gathered there).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit {
     pub left: bool,
     pub u: f32,
     pub v: f32,
+    pub edge: Option<usize>,
 }
 
 /// The pointer over the canvas, between presses: its position (normalised device coordinates) and
@@ -90,6 +94,14 @@ enum Grip {
         t0: f64,
         left: bool,
         max_move: f32,
+    },
+    /// Pressed on a gathered bunch at the fore-edge: a flick (or letting go) turns it over.
+    Edge {
+        last: Vec2,
+        last_t: f64,
+        moved: f32,
+        vel: f32,
+        spent: bool,
     },
     /// Holding leaf `leaf`.
     Drag {
@@ -167,8 +179,14 @@ pub struct Book {
     hover: Option<Hover>,
     now: f64,
     instant: bool,
-    blocks: [Block; 2],
+    blocks: [Block; 3],
     blocks_mode: Blocks,
+    /// Leaves turning together, a reading index waiting for it to land, and when the pointer left
+    /// the fore-edge of a gathered bunch (and when it was last probed).
+    chunk: Option<Chunk>,
+    goal: Option<usize>,
+    edge_left_at: Option<f64>,
+    probed_at: f64,
     covers: [Cover; 2],
     moving: bool,
 }
@@ -217,8 +235,12 @@ impl Book {
             hover: None,
             now: 0.0,
             instant: false,
-            blocks: [empty_block.clone(), empty_block],
+            blocks: [empty_block.clone(), empty_block.clone(), empty_block],
             blocks_mode: Blocks::Live,
+            chunk: None,
+            goal: None,
+            edge_left_at: None,
+            probed_at: f64::NEG_INFINITY,
             covers: [empty_cover.clone(), empty_cover],
             moving: false,
         };
@@ -361,9 +383,19 @@ impl Book {
         &self.leaves
     }
 
-    /// The left (0) or right (1) block.
+    /// The left (0) or right (1) block, or (2) the leaves turning together (empty when none are).
     pub fn block(&self, side: usize) -> &Block {
-        &self.blocks[side.min(1)]
+        &self.blocks[side.min(2)]
+    }
+
+    /// The leaves turning together, if any.
+    pub fn chunk(&self) -> Option<&Chunk> {
+        self.chunk.as_ref()
+    }
+
+    /// The reading position, a fraction of a leaf in between while a chunk turns.
+    pub fn split_f(&self) -> f32 {
+        self.chunk.as_ref().map_or(self.split as f32, Chunk::split)
     }
 
     /// The left (0, front) or right (1, back) board.
@@ -403,13 +435,41 @@ impl Book {
         self.look.opening() && self.request_turn(dir.signum())
     }
 
-    /// Opens the book at `index` (several leaves at once land without a swing).
-    pub fn set_split(&mut self, index: usize) {
+    /// Goes to reading index `index`: a few leaves turn one by one, more turn over together as one
+    /// chunk; a closed book just moves its place. Returns whether the index will change.
+    pub fn go_to(&mut self, index: usize) -> bool {
         let index = index.min(self.leaf_count - 1);
-        if index != self.split {
-            self.requested = Some(index);
-            self.moving = true;
+        self.moving = true;
+        if !self.look.opening() || !self.leaves_shown() {
+            if index == self.split {
+                return false;
+            }
+            self.direction = if index > self.split { 1 } else { -1 };
+            self.split = index;
+            self.requested = None;
+            self.grip = Grip::Idle;
+            self.place_window(true);
+            self.snap_all();
+            self.eased = self.reading_target();
+            return true;
         }
+        if self.chunk.is_some() {
+            self.goal = Some(index);
+            return index != self.split;
+        }
+        self.requested = Some(index);
+        index != self.split
+    }
+
+    /// Starts `count` leaves turning together from the reading position, forward or back.
+    fn start_chunk(&mut self, to: usize, gesture: bool) {
+        let from = self.split;
+        let (lo, hi) = (from.min(to), from.max(to));
+        self.grip = Grip::Idle;
+        self.requested = None;
+        self.direction = if to > from { 1 } else { -1 };
+        self.chunk = Some(Chunk::new(lo, hi, to > from, gesture, self.now));
+        self.moving = true;
     }
 
     fn request_turn(&mut self, dir: i32) -> bool {
@@ -424,7 +484,7 @@ impl Book {
     }
 
     fn reading_target(&self) -> f32 {
-        self.split as f32 / (self.leaf_count - 1) as f32
+        self.split_f() / (self.leaf_count - 1) as f32
     }
 
     fn window_first(&self) -> usize {
@@ -452,16 +512,24 @@ impl Book {
 
     /// A pending change of the reading index: the leaf it concerns gets its snap and a kick.
     fn apply_request(&mut self) {
+        // A chunk in flight finishes first.
+        if self.chunk.is_some() {
+            return;
+        }
         let Some(to) = self.requested.take() else { return };
         let from = self.split;
         if to == from {
+            return;
+        }
+        if to.abs_diff(from) > 3 && self.open >= 0.94 {
+            self.start_chunk(to, false);
             return;
         }
         self.page_changed = true;
         self.split = to;
         self.direction = if to > from { 1 } else { -1 };
         if to.abs_diff(from) > 3 {
-            // A jump of several leaves lands at once (the multi-leaf turn is not modelled).
+            // Not open enough for a chunk to show: it lands at once.
             self.grip = Grip::Idle;
             self.place_window(true);
             self.snap_all();
@@ -540,7 +608,7 @@ impl Book {
             live_curl,
         );
         let n = self.leaf_step();
-        integrate(|u| c.theta(u), PAGE_WIDTH, (self.split as f32 - l.leaf as f32) * n, &mut l.nodes);
+        integrate(|u| c.theta(u), PAGE_WIDTH, (self.split_f() - l.leaf as f32) * n, &mut l.nodes);
         let off = self.stack_offset();
         for v in &mut l.nodes {
             v.y += off;
@@ -553,7 +621,7 @@ impl Book {
 
     /// Shifts the whole stack so it stays centred on the frame's origin whatever the split.
     fn stack_offset(&self) -> f32 {
-        ((self.leaf_count as f32 - 1.0) * 0.5 - self.split as f32) * self.leaf_step()
+        ((self.leaf_count as f32 - 1.0) * 0.5 - self.split_f()) * self.leaf_step()
     }
 
     /// One frame: `dt` seconds since the last (clamped to 0.05), `now_ms` the clock the pointer events
@@ -586,7 +654,17 @@ impl Book {
         }
         self.brake_timer();
         self.apply_request();
+        self.step_chunk(dt);
         self.place_window(false);
+        if let Some(c) = &self.chunk {
+            for l in &mut self.leaves {
+                l.chunked = c.contains(l.leaf);
+            }
+        } else {
+            for l in &mut self.leaves {
+                l.chunked = false;
+            }
+        }
         // Frames longer than 1/60 s run the controller in 60 Hz substeps, so a slow display turns
         // pages at the reference pace (the rules are written per 60 Hz frame).
         let substeps = fdt.ceil().max(1.0);
@@ -630,6 +708,7 @@ impl Book {
         let frame_target = self.frame_target();
         self.frame.step(frame_target, look, dt, fdt);
         self.update_hover();
+        self.update_gather();
         for l in &mut self.leaves {
             l.update_flop(&self.params, fdt, now_ms);
             let pointer_y = self.hover.map_or(0.0, |h| h.ndc.y.clamp(-1.0, 1.0));
@@ -641,6 +720,7 @@ impl Book {
         let reveal_running = self.revealed_at.is_some_and(|t| now_ms - t < f64::from(REVEAL_STAGGER_MS * (WINDOW as f32 - 1.0) + REVEAL_MS));
         self.moving = self.grip != Grip::Idle
             || self.requested.is_some()
+            || self.chunk.is_some()
             || self.look.moving()
             || drop_running
             || reveal_running
@@ -652,6 +732,75 @@ impl Book {
             || self.leaves.iter().any(|l| l.unsettled() || l.brake_start.is_some() || l.easing())
             // The tip fold only spaces out leaves in the air: its slow tail doesn't keep frames coming.
             || (self.tip_fold.iter().any(|t| *t > 1e-4) && self.leaves.iter().any(|l| l.angle > 0.01 && l.angle < PI - 0.01));
+    }
+
+    /// Moves the chunk on; when it lands over, the reading index moves to it and every live leaf
+    /// snaps to its side. Once it has gone, a reading index asked for meanwhile follows.
+    fn step_chunk(&mut self, dt: f32) {
+        let now = self.now;
+        let Some(c) = &mut self.chunk else { return };
+        if c.step(dt, now) {
+            let (to, forward) = (c.to(), c.forward);
+            self.split = to;
+            self.direction = if forward { 1 } else { -1 };
+            self.place_window(true);
+            self.snap_all();
+        }
+        if self.chunk.as_ref().is_some_and(Chunk::finished) {
+            self.chunk = None;
+            if let Some(goal) = self.goal.take() {
+                self.requested = Some(goal);
+            }
+        }
+    }
+
+    /// Hovering a block's fore-edge gathers the leaves from the reading position down to the one
+    /// under the pointer, if that is two or more; leaving the edge for 90 ms lets them down again.
+    fn update_gather(&mut self) {
+        let now = self.now;
+        let edge = self.hover.and_then(|h| h.hit).filter(|h| h.u > 0.8 && h.edge.is_some());
+        let split = self.split;
+        let last = self.leaf_count - 1;
+        let count = |h: &Hit, _: usize| gather_count(h, split, last);
+        match &mut self.chunk {
+            Some(c) if c.phase == Phase::Gather => {
+                let pressed = matches!(self.grip, Grip::Edge { .. });
+                match edge.filter(|h| h.left != c.forward) {
+                    Some(h) => {
+                        self.edge_left_at = None;
+                        // Re-gathers as the pointer moves along the edge (a press re-gathers on its own).
+                        if !pressed {
+                            let n = count(&h, if c.forward { last - split } else { split });
+                            if n >= 2 {
+                                (c.lo, c.hi) = if c.forward { (split, split + n) } else { (split - n, split) };
+                            }
+                        }
+                    }
+                    None if !pressed => {
+                        let since = *self.edge_left_at.get_or_insert(now);
+                        if now - since > 90.0 {
+                            c.release(false);
+                            self.edge_left_at = None;
+                        }
+                    }
+                    None => {}
+                }
+            }
+            Some(_) => {}
+            None => {
+                let Some(h) = edge else { return };
+                let idle = self.grip == Grip::Idle && self.requested.is_none() && !self.leaves.iter().any(LiveLeaf::unsettled);
+                if !idle || self.open < 0.985 || !self.leaves_shown() || now - self.probed_at < 40.0 {
+                    return;
+                }
+                self.probed_at = now;
+                let available = if h.left { split } else { last - split };
+                let n = count(&h, available);
+                if n >= 2 {
+                    self.start_chunk(if h.left { split - n } else { split + n }, true);
+                }
+            }
+        }
     }
 
     /// The leaf controller (one call per frame for all live leaves).
@@ -933,7 +1082,7 @@ impl Book {
         let open2 = self.open * self.open;
         let sweep = p.sweep();
         let n = self.leaf_step();
-        let split = self.split as f32;
+        let split = self.split_f();
         let off = self.stack_offset();
         let thin = self.thin();
         let reveal: [f32; WINDOW] = std::array::from_fn(|i| if i < self.leaves.len() { self.reveal(i) } else { 0.0 });
@@ -973,13 +1122,17 @@ impl Book {
             Blocks::Halves
         };
         let count = self.leaf_count;
-        let (cut, pivot) = match self.blocks_mode {
-            Blocks::Live => ((self.leaves[0].leaf, self.leaves[self.leaves.len() - 1].leaf + 1), self.split),
-            Blocks::Split => ((self.split, self.split), self.split),
-            Blocks::Halves => ((self.half_split(), self.half_split()), self.half_split()),
+        let (mut cut, pivot) = match self.blocks_mode {
+            Blocks::Live => ((self.leaves[0].leaf, self.leaves[self.leaves.len() - 1].leaf + 1), split),
+            Blocks::Split => ((self.split, self.split), split),
+            Blocks::Halves => ((self.half_split(), self.half_split()), self.half_split() as f32),
         };
+        // A chunk in flight is a block of its own: the blocks stop short of it.
+        if let Some(c) = self.chunk.as_ref().filter(|_| self.blocks_mode == Blocks::Live) {
+            cut = (cut.0.min(c.lo), cut.1.max(c.hi));
+        }
         // The curves bend about the stack's level at `pivot`.
-        let pivot_off = ((count as f32 - 1.0) * 0.5 - pivot as f32) * n;
+        let pivot_off = ((count as f32 - 1.0) * 0.5 - pivot) * n;
         for (side, (lo, hi)) in [(0usize, (0, cut.0)), (1, (cut.1, count))] {
             let left = side == 0;
             let c = if self.blocks_mode == Blocks::Halves { self.half_curve(left) } else { self.block_curve(left) };
@@ -988,7 +1141,7 @@ impl Book {
                 // Surface offsets: half a leaf above the top leaf and below the bottom one.
                 let (top_leaf, bottom_leaf) = if left { (hi - 1, lo) } else { (lo, hi - 1) };
                 let dir = if left { -1.0 } else { 1.0 };
-                let at = |leaf: usize| (pivot as f32 - leaf as f32) * n;
+                let at = |leaf: usize| (pivot - leaf as f32) * n;
                 let top = at(top_leaf) + dir * 0.5 * n;
                 let bottom = at(bottom_leaf) - dir * 0.5 * n;
                 for (layer, o) in b.layers.iter_mut().zip([top, 0.5 * (top + bottom), bottom]) {
@@ -999,6 +1152,33 @@ impl Book {
                 }
             }
             self.blocks[side] = b;
+        }
+        // The chunk: one block posed like a single leaf at its angle, lifted at the spine.
+        self.blocks[2] = Block { lo: 0, hi: 0, layers: [[Vec2::ZERO; BLOCK_NODES]; 3] };
+        if let Some(c) = self.chunk.as_ref().filter(|_| self.blocks_mode == Blocks::Live) {
+            let k = smoothstep(0.03, 0.9, c.angle() / PI);
+            let fill = (1.0 - k) * pushed + k * (1.0 - pushed);
+            let live_curl = (-(1.0 - k) * pushed + k * (1.0 - pushed)) * open2;
+            let mut curve = Curve::new(
+                sweep,
+                front_relax(fill, p.page_front_power, 0.0),
+                p.end_reverse,
+                p.reverse_power,
+                thin_ramp(fill, p.thin_ramp_start),
+                thin,
+                live_curl,
+            );
+            curve.lift = c.spine_lift(open2);
+            let mut b = Block { lo: c.lo, hi: c.hi, layers: [[Vec2::ZERO; BLOCK_NODES]; 3] };
+            let top = (split - c.lo as f32) * n + 0.5 * n;
+            let bottom = (split - (c.hi - 1) as f32) * n - 0.5 * n;
+            for (layer, o) in b.layers.iter_mut().zip([top, 0.5 * (top + bottom), bottom]) {
+                integrate(|u| curve.theta(u), PAGE_WIDTH, o, layer);
+                for v in layer.iter_mut() {
+                    v.y += off;
+                }
+            }
+            self.blocks[2] = b;
         }
         // The boards, hinged either side of the stack; the hinge moves in when a side droops far.
         let half = self.stack_half() + BOARD_GAP + 0.5 * BOARD;
@@ -1065,6 +1245,16 @@ impl Book {
         if self.grip != Grip::Idle || !self.leaves_shown() || !self.look.opening() {
             return false;
         }
+        // On a bunch gathered at the edge: a flick or a click turns it over. Another chunk in
+        // flight takes no presses.
+        if let Some(c) = &self.chunk {
+            if c.phase == Phase::Gather && hit.left != c.forward {
+                self.grip = Grip::Edge { last: Vec2::new(x, y), last_t: t, moved: 0.0, vel: 0.0, spent: false };
+                self.moving = true;
+                return true;
+            }
+            return false;
+        }
         let mut braked = false;
         for l in &mut self.leaves {
             if l.angle > 0.25 && l.angle < PI - 0.25 && !l.dragging {
@@ -1086,11 +1276,32 @@ impl Book {
     }
 
     /// The pointer moved while pressed, to `(x, y)` CSS pixels over `hit` (the pointer clamped to the
-    /// page). `width` is the view's width in CSS pixels: dragging `half_turn_width` of it turns a
-    /// leaf halfway.
-    pub fn pointer_move(&mut self, x: f32, y: f32, hit: Hit, width: f32) {
+    /// page), at `t` ms. `width` is the view's width in CSS pixels: dragging `half_turn_width` of it
+    /// turns a leaf halfway.
+    pub fn pointer_move(&mut self, x: f32, y: f32, hit: Hit, width: f32, t: f64) {
         match self.grip {
             Grip::Idle => {}
+            Grip::Edge { last, last_t, moved, vel, spent } => {
+                let p = Vec2::new(x, y);
+                let dist = (p - last).length();
+                let vel = 0.6 * vel + 0.4 * dist / ((t - last_t) as f32).max(4.0);
+                let moved = moved + dist;
+                let mut spent = spent;
+                if let Some(c) = self.chunk.as_mut().filter(|c| c.phase == Phase::Gather) {
+                    if moved >= 5.0 && vel > 0.7 {
+                        // Flicked through.
+                        c.release(true);
+                        spent = true;
+                    } else if vel < 0.35 && dist <= 12.0 && hit.edge.is_some() {
+                        // Slow: gather again where the pointer is now.
+                        let n = gather_count(&hit, self.split, self.leaf_count - 1);
+                        if n >= 2 {
+                            (c.lo, c.hi) = if c.forward { (self.split, self.split + n) } else { (self.split - n, self.split) };
+                        }
+                    }
+                }
+                self.grip = Grip::Edge { last: p, last_t: t, moved, vel, spent };
+            }
             Grip::Brake { x0, y0, t0, left, max_move } => {
                 let moved = Vec2::new(x - x0, y - y0).length().max(max_move);
                 self.grip = Grip::Brake { x0, y0, t0, left, max_move: moved };
@@ -1102,7 +1313,7 @@ impl Book {
                             }
                         }
                         self.lock(i, hit, x0, y0);
-                        self.pointer_move(x, y, hit, width);
+                        self.pointer_move(x, y, hit, width, t);
                     }
                 }
             }
@@ -1126,6 +1337,14 @@ impl Book {
         self.moving = true;
         match grip {
             Grip::Idle => {}
+            Grip::Edge { spent, .. } => {
+                if let Some(c) = &mut self.chunk {
+                    if !spent {
+                        c.release(!cancel);
+                    }
+                }
+                self.cooldown_until = t + 250.0;
+            }
             Grip::Brake { t0, left, max_move, .. } => {
                 for l in &mut self.leaves {
                     if l.brake_start.is_some() {
@@ -1182,9 +1401,20 @@ impl Book {
                 }
             }
             let l = &self.leaves[i];
-            let hit = Hit { left, u: l.grab_u, v: l.grab_v };
+            let hit = Hit { left, u: l.grab_u, v: l.grab_v, edge: None };
             self.lock(i, hit, x0, y0);
         }
+    }
+}
+
+/// How many leaves a pointer on a fore-edge gathers: from the reading position to the leaf under it
+/// (never past the last leaf).
+fn gather_count(h: &Hit, split: usize, last: usize) -> usize {
+    let Some(leaf) = h.edge else { return 0 };
+    if h.left {
+        split.saturating_sub(leaf.min(split))
+    } else {
+        (leaf.min(last - 1) + 1).saturating_sub(split)
     }
 }
 

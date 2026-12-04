@@ -126,6 +126,12 @@ impl BookView {
         }
     }
 
+    /// Goes to reading index `page` (more than three leaves away, they turn over together). Returns
+    /// whether the page changes.
+    pub fn go_to(&mut self, page: u32) -> bool {
+        self.stage.go_to(page as usize)
+    }
+
     /// Opens (`true`) or closes the book.
     pub fn set_open(&mut self, open: bool) {
         self.stage.set_open(open);

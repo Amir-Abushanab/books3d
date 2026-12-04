@@ -514,8 +514,8 @@ fn vs_leaf_shadow(@location(0) a: vec4<f32>) -> @builtin(position) vec4<f32> {
 }
 
 // The blocks' page faces: positions from the CPU (page frame), the same page shading.
-// a0: position; a1: normal, bleed scale; a2: plane uv (x from the spine); a3: front id, back id,
-// flip, turn progress.
+// a0: position; a1: normal, bleed scale; a2: plane uv (x from the spine), depth-bias factor and
+// units; a3: front id, back id, flip, turn progress.
 @vertex
 fn vs_page_face(@location(0) a0: vec4<f32>, @location(1) a1: vec4<f32>, @location(2) a2: vec4<f32>, @location(3) a3: vec4<f32>) -> PageOut {
     let world = (g.model * vec4<f32>(a0.xyz, 1.0)).xyz;
@@ -525,7 +525,8 @@ fn vs_page_face(@location(0) a0: vec4<f32>, @location(1) a1: vec4<f32>, @locatio
     out.normal = normalize((g.rot * vec4<f32>(a1.xyz, 0.0)).xyz);
     out.uv = vec2<f32>(mix(a2.x, 1.0 - a2.x, a3.z), 1.0 - a2.y);
     out.page = a3;
-    out.misc = vec4<f32>(a1.w, 1.0, 4.0, 0.0);
+    // Polygon offset: the factor and units travel with the vertex.
+    out.misc = vec4<f32>(a1.w, a2.z, a2.w, 0.0);
     return out;
 }
 

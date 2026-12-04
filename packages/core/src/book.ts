@@ -31,6 +31,8 @@ export interface Book {
   flip(dir: 1 | -1): boolean;
   next(): boolean;
   prev(): boolean;
+  /** Goes to a page (leaves on the left): more than three leaves away, they turn over together. Returns whether it changes. */
+  goTo(page: number): boolean;
   setParams(p: Partial<Params>): void;
   setDesign(d: Partial<Design>): void;
   destroy(): void;
@@ -204,6 +206,11 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
       e.preventDefault();
       return;
     }
+    if (isOpen && (e.key === "Home" || e.key === "End")) {
+      book.goTo(e.key === "Home" ? 0 : design.leaves - 1);
+      e.preventDefault();
+      return;
+    }
     const dir = e.key === "ArrowRight" || e.key === "PageDown" ? 1 : e.key === "ArrowLeft" || e.key === "PageUp" ? -1 : 0;
     if (dir && book.flip(dir)) e.preventDefault();
   };
@@ -250,6 +257,11 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     },
     next: () => book.flip(1),
     prev: () => book.flip(-1),
+    goTo(p) {
+      const ok = view.go_to(Math.max(0, Math.round(p)));
+      wake();
+      return ok;
+    },
     setParams(p) {
       params = { ...params, ...p };
       view.set_params(paramsArray(params));

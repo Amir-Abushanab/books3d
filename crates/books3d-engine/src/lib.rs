@@ -11,7 +11,7 @@ mod gpu;
 mod mesh;
 mod textures;
 
-use books3d_sim::{Book, Hit, Hover, Params, Spin, BOARD, BOARD_GAP, BOARD_OVERHANG, COVER_NODES, NODES, PAGE_HEIGHT, PAGE_WIDTH};
+use books3d_sim::{Book, Hit, Hover, Params, Spin, BLOCK_NODES, BOARD, BOARD_GAP, BOARD_OVERHANG, COVER_NODES, NODES, PAGE_HEIGHT, PAGE_WIDTH};
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4Swizzles};
 pub use gpu::Renderer;
 use std::f32::consts::PI;
@@ -460,7 +460,41 @@ impl Stage {
         let left = p.x < spine;
         let edge = if left { along(pts[2], pts[3]) } else { along(pts[4], pts[5]) };
         let u = ((p.x - spine).abs() / (edge - spine).abs().max(1.0)).min(1.0);
-        Some(Hit { left, u, v: v.clamp(0.0, 1.0) })
+        let edge = if clamp { None } else { self.edge_leaf(at, left) };
+        Some(Hit { left, u, v: v.clamp(0.0, 1.0), edge })
+    }
+
+    /// The leaf under `at` on the fore-edge of the block on that side (or of a bunch gathered there),
+    /// with a few pixels' grace outward: the edge is a thin band seen at a slant.
+    fn edge_leaf(&self, at: Vec2, left: bool) -> Option<usize> {
+        let h = 0.5 * PAGE_HEIGHT;
+        let k = BLOCK_NODES - 1;
+        let chunk_side = self.book.chunk().is_some_and(|c| c.forward != left);
+        for side in [2, usize::from(!left)] {
+            let b = self.book.block(side);
+            if b.hi <= b.lo || (side == 2 && !chunk_side) {
+                continue;
+            }
+            let (top, bottom) = (b.layers[0][k], b.layers[2][k]);
+            let a = self.screen(Vec3::new(top.x, h, top.y));
+            let across = self.screen(Vec3::new(bottom.x, h, bottom.y)) - a;
+            let down = self.screen(Vec3::new(top.x, -h, top.y)) - a;
+            let det = across.perp_dot(down);
+            if det.abs() < 1e-3 {
+                continue;
+            }
+            let d = at - a;
+            let (s, t) = (d.perp_dot(down) / det, across.perp_dot(d) / det);
+            let grace = 6.0 / across.length().max(1.0);
+            if (0.0..=1.0).contains(&t) && s >= -grace && s <= 1.0 + grace {
+                let f = s.clamp(0.0, 1.0);
+                let n = (b.hi - b.lo) as f32;
+                let i = ((f * n) as usize).min(b.hi - b.lo - 1);
+                // The surface toward the reading position is the left block's last leaf, or the first.
+                return Some(if side == 0 { b.hi - 1 - i } else { b.lo + i });
+            }
+        }
+        None
     }
 
     fn ndc(&self, at: Vec2) -> Vec2 {
@@ -508,7 +542,7 @@ impl Stage {
         }
         if self.book.is_held() {
             if let Some(hit) = self.hit(at, true) {
-                self.book.pointer_move(x, y, hit, self.css.x);
+                self.book.pointer_move(x, y, hit, self.css.x, t * 1000.0);
             }
         } else {
             let ndc = self.ndc(at);
@@ -546,6 +580,12 @@ impl Stage {
     /// Turns a page: `dir` > 0 forward, < 0 back. Returns whether one turns.
     pub fn flip(&mut self, dir: i32) -> bool {
         self.book.flip(dir)
+    }
+
+    /// Goes to reading index `page`: more than three leaves away, they turn over together. A
+    /// closed book just moves its place. Returns whether the page changes.
+    pub fn go_to(&mut self, page: usize) -> bool {
+        self.book.go_to(page)
     }
 
     /// Runs the book to `t` (seconds). Returns whether the host should keep drawing frames.

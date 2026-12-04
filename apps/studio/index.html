@@ -12,6 +12,7 @@
       .nav { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; }
       .nav button { font: inherit; color: inherit; padding: 6px 14px; border-radius: 999px; border: 1px solid #8884; background: #8881; cursor: pointer; }
       .nav output { min-width: 7ch; text-align: center; opacity: 0.7; }
+      .nav input { font: inherit; color: inherit; width: 7ch; padding: 5px 8px; border-radius: 999px; border: 1px solid #8884; background: #8881; }
       .closed .nav .turn { visibility: hidden; }
     </style>
   </head>
@@ -21,6 +22,7 @@
       <button id="prev" class="turn" aria-label="Previous page">‹</button>
       <output id="page" class="turn"></output>
       <button id="next" class="turn" aria-label="Next page">›</button>
+      <input id="goto" class="turn" type="number" min="0" max="600" placeholder="go to" aria-label="Go to page" />
       <button id="toggle">Close</button>
     </div>
     <script type="module" src="/src/main.ts"></script>

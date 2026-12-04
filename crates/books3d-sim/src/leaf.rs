@@ -78,6 +78,8 @@ pub struct LiveLeaf {
     pub(crate) cursor_lift: f32,
     pub(crate) cursor_lift_offset: f32,
     pub(crate) hide_frames: u32,
+    /// Inside a chunk turning over: the chunk draws it.
+    pub(crate) chunked: bool,
     curl: Curl,
     pub curl_uniforms: CurlUniforms,
     /// The posed chain in the page frame (stack offset included).
@@ -106,6 +108,7 @@ impl LiveLeaf {
             cursor_lift: 0.0,
             cursor_lift_offset: 0.0,
             hide_frames: 0,
+            chunked: false,
             curl: Curl::default(),
             curl_uniforms: CurlUniforms::default(),
             nodes: [Vec2::ZERO; NODES],
@@ -122,7 +125,7 @@ impl LiveLeaf {
 
     /// Whether the leaf is drawn this frame.
     pub fn visible(&self) -> bool {
-        self.hide_frames == 0
+        self.hide_frames == 0 && !self.chunked
     }
 
     /// Moving: off its snap, or gliding free.
