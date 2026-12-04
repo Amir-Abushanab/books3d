@@ -161,6 +161,12 @@ const redesign = () => {
 };
 look.addBinding(design, "dark").on("change", redesign);
 look.addBinding(design, "open", { label: "starts open" }).on("change", redesign);
+look.addBinding(design, "zine").on("change", () => {
+  // A zine is a thin booklet of a few leaves.
+  if (design.zine) Object.assign(design, { leaves: Math.min(design.leaves, 16), thickness: 0.4, page: Math.min(design.page, 2) });
+  redesign();
+  pane.refresh();
+});
 look.addBinding(design, "leaves", { min: 4, max: 400, step: 1 }).on("change", redesign);
 look.addBinding(design, "thickness", { min: 0.5, max: 6 }).on("change", redesign);
 look.addBinding(design, "cover").on("change", redesign);

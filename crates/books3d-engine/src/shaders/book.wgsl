@@ -318,6 +318,14 @@ fn text_line(p: vec2<f32>, seed: f32, x0: f32, x1: f32, y: f32, xh: f32, cw: f32
 
 fn page_art(bi: u32, id: f32, uv: vec2<f32>, fw: f32, blur: f32) -> vec3<f32> {
     let b = books[bi];
+    if (id < -1.5) {
+        // A zine's paper cover: its colour, a title and a rule printed in the accent.
+        let w = max(fw, blur) * 0.7 / PAGE_W + 1e-4;
+        var t = box_cov(uv, vec2<f32>(0.16, 0.72), vec2<f32>(0.84, 0.8), w);
+        t = max(t, box_cov(uv, vec2<f32>(0.16, 0.66), vec2<f32>(0.6, 0.68), w));
+        t = max(t, box_cov(uv, vec2<f32>(0.16, 0.12), vec2<f32>(0.4, 0.135), w));
+        return mix(b.cover.rgb, b.accent.rgb, t);
+    }
     if (id < 0.0) {
         // An endpaper leaf: plain coloured stock with a faint mottle.
         let m = value_noise(uv * vec2<f32>(60.0, 90.0));
@@ -382,6 +390,11 @@ fn page_art(bi: u32, id: f32, uv: vec2<f32>, fw: f32, blur: f32) -> vec3<f32> {
         }
     }
     return mix(b.paper.rgb, b.ink.rgb, saturate(ink));
+}
+
+// Page art is decoded from sRGB before lighting, unless the book takes its paper raw (a zine).
+fn paper_colour(raw: bool, c: vec3<f32>) -> vec3<f32> {
+    return select(srgb_to_linear(c), c, raw);
 }
 
 fn value_noise(p: vec2<f32>) -> f32 {
@@ -587,16 +600,17 @@ fn fs_page(in: PageOut) -> FragDepthOut {
     let p = in.page.w;
     let bi = u32(in.misc.w);
     let bleed_scale = in.misc.x * books[bi].look.y;
-    var albedo = srgb_to_linear(page_art(bi, in.page.x, page_uv, fw, 0.0));
+    let raw = books[bi].look.z > 0.5;
+    var albedo = paper_colour(raw, page_art(bi, in.page.x, page_uv, fw, 0.0));
     if (bleed_scale > 0.0) {
         let edge_fade = 1.0 - saturate((p - 0.85) / 0.15);
         let outer = mix(0.1, 0.3, saturate(p / 0.5)) * edge_fade * saturate(50.0 * p);
         let inner = saturate(p / 0.5) * 0.3 * (1.0 - saturate((p - 0.5) / 0.2)) * edge_fade;
         let bleed = mix(inner, outer, page_uv.x) * bleed_scale;
         let back_uv = vec2<f32>(1.0 - page_uv.x, page_uv.y);
-        let back = srgb_to_linear(page_art(bi, in.page.y, back_uv, fw, fw * 2.0));
+        let back = paper_colour(raw, page_art(bi, in.page.y, back_uv, fw, fw * 2.0));
         albedo = mix(albedo, 0.5 * back + 0.5 * albedo, bleed);
-        let ghost = srgb_to_linear(page_art(bi, in.page.y, back_uv, fw, fw * 6.0 + 0.08));
+        let ghost = paper_colour(raw, page_art(bi, in.page.y, back_uv, fw, fw * 6.0 + 0.08));
         albedo = mix(albedo, ghost, (0.0672 + 0.126 * sin(PI * p)) * bleed_scale * 0.6);
     }
 

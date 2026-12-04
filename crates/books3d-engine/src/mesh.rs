@@ -41,9 +41,13 @@ fn quad(out: &mut Vec<Vertex>, a: Vertex, b: Vertex, c: Vertex, d: Vertex) {
     out.extend_from_slice(&[a, b, c, b, d, c]);
 }
 
-/// The page shown by a leaf's face: -1 for the endpapers (the first and last leaf).
-pub(crate) fn page_id(leaf: usize, leaves: usize, front: bool) -> f32 {
+/// The page shown by a leaf's face: −1 for the endpapers (the first and last leaf). A zine's first
+/// and last leaves are its covers: −2 outside, blank inside.
+pub(crate) fn page_id(leaf: usize, leaves: usize, front: bool, zine: bool) -> f32 {
     if leaf == 0 || leaf + 1 >= leaves {
+        if zine {
+            return if (leaf == 0) == front { -2.0 } else { 2.0 };
+        }
         return -1.0;
     }
     (2 * leaf + if front { 1 } else { 2 }) as f32
@@ -55,6 +59,7 @@ pub(crate) fn page_id(leaf: usize, leaves: usize, front: bool) -> f32 {
 pub(crate) fn block_faces(book: &Book, out: &mut Vec<Vertex>) {
     let h = PAGE_HEIGHT;
     let leaves = book.leaf_count();
+    let zine = book.is_zine();
     for side in 0..3 {
         let depth = if side == 2 { [-1.5, -160.0] } else { [1.0, 4.0] };
         let b = book.block(side);
@@ -67,7 +72,7 @@ pub(crate) fn block_faces(book: &Book, out: &mut Vec<Vertex>) {
         for (layer, back) in [(0usize, left), (2, !left)] {
             let prof = &b.layers[layer];
             let leaf = if back { b.hi - 1 } else { b.lo };
-            let (shown, under) = (page_id(leaf, leaves, !back), page_id(leaf, leaves, back));
+            let (shown, under) = (page_id(leaf, leaves, !back, zine), page_id(leaf, leaves, back, zine));
             let bleed = if shown < 0.0 { 0.0 } else { 1.0 };
             let page = [shown, under, if back { 1.0 } else { 0.0 }, 0.0];
             let s = if back { -1.0 } else { 1.0 };
@@ -189,6 +194,10 @@ fn slab(out: &mut Vec<Vertex>, inner: &[Vec2], outer: &[Vec2], hc: f32, kinds: [
 /// cloth, 4 the back board's, 5 the spine's; 1 the endpaper inside, 2 edges, 3 the spine's inside),
 /// and the endpapers' hinge strips that bridge each board to the block in the gutter.
 pub(crate) fn boards(book: &Book, out: &mut Vec<Vertex>) {
+    // A zine has no boards: its covers are its first and last leaves.
+    if book.is_zine() {
+        return;
+    }
     let hc = PAGE_HEIGHT + 2.0 * BOARD_SQUARE;
     for (side, cloth) in [(0usize, 0.0), (1, 4.0)] {
         let c = book.cover(side);

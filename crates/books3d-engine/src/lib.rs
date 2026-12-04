@@ -27,6 +27,8 @@ pub struct Design {
     pub page: usize,
     /// Whether it starts open (otherwise closed, showing its front board).
     pub open: bool,
+    /// A zine: a stapled booklet of at most 32 leaves, every leaf live, paper covers, no boards.
+    pub zine: bool,
     /// The book's thickness, in the reference book's units (3.374 is the reference).
     pub thickness: f32,
     /// The dark theme's lights.
@@ -41,20 +43,23 @@ pub struct Design {
 
 impl Design {
     /// The fields in a fixed order, for hosts that pass numbers: leaves, page, thickness, dark (0 or
-    /// 1), then the cover, paper, ink, endpaper and accent colours (sRGB, 0…1), then open (0 or 1).
-    /// `@books3d/core` writes the same.
-    pub const FIELDS: usize = 20;
+    /// 1), then the cover, paper, ink, endpaper and accent colours (sRGB, 0…1), then open and zine
+    /// (0 or 1). `@books3d/core` writes the same.
+    pub const FIELDS: usize = 21;
 
     /// Reads that layout; missing or non-finite values keep the defaults.
     pub fn from_slice(v: &[f32]) -> Self {
         let d = Self::default();
         let at = |i: usize, or: f32| v.get(i).copied().filter(|x| x.is_finite()).unwrap_or(or);
         let rgb = |i: usize, or: [f32; 3]| [at(i, or[0]).clamp(0.0, 1.0), at(i + 1, or[1]).clamp(0.0, 1.0), at(i + 2, or[2]).clamp(0.0, 1.0)];
-        let leaves = at(0, d.leaves as f32).round().clamp(4.0, 600.0) as usize;
+        let zine = at(20, 0.0) > 0.5;
+        let most = if zine { books3d_sim::ZINE_MAX } else { 600 } as f32;
+        let leaves = at(0, d.leaves as f32).round().clamp(4.0, most) as usize;
         Self {
             leaves,
             page: (at(1, d.page as f32).round().max(0.0) as usize).min(leaves - 1),
             open: at(19, 1.0) > 0.5,
+            zine,
             thickness: at(2, d.thickness).clamp(0.3, 8.0),
             dark: at(3, 0.0) > 0.5,
             cover: rgb(4, d.cover),
@@ -73,6 +78,7 @@ impl Default for Design {
             leaves: 120,
             page: 1,
             open: true,
+            zine: false,
             thickness: 2.6,
             dark: false,
             cover: hex(0x2b_3352),
@@ -423,6 +429,7 @@ impl Stage {
     /// A book for `design`, open at `page` (or closed), landing there at once.
     fn make_book(design: &Design, page: usize, params: Params, reduced: bool) -> Book {
         let mut book = Book::new(design.leaves, page.min(design.leaves - 1), design.thickness / books3d_sim::MODEL_THICKNESS, params);
+        book.set_zine(design.zine);
         if !design.open {
             book.set_instant(true);
             book.set_open(false);
@@ -1189,8 +1196,8 @@ impl Stage {
             if l.angle > 0.0 && l.angle < PI {
                 d -= if c == 0.0 { 24.0 } else { 6.0 } * l.angle.cos().abs();
             }
-            let front = mesh::page_id(l.leaf, leaves, true);
-            let back = mesh::page_id(l.leaf, leaves, false);
+            let front = mesh::page_id(l.leaf, leaves, true, book.is_zine());
+            let back = mesh::page_id(l.leaf, leaves, false, book.is_zine());
             let cu = l.curl_uniforms;
             out.push(gpu::LeafSlot {
                 nodes,
@@ -1228,7 +1235,8 @@ impl Stage {
                 cover: rgb(s.design.cover),
                 endpaper: rgb(s.design.endpaper),
                 accent: rgb(s.design.accent),
-                look: [1.0, 1.0, 0.0, 0.0],
+                // A zine's pages take their colour raw.
+                look: [1.0, 1.0, if s.design.zine { 1.0 } else { 0.0 }, 0.0],
             })
             .collect();
         // The books at rest: their meshes, built once, go up only when the set changes.

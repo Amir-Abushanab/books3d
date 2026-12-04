@@ -1036,3 +1036,93 @@ fn reading_on_a_phone_pushes_from_the_page_in_view() {
     r.seconds(2.0);
     assert!(r.book.pushed() < rest);
 }
+
+/// A zine of `leaves`, open at `split`.
+fn zine(leaves: usize, split: usize) -> Run {
+    let mut r = Run::new(leaves, split, 60.0);
+    r.book.set_zine(true);
+    r.frames(2);
+    r
+}
+
+#[test]
+fn a_zine_keeps_every_leaf_live_with_its_own_paper() {
+    let mut r = zine(12, 3);
+    assert!(r.book.is_zine());
+    assert_eq!(r.book.live().len(), 12);
+    assert_eq!(r.book.block(0).hi - r.book.block(0).lo + r.book.block(1).hi - r.book.block(1).lo, 0);
+    assert_eq!((r.book.params.stiffness, r.book.params.damping), (1.111_683, 0.4));
+    // Its spread lies level: the right-hand leaves end flat in the world, the left ones over on the left.
+    r.settle(5.0);
+    for l in r.book.live() {
+        let end = l.nodes[NODES - 1] - l.nodes[NODES - 2];
+        let world = end.y.atan2(end.x) + r.book.frame_yaw();
+        let flat = if l.leaf < 3 { PI } else { 0.0 };
+        assert!((world - flat).abs() < 0.2, "leaf {} at {world}", l.leaf);
+    }
+    // No push from the cursor.
+    let before = r.book.pushed();
+    r.book.set_hover(Some(Hover { ndc: Vec2::new(0.95, 0.0), hit: None }));
+    r.seconds(1.0);
+    assert_eq!(r.book.pushed(), before);
+    // Turning works as in a book, a little stiffer.
+    assert!(r.book.flip(1));
+    r.settle(5.0);
+    assert_eq!(r.book.split(), 4);
+}
+
+#[test]
+fn a_zine_opens_fanned_and_collapses_in_two_seconds() {
+    let mut r = zine(10, 0);
+    r.book.set_instant(true);
+    r.book.set_open(false);
+    r.book.set_instant(false);
+    r.frames(2);
+    r.book.set_open(true);
+    let mut t = 0.0;
+    let mut fanned = 0.0f32;
+    while t < 5.0 {
+        r.frame();
+        t += 1.0 / 60.0;
+        // While it fans the back leaves stand up off the right-hand stack.
+        let top = r.book.live()[0].nodes[NODES - 1].y - r.book.live()[0].nodes[0].y;
+        fanned = fanned.max(top);
+        if !r.book.moving() {
+            break;
+        }
+    }
+    assert!(fanned > 3.0, "{fanned}");
+    // Revealed after the boards' half (0.69 s) and a quarter of the pages; collapsed 2 s later.
+    assert!(t < 3.4, "{t}");
+}
+
+#[test]
+fn tapping_a_zines_cover_closes_it() {
+    let mut r = zine(10, 0);
+    r.settle(5.0);
+    let cover = Hit { left: false, u: 0.5, v: 0.5, edge: None };
+    assert!(r.book.pointer_down(900.0, 480.0, Some(cover), r.now));
+    r.frame();
+    r.book.pointer_up(r.now, false);
+    r.settle(5.0);
+    assert!(!r.book.is_open());
+    assert_eq!(r.book.split(), 0);
+}
+
+#[test]
+fn tapping_a_zines_cover_while_it_settles_still_closes_it() {
+    let mut r = zine(12, 0);
+    r.settle(5.0);
+    r.book.flip(1);
+    r.seconds(1.8);
+    r.book.flip(-1);
+    r.seconds(1.6);
+    // The cover is still coming down: the press brakes it, and the tap closes the zine all the same.
+    let cover = Hit { left: false, u: 0.9, v: 0.5, edge: None };
+    assert!(r.book.pointer_down(900.0, 480.0, Some(cover), r.now));
+    r.frame();
+    r.book.pointer_up(r.now, false);
+    r.settle(5.0);
+    assert!(!r.book.is_open());
+    assert_eq!(r.book.split(), 0);
+}

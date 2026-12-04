@@ -176,6 +176,8 @@ export interface Design {
   page: number;
   /** Whether it starts open; closed, it shows its front board, and a click opens it. */
   open: boolean;
+  /** A zine: a stapled booklet of at most 32 leaves with paper covers, every leaf live, stiffer paper that bends half as far; tapping a cover closes it. */
+  zine: boolean;
   /** The book's thickness in the reference book's units (3.374 is the reference). */
   thickness: number;
   /** Dark theme lights (the page behind the canvas should be dark too). */
@@ -193,6 +195,7 @@ export const DEFAULT_DESIGN: Design = {
   leaves: 120,
   page: 1,
   open: true,
+  zine: false,
   thickness: 2.6,
   dark: false,
   cover: "#2b3352",
@@ -228,5 +231,6 @@ export function designArray(d: Partial<Design>): Float32Array {
     ...rgb(full.endpaper),
     ...rgb(full.accent),
     full.open ? 1 : 0,
+    full.zine ? 1 : 0,
   ]);
 }

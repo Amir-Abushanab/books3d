@@ -1,7 +1,7 @@
 //! Renders the open book to a PNG without a window:
 //!
 //! ```sh
-//! cargo run -p books3d-engine --example still -- out.png [rest|drag|turn|jump|closed|opening|closing|peek|spin|shelf] [seconds] [dark] [page=N]
+//! cargo run -p books3d-engine --example still -- out.png [rest|drag|turn|jump|closed|opening|closing|peek|spin|shelf] [seconds] [dark] [page=N] [zine]
 //! ```
 //!
 //! `rest`: the pointer resting over the right page. `drag`: the pointer pressed on the right page and
@@ -29,7 +29,13 @@ fn main() {
     // `page=N` opens the book at leaf N.
     let page = args.iter().find_map(|a| a.strip_prefix("page=")).and_then(|n| n.parse().ok()).unwrap_or(1);
     let closed = matches!(mode, "closed" | "opening" | "peek" | "spin");
-    let design = Design { dark, page, open: !closed, ..Design::default() };
+    // `zine`: a twelve-leaf zine instead of the book.
+    let zine = args.iter().any(|a| a == "zine");
+    let design = if zine {
+        Design { dark, page, open: !closed, zine, leaves: 12, thickness: 0.35, ..Design::default() }
+    } else {
+        Design { dark, page, open: !closed, ..Design::default() }
+    };
     // `shelf`: nine books in a row, the fifth in hand; `seconds` after a step along it.
     let mut stage = if mode == "shelf" {
         let hex = |h: u32| [((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0];

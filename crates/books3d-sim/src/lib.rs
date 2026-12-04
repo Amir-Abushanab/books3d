@@ -41,8 +41,15 @@ pub use shelf::{hint_offset, step_cost, Row, DRAG_STEP, STEP_MIN_MS, SWIPE_STEP,
 pub use spin::{shortest, Spin, DRAG_SLOP};
 use std::f32::consts::{FRAC_PI_2, PI};
 
-/// Live leaves at most.
+/// Live leaves at most (a zine has every leaf live, up to `ZINE_MAX`).
 pub const WINDOW: usize = 6;
+/// The most leaves a zine has.
+pub const ZINE_MAX: usize = 32;
+/// A zine's paper: stiffer, more damped, bending half as far, its leaves rolled 45° as they turn.
+const ZINE_STIFFNESS: f32 = 1.111_683;
+const ZINE_DAMPING: f32 = 0.4;
+const ZINE_BEND: f32 = 0.5;
+const ZINE_ROLL: f32 = 45.0 * PI / 180.0;
 /// Turned leaves kept live behind the reading position.
 const LOOK_BEHIND: usize = 2;
 /// A page's size in scene units.
@@ -154,8 +161,10 @@ pub struct Book {
     last_dragged: Option<usize>,
     fired: bool,
     drop_start: Option<f64>,
-    drop_scale: [f32; WINDOW],
-    tip_fold: [f32; WINDOW],
+    drop_scale: Vec<f32>,
+    tip_fold: Vec<f32>,
+    /// A zine: a stapled booklet, every leaf live, no boards (its first and last leaves are covers).
+    zine: bool,
     /// The open/close timeline, and its page progress this frame (1: open).
     look: Look,
     open: f32,
@@ -217,8 +226,9 @@ impl Book {
             last_dragged: None,
             fired: false,
             drop_start: None,
-            drop_scale: [0.0; WINDOW],
-            tip_fold: [0.0; WINDOW],
+            drop_scale: vec![0.0; WINDOW],
+            tip_fold: vec![0.0; WINDOW],
+            zine: false,
             look: Look::new(true),
             open: 1.0,
             prev_open: 1.0,
@@ -251,7 +261,7 @@ impl Book {
             covers: [empty_cover.clone(), empty_cover],
             moving: false,
         };
-        let w = WINDOW.min(leaf_count);
+        let w = book.window();
         let first = book.window_first();
         book.leaves = (first..first + w).map(|leaf| LiveLeaf::new(leaf, if leaf < split { PI } else { 0.0 })).collect();
         book.eased = book.reading_target();
@@ -343,8 +353,22 @@ impl Book {
         clamp01(self.pushed()) * self.look.cover
     }
 
-    /// The boards' root angles from the timeline, the peek and the flaps.
+    /// A zine's leaves at rest, open: the angles their ends lie at on the left and the right, in the
+    /// page frame (rolled 45°, bent half as far as a book's).
+    fn zine_ends(&self) -> [f32; 2] {
+        let o2 = self.open * self.open;
+        let s = self.params.sweep() * (1.0 - self.params.end_reverse) * ZINE_BEND;
+        let pushed = self.pushed();
+        [o2 * (ZINE_ROLL + s * (1.0 - pushed)), -o2 * (ZINE_ROLL + s * pushed)]
+    }
+
+    /// The boards' root angles from the timeline, the peek and the flaps. A zine has none to draw;
+    /// its stand-ins follow its outer leaves (they bound the spread for picking).
     fn board_targets(&self) -> [f32; 2] {
+        if self.zine {
+            let [l, r] = self.zine_ends();
+            return [l.max(0.0) / CHAIN_GAIN, (-r).max(0.0) / CHAIN_GAIN];
+        }
         let n = self.board_reading();
         let front = self.flaps[0].max(self.look.cover * OPEN_ROOT * (2.0 - 2.0 * n)) + self.peek;
         let back = self.flaps[1].max(2.0 * n * OPEN_ROOT);
@@ -360,6 +384,10 @@ impl Book {
     }
 
     fn frame_target(&self) -> f32 {
+        if self.zine {
+            // A zine's spread lies level: the frame turns its right-hand leaves flat.
+            return -self.zine_ends()[1];
+        }
         BlockSpring::target(2.0 * self.board_reading() * OPEN_ROOT, self.look.cover)
     }
 
@@ -494,8 +522,37 @@ impl Book {
         self.split_f() / (self.leaf_count - 1) as f32
     }
 
+    /// How many leaves are live.
+    fn window(&self) -> usize {
+        if self.zine {
+            self.leaf_count
+        } else {
+            WINDOW.min(self.leaf_count)
+        }
+    }
+
+    /// Makes this a zine (at most 32 leaves): every leaf live, its own paper, no boards.
+    pub fn set_zine(&mut self, on: bool) {
+        if on == self.zine || self.leaf_count > ZINE_MAX {
+            return;
+        }
+        self.zine = on;
+        let w = self.window();
+        self.drop_scale = vec![0.0; w];
+        self.tip_fold = vec![0.0; w];
+        let first = self.window_first();
+        let split = self.split;
+        self.leaves = (first..first + w).map(|leaf| LiveLeaf::new(leaf, if leaf < split { PI } else { 0.0 })).collect();
+        self.settle_springs();
+        self.pose();
+    }
+
+    pub fn is_zine(&self) -> bool {
+        self.zine
+    }
+
     fn window_first(&self) -> usize {
-        let w = WINDOW.min(self.leaf_count) as isize;
+        let w = self.window() as isize;
         let max_first = self.leaf_count as isize - w;
         let s = self.split as isize;
         let first = if self.direction >= 0 { s - LOOK_BEHIND as isize } else { s - (w - 1) + LOOK_BEHIND as isize };
@@ -638,6 +695,10 @@ impl Book {
         let dt = raw.min(0.05) * self.params.time_scale;
         let fdt = 60.0 * dt;
         self.now = now_ms;
+        if self.zine {
+            self.params.stiffness = ZINE_STIFFNESS;
+            self.params.damping = ZINE_DAMPING;
+        }
         // The timeline runs on the wall clock.
         self.look.step(raw * 1000.0 * self.params.time_scale);
         self.prev_open = self.open;
@@ -686,7 +747,7 @@ impl Book {
         }
         // Closed (and not turning a chunk): every leaf sits on its target.
         if self.open <= 0.01 {
-            self.tip_fold = [0.0; WINDOW];
+            self.tip_fold.iter_mut().for_each(|t| *t = 0.0);
             for l in &mut self.leaves {
                 if let Some(s) = l.snap {
                     if (l.angle - s).abs() > 0.01 || l.omega.abs() > 0.001 {
@@ -723,8 +784,10 @@ impl Book {
         }
         self.update_cursor_lift(raw.min(0.25));
         self.pose();
-        let drop_running = self.drop_start.is_some_and(|t| now_ms - t < (50.0 * WINDOW as f64 + 450.0));
-        let reveal_running = self.revealed_at.is_some_and(|t| now_ms - t < f64::from(REVEAL_STAGGER_MS * (WINDOW as f32 - 1.0) + REVEAL_MS));
+        let w = self.leaves.len();
+        let drop_running = self.drop_start.is_some_and(|t| now_ms - t < (50.0 * w as f64 + 450.0));
+        let reveal_ms = if self.zine { 2000.0 } else { REVEAL_STAGGER_MS * (w as f32 - 1.0) + REVEAL_MS };
+        let reveal_running = self.revealed_at.is_some_and(|t| now_ms - t < f64::from(reveal_ms));
         self.moving = self.grip != Grip::Idle
             || self.requested.is_some()
             || self.chunk.is_some()
@@ -839,7 +902,7 @@ impl Book {
             }
         } else if progress <= 0.01 {
             self.drop_start = None;
-            self.drop_scale = [0.0; WINDOW];
+            self.drop_scale.iter_mut().for_each(|d| *d = 0.0);
         }
         // B. Leaves flying to a side on their own.
         let flyers = self
@@ -1006,7 +1069,10 @@ impl Book {
     fn update_push(&mut self, dt: f32) -> bool {
         let p = &self.params;
         let px = self.hover.map_or(0.0, |h| h.ndc.x.clamp(-1.0, 1.0));
-        let (s, raw) = if let Some(side) = self.read_side {
+        let (s, raw) = if self.zine {
+            // A zine's spread doesn't lean with the cursor.
+            (0.0, 0.0)
+        } else if let Some(side) = self.read_side {
             let e = if side > 0.0 { self.eased } else { 1.0 - self.eased };
             let s = sign0(side);
             (s, s * side.abs() * (e / 0.35).min(1.0) * (0.8 - e).max(0.0))
@@ -1065,8 +1131,18 @@ impl Book {
         }
     }
 
-    /// The curve of a block (and its board): `left` mirrors it onto the left side.
+    /// The curve of a block: `left` mirrors it onto the left side.
     fn block_curve(&self, left: bool) -> Curve {
+        if self.zine {
+            let o2 = self.open * self.open;
+            let pushed = self.pushed();
+            let a = clamp01(if left { 1.0 - pushed } else { pushed });
+            let p = &self.params;
+            let mut c =
+                Curve::new(p.sweep(), p.stack_front_power, p.end_reverse, p.reverse_power, 0.0, self.thin(), (if left { a } else { -a }) * o2 * ZINE_BEND);
+            c.base = if left { ZINE_ROLL } else { -ZINE_ROLL } * o2;
+            return c;
+        }
         let p = &self.params;
         let pushed = self.pushed();
         let a = clamp01(if left { 1.0 - pushed } else { pushed });
@@ -1108,22 +1184,39 @@ impl Book {
         let split = self.split_f();
         let off = self.stack_offset();
         let thin = self.thin();
-        let reveal: [f32; WINDOW] = std::array::from_fn(|i| if i < self.leaves.len() { self.reveal(i) } else { 0.0 });
-        for (l, reveal) in self.leaves.iter_mut().zip(reveal) {
+        let reveal: Vec<f32> = (0..self.leaves.len()).map(|i| self.reveal(i)).collect();
+        let zine = self.zine;
+        let w = self.leaves.len();
+        let since = self.revealed_at.map_or(0.0, |t| (self.now - t) as f32);
+        for (i, (l, reveal)) in self.leaves.iter_mut().zip(reveal).enumerate() {
             let a = l.render_angle;
             let pa = clamp01(a / PI);
             let prog = smoothstep(0.03, 0.9, pa);
             let fill = (1.0 - prog) * pushed + prog * (1.0 - pushed);
-            let live_curl = (-(1.0 - prog) * pushed + prog * (1.0 - pushed)) * reveal * open2;
+            let side = -(1.0 - prog) * pushed + prog * (1.0 - pushed);
+            let live_curl = if zine {
+                // A zine opens fanned, then collapses leaf by leaf from the back: an extra curl that
+                // fades 1.2 s × its share after the reveal, over 0.8 s, lifting each leaf toward
+                // upright from whichever side it lies on.
+                let r = if w > 1 { (w - 1 - i) as f32 / (w - 1) as f32 } else { 0.0 };
+                let fan = if self.revealed_at.is_some() { r * (1.0 - smoothstep01((since - 1200.0 * r) / 800.0)) } else { 0.0 };
+                let fan = fan * (1.0 - 2.0 * prog);
+                (side + fan) * open2 * ZINE_BEND
+            } else {
+                side * reveal * open2
+            };
             let mut c = Curve::new(
                 sweep,
                 front_relax(fill, p.page_front_power, 0.0),
                 p.end_reverse,
                 p.reverse_power,
-                thin_ramp(fill, p.thin_ramp_start),
+                if zine { 0.0 } else { thin_ramp(fill, p.thin_ramp_start) },
                 thin,
                 live_curl,
             );
+            if zine {
+                c.base = -ZINE_ROLL * a.cos() * open2;
+            }
             c.flop = p.flop * ((pa * PI).sin() - 0.6).max(0.0) / 0.4;
             c.flop_dir = -(8.0 * live_curl).tanh();
             c.tip = l.drag_flop * smoothstep(0.08, 0.3, pa.min(1.0 - pa)) * p.tip_flop;
@@ -1375,7 +1468,11 @@ impl Book {
                     }
                 }
                 if !cancel && max_move < 5.0 && t - t0 < 400.0 {
-                    self.request_turn(if left { -1 } else { 1 });
+                    if self.zine_cover(left) {
+                        self.look.close();
+                    } else {
+                        self.request_turn(if left { -1 } else { 1 });
+                    }
                 }
             }
             Grip::Drag { leaf, x0, last_x, max_move, snap_before, left_half, .. } => {
@@ -1388,7 +1485,13 @@ impl Book {
                 let own = l.trail_origin;
                 if cancel || click {
                     l.snap = Some(snap_before.unwrap_or(own));
-                    if click {
+                    let cover = self.zine_cover(left_half);
+                    let l = &mut self.leaves[i];
+                    if click && cover {
+                        // A zine's cover, tapped: it closes instead of turning.
+                        l.was_dragging_prev = false;
+                        self.look.close();
+                    } else if click {
                         // A click isn't a release: the turn it asks for kicks the leaf, which is not
                         // tracked as the dragged one (it would count its own flight again).
                         l.was_dragging_prev = false;
@@ -1401,6 +1504,11 @@ impl Book {
                 }
             }
         }
+    }
+
+    /// Whether a click on the right half is on a zine's cover (front unturned, or back): it closes.
+    fn zine_cover(&self, left: bool) -> bool {
+        self.zine && !left && (self.split == 0 || self.split + 1 == self.leaf_count)
     }
 
     /// The pointer between presses (none: it left the view).
