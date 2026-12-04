@@ -11,7 +11,7 @@ mod gpu;
 mod mesh;
 mod textures;
 
-use books3d_sim::{Book, Hit, Hover, Params, Row, Spin, BLOCK_NODES, BOARD, BOARD_GAP, BOARD_OVERHANG, COVER_NODES, NODES, PAGE_HEIGHT, PAGE_WIDTH};
+use books3d_sim::{Book, Hit, Hover, Params, ReadView, Row, Spin, BLOCK_NODES, BOARD, BOARD_GAP, BOARD_OVERHANG, COVER_NODES, NODES, PAGE_HEIGHT, PAGE_WIDTH};
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4Swizzles};
 pub use gpu::Renderer;
 use mesh::Vertex;
@@ -270,6 +270,20 @@ enum Press {
     Row { at: Vec2, max_move: f32, over: Option<usize> },
 }
 
+/// A finger on the open book in read mode: its pointer, where it came down and when, where it is,
+/// and whether it has been read yet as a pan.
+#[derive(Clone, Copy, Debug)]
+struct ReadTouch {
+    id: u32,
+    start: Vec2,
+    t0: f64,
+    at: Vec2,
+    panning: bool,
+}
+
+/// Read mode's zoom at most this many times the spread (fitting a page to the screen).
+const READ_FIT_MAX: f32 = 3.0;
+
 /// One book on the stage.
 struct Slot {
     book: Book,
@@ -325,6 +339,15 @@ pub struct Stage {
     press: Option<Press>,
     /// The closed book in hand, turned in the hand.
     spin: Spin,
+    /// Reading on a phone: one page at a time, panned and zoomed by touch; the fingers down, and
+    /// whether one of them has been handed to the page as a drag.
+    read_mode: bool,
+    read: Option<ReadView>,
+    touches: Vec<ReadTouch>,
+    read_drag: Option<u32>,
+    /// The page-fitting zoom and the spread's centre on screen (NDC x), as last measured.
+    read_fit: f32,
+    read_centre: f32,
     last: Option<f64>,
     time: f64,
     reduced_motion: bool,
@@ -379,6 +402,12 @@ impl Stage {
             spot_target: Vec3::new(0.0, 0.0, -50.0),
             press: None,
             spin: Spin::default(),
+            read_mode: false,
+            read: None,
+            touches: Vec::new(),
+            read_drag: None,
+            read_fit: 1.0,
+            read_centre: 0.0,
             last: None,
             time: 0.0,
             reduced_motion: false,
@@ -482,6 +511,17 @@ impl Stage {
         }
     }
 
+    /// Read mode (for phones): open, the book is zoomed to one page at a time, panned and pinched
+    /// by touch; a held or edge-swiping finger turns pages.
+    pub fn set_read_mode(&mut self, on: bool) {
+        self.read_mode = on;
+        if !on {
+            self.read = None;
+            self.touches.clear();
+            self.book_mut().set_read_side(None);
+        }
+    }
+
     /// The canvas's size in CSS pixels (pointer positions are in these).
     pub fn resize(&mut self, css_width: f32, css_height: f32) {
         self.css = Vec2::new(css_width.max(1.0), css_height.max(1.0));
@@ -560,7 +600,7 @@ impl Stage {
     fn place(&mut self) {
         let proj = glam::camera::rh::proj::directx::perspective(FOV_Y, self.aspect, 1.0, 1000.0);
         let view = glam::camera::rh::view::look_at_mat4(EYE, PIVOT, Vec3::Y);
-        self.view_proj = proj * view;
+        self.view_proj = self.read_zoom() * proj * view;
         let base = Vec3::new(0.0, CENTRE_Y, BOOK_Z);
         let near = base + Vec3::new(0.0, 0.0, CLOSED_NEAR);
         let open = Pose { pos: base + OPEN_OFFSET, rot: Quat::from_rotation_x(-OPEN_TILT), scale: MODEL_SCALE * OPEN_ZOOM };
@@ -592,6 +632,59 @@ impl Stage {
             slot.model =
                 Mat4::from_translation(pose.pos) * Mat4::from_quat(pose.rot) * Mat4::from_scale(Vec3::splat(pose.scale)) * Mat4::from_translation(centre) * yaw;
             slot.rot = Mat4::from_quat(pose.rot) * yaw;
+        }
+    }
+
+    /// Read mode's zoom and pan, after the projection: the spread's centre to the middle of the
+    /// screen, zoomed to fit a page, panned; blended in as the book opens.
+    fn read_zoom(&self) -> Mat4 {
+        let Some(r) = &self.read else { return Mat4::IDENTITY };
+        let w = books3d_sim::smoothstep(0.0, 0.7, self.book().cover_progress());
+        let z = 1.0 + (self.read_fit * r.zoom() - 1.0) * w;
+        let pan = r.pan() * 2.0 / self.css.x * w;
+        let c = self.read_centre * w;
+        Mat4::from_cols_array(&[z, 0.0, 0.0, 0.0, 0.0, z, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, pan - c * z, 0.0, 0.0, 1.0])
+    }
+
+    /// Measures the open spread on screen without read mode's zoom: the zoom that fits a page to
+    /// the width, the spread's centre, and how far a page's middle sits from it at that zoom.
+    fn measure_read(&mut self) {
+        let keep = self.view_proj;
+        let proj = glam::camera::rh::proj::directx::perspective(FOV_Y, self.aspect, 1.0, 1000.0);
+        self.view_proj = proj * glam::camera::rh::view::look_at_mat4(EYE, PIVOT, Vec3::Y);
+        let le = self.book().cover(0).inner[COVER_NODES - 1];
+        let re = self.book().cover(1).inner[COVER_NODES - 1];
+        let l = self.screen(Vec3::new(le.x, 0.0, le.y)).x;
+        let r = self.screen(Vec3::new(re.x, 0.0, re.y)).x;
+        let spine = self.screen(Vec3::ZERO).x;
+        self.view_proj = keep;
+        let page_px = 0.5 * ((r - spine).abs() + (spine - l).abs()).max(1.0);
+        self.read_fit = (self.css.x / page_px).clamp(1.0, READ_FIT_MAX);
+        let centre = 0.5 * (l + r);
+        self.read_centre = centre / self.css.x * 2.0 - 1.0;
+        let page = 0.5 * (r - l) * 0.5 * self.read_fit;
+        match &mut self.read {
+            Some(view) => view.set_page(page),
+            None => self.read = Some(ReadView::new(page, 1.0 / self.read_fit)),
+        }
+    }
+
+    /// Whether touches go to read mode's view (the book in hand open, pages out).
+    fn reading_on_phone(&self) -> bool {
+        self.read_mode && self.reading()
+    }
+
+    /// Hands a finger in read mode to the page: a press there, dragged to where it is now.
+    fn read_take_page(&mut self, i: usize, t: f64) {
+        let ReadTouch { id, start, at, .. } = self.touches[i];
+        self.read_drag = Some(id);
+        let hit = self.hit(start, false);
+        if self.book_mut().pointer_down(start.x, start.y, hit, t * 1000.0) && at != start {
+            if let Some(hit) = self.hit(at, true) {
+                // A phone's drag turns a leaf halfway over 1.46 widths of the screen.
+                let w = 2.0 * self.css.x;
+                self.book_mut().pointer_move(at.x, at.y, hit, w, t * 1000.0);
+            }
         }
     }
 
@@ -707,7 +800,27 @@ impl Stage {
     /// hand and a click opens it; on a shelf, a press elsewhere drags along the row, and a click on a
     /// shelved book picks it.
     pub fn pointer_down(&mut self, x: f32, y: f32, t: f64, touch: bool) -> bool {
+        self.pointer_down_id(x, y, t, touch, 0)
+    }
+
+    /// A press, naming its pointer `id`: read mode follows two fingers at once.
+    pub fn pointer_down_id(&mut self, x: f32, y: f32, t: f64, touch: bool, id: u32) -> bool {
         let at = Vec2::new(x, y);
+        if touch && self.reading_on_phone() && self.read_drag.is_none() && self.touches.len() < 2 {
+            self.touches.push(ReadTouch { id, start: at, t0: t, at, panning: false });
+            if let Some(r) = &mut self.read {
+                if self.touches.len() == 1 {
+                    r.press(x, t * 1000.0);
+                } else {
+                    let (a, b) = (self.touches[0].at, self.touches[1].at);
+                    r.pinch((a - b).length(), 0.5 * (a.x + b.x));
+                }
+            }
+            return true;
+        }
+        if !self.touches.is_empty() {
+            return false;
+        }
         self.pointer = Some(at);
         if !self.is_open() {
             if self.book().cover_progress() <= 0.0 && self.over_closed(self.active, at) {
@@ -733,7 +846,46 @@ impl Stage {
     /// The pointer moved, at `t` seconds: drags the held leaf, turns the closed book or the shelf, or
     /// hovers.
     pub fn pointer_move(&mut self, x: f32, y: f32, t: f64) {
+        self.pointer_move_id(x, y, t, 0);
+    }
+
+    /// The pointer `id` moved.
+    pub fn pointer_move_id(&mut self, x: f32, y: f32, t: f64, id: u32) {
         let at = Vec2::new(x, y);
+        if let Some(i) = self.touches.iter().position(|f| f.id == id) {
+            self.touches[i].at = at;
+            if self.read_drag == Some(id) {
+                if let Some(hit) = self.hit(at, true) {
+                    let w = 2.0 * self.css.x;
+                    self.book_mut().pointer_move(x, y, hit, w, t * 1000.0);
+                }
+                return;
+            }
+            if self.touches.len() == 2 {
+                let (a, b) = (self.touches[0].at, self.touches[1].at);
+                if let Some(r) = &mut self.read {
+                    r.drag(0.5 * (a.x + b.x), Some((a - b).length()), t * 1000.0);
+                }
+                return;
+            }
+            let f = self.touches[i];
+            let d = at - f.start;
+            if !f.panning && d.length() > books3d_sim::SLOP {
+                // Sideways at the end of the pan: the page takes it and turns. Otherwise a pan.
+                let edge = self.read.as_ref().is_some_and(|r| r.at_edge(d.x));
+                if d.x.abs() > d.y.abs() && edge {
+                    self.read_take_page(i, t);
+                    return;
+                }
+                self.touches[i].panning = true;
+            }
+            if self.touches[i].panning {
+                if let Some(r) = &mut self.read {
+                    r.drag(x, None, t * 1000.0);
+                }
+            }
+            return;
+        }
         self.pointer = Some(at);
         match &mut self.press {
             Some(Press::Book { at: a, max_move, .. }) => {
@@ -771,6 +923,38 @@ impl Stage {
 
     /// The press ended (`cancel`: the pointer was lost).
     pub fn pointer_up(&mut self, t: f64, cancel: bool) {
+        self.pointer_up_id(t, cancel, 0);
+    }
+
+    /// The pointer `id` lifted (`cancel`: it was lost).
+    pub fn pointer_up_id(&mut self, t: f64, cancel: bool, id: u32) {
+        if let Some(i) = self.touches.iter().position(|f| f.id == id) {
+            let f = self.touches.remove(i);
+            if self.read_drag == Some(id) {
+                self.read_drag = None;
+                self.book_mut().pointer_up(t * 1000.0, cancel);
+                self.touches.clear();
+            } else if self.touches.is_empty() {
+                if let Some(r) = &mut self.read {
+                    r.release();
+                }
+                // A tap turns toward the half it was on, as a click does.
+                if !cancel && !f.panning && t - f.t0 < books3d_sim::HOLD_MS / 1000.0 {
+                    let hit = self.hit(f.start, false);
+                    if self.book_mut().pointer_down(f.start.x, f.start.y, hit, t * 1000.0) {
+                        self.book_mut().pointer_up(t * 1000.0, false);
+                    }
+                }
+            } else if let Some(r) = &mut self.read {
+                // One finger of a pinch lifted: the other pans on from here.
+                r.release();
+                let g = &mut self.touches[0];
+                g.start = g.at;
+                g.panning = true;
+                r.press(g.at.x, t * 1000.0);
+            }
+            return;
+        }
         match self.press.take() {
             Some(Press::Book { t: t0, max_move, .. }) => {
                 let click = !cancel && !self.spin.spinning() && max_move < books3d_sim::DRAG_SLOP && t - t0 < 0.5;
@@ -858,13 +1042,30 @@ impl Stage {
             false
         };
         let [front, back] = if self.book().is_open() { [0.0; 2] } else { self.spin.flaps() };
+        // Read mode: a finger held still for 300 ms takes the page; the page in view pushes.
+        let mut reading = false;
+        if self.read_mode && self.book().is_open() {
+            self.measure_read();
+            if self.touches.len() == 1 && self.read_drag.is_none() && !self.touches[0].panning && t - self.touches[0].t0 >= books3d_sim::HOLD_MS / 1000.0 {
+                self.read_take_page(0, t);
+            }
+            if let Some(r) = &mut self.read {
+                reading = r.step(dt);
+            }
+            let side = self.read.as_ref().map(ReadView::side);
+            self.book_mut().set_read_side(side);
+        } else if self.read.is_some() && self.book().cover_progress() <= 0.0 {
+            self.read = None;
+            self.touches.clear();
+            self.book_mut().set_read_side(None);
+        }
         let book = self.book_mut();
         book.set_flaps(front, back);
         book.step(dt, now);
         let book_moving = book.moving();
         self.place();
         self.ease_lights(dt.min(0.05));
-        moving || book_moving || self.lights_moving || self.press.is_some() || spinning
+        moving || book_moving || self.lights_moving || self.press.is_some() || spinning || reading || !self.touches.is_empty()
     }
 
     /// Seconds from `t` until the stage starts moving on its own while idle (a book left upside down

@@ -41,6 +41,8 @@ export interface MountOptions {
   selected: number;
   backend?: Backend | "auto";
   maxDpr?: number;
+  /** Read mode for phones (`auto`: a coarse pointer on a screen under 700 px wide). */
+  readMode?: boolean | "auto";
   /** The canvas's accessible label for the current state. */
   label: (m: Mounted) => string;
   onPage?: (page: number) => void;
@@ -60,6 +62,8 @@ export interface Mounted {
   wake(): void;
   /** Re-read the engine's state (after changing something outside a frame). */
   sync(): void;
+  /** Read mode on or off. */
+  setReadMode(on: boolean): void;
   destroy(): void;
 }
 
@@ -108,7 +112,10 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   let selected = view.selected();
   let frame = 0;
   let sleeper: ReturnType<typeof setTimeout> | undefined;
-  let held: number | null = null;
+  // The pointers the engine has taken (two fingers in read mode).
+  const held = new Set<number>();
+  const phone = () => matchMedia("(pointer: coarse)").matches && innerWidth < 700;
+  view.set_read_mode(o.readMode === "auto" || o.readMode === undefined ? phone() : o.readMode);
   let destroyed = false;
   const now = () => performance.now() / 1000;
 
@@ -146,7 +153,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       return;
     }
     sync();
-    if (moving || held != null) frame = requestAnimationFrame(tick);
+    if (moving || held.size > 0) frame = requestAnimationFrame(tick);
     else {
       // Idle: sleep, unless the engine will start moving on its own (a book left upside down rights itself).
       const w = view.wakes_in(now());
@@ -164,10 +171,10 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   };
   const touch = (e: PointerEvent) => e.pointerType === "touch";
   const onDown = (e: PointerEvent) => {
-    if (held != null || e.button > 0) return;
+    if (e.button > 0) return;
     const [x, y] = at(e);
-    if (view.pointer(KIND_DOWN, x, y, e.timeStamp / 1000, touch(e))) {
-      held = e.pointerId;
+    if (view.pointer(KIND_DOWN, x, y, e.timeStamp / 1000, touch(e), e.pointerId)) {
+      held.add(e.pointerId);
       canvas.setPointerCapture(e.pointerId);
       // Taking the press stops the browser focusing the canvas: focus it here, for the keys.
       e.preventDefault();
@@ -176,21 +183,21 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     wake();
   };
   const onMove = (e: PointerEvent) => {
-    if (held != null && e.pointerId !== held) return;
+    if (held.size > 0 && !held.has(e.pointerId)) return;
     // Hover moves matter too: the cursor curls the page under it and leans the stacks.
     const [x, y] = at(e);
-    view.pointer(KIND_MOVE, x, y, e.timeStamp / 1000, touch(e));
+    view.pointer(KIND_MOVE, x, y, e.timeStamp / 1000, touch(e), e.pointerId);
     wake();
   };
   const onUp = (e: PointerEvent) => {
-    if (e.pointerId !== held) return;
-    held = null;
-    view.pointer(e.type === "pointercancel" ? KIND_CANCEL : KIND_UP, 0, 0, e.timeStamp / 1000, touch(e));
+    if (!held.delete(e.pointerId)) return;
+    const [x, y] = at(e);
+    view.pointer(e.type === "pointercancel" ? KIND_CANCEL : KIND_UP, x, y, e.timeStamp / 1000, touch(e), e.pointerId);
     wake();
   };
   const onLeave = () => {
-    if (held != null) return;
-    view.pointer(KIND_LEAVE, 0, 0, now(), false);
+    if (held.size > 0) return;
+    view.pointer(KIND_LEAVE, 0, 0, now(), false, 0);
     wake();
   };
   const onWheel = (e: WheelEvent) => {
@@ -251,6 +258,10 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     },
     wake,
     sync,
+    setReadMode(on: boolean) {
+      view.set_read_mode(on);
+      wake();
+    },
     destroy() {
       destroyed = true;
       cancelAnimationFrame(frame);

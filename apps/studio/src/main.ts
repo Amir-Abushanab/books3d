@@ -41,6 +41,8 @@ theme();
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const pageOut = $<HTMLOutputElement>("page");
+// `?read` forces the phone's read mode (otherwise it is on for a coarse pointer on a narrow screen).
+const readMode = query.has("read") ? true : "auto";
 // `?shelf` shows a shelf of sample books instead of the one being designed.
 const asShelf = query.has("shelf");
 const shelfBooks: Partial<Design>[] = [
@@ -64,6 +66,7 @@ const target: Book | Shelf = asShelf
       selected: 4,
       params,
       backend,
+      readMode,
       hint: true,
       onPage: (p) => (pageOut.value = `${p} / ${leavesNow()}`),
       onOpen: (o) => showOpen(o),
@@ -76,6 +79,7 @@ const target: Book | Shelf = asShelf
       design,
       params,
       backend,
+      readMode,
       onPage: (p) => (pageOut.value = `${p} / ${design.leaves}`),
       onOpen: (o) => showOpen(o),
     });

@@ -956,3 +956,83 @@ fn the_hint_nudges_out_and_back() {
     row_for(&mut row, &mut now, 2.0);
     assert_eq!(row.offset, 1.0);
 }
+
+#[test]
+fn read_mode_springs_to_the_nearer_page_looking_ahead() {
+    let step = |r: &mut ReadView, s: f32| {
+        let mut t = 0.0;
+        while t < s {
+            r.step(1.0 / 60.0);
+            t += 1.0 / 60.0;
+        }
+    };
+    let mut r = ReadView::new(200.0, 0.5);
+    step(&mut r, 1.0);
+    assert_eq!((r.zoom(), r.pan(), r.side()), (1.0, -200.0, 1.0));
+    // A slow pan most of the way to the middle stays on the right page; a quick flick goes left.
+    let mut now = 0.0;
+    r.press(300.0, now);
+    for k in 1..=60 {
+        now += 16.0;
+        r.drag(300.0 + 2.0 * k as f32, None, now);
+    }
+    r.release();
+    step(&mut r, 2.0);
+    assert_eq!(r.side(), 1.0);
+    r.press(300.0, now);
+    for k in 1..=6 {
+        now += 16.0;
+        r.drag(300.0 + 30.0 * k as f32, None, now);
+    }
+    r.release();
+    assert_eq!(r.side(), -1.0);
+    // Settles on the left page without ringing past it much (damping ratio 0.75).
+    let mut peak = f32::MIN;
+    for _ in 0..120 {
+        r.step(1.0 / 60.0);
+        peak = peak.max(r.pan());
+    }
+    assert!((r.pan() - 200.0).abs() < 0.05 && peak < 200.0 + 0.1 * 400.0, "{} {peak}", r.pan());
+    assert!(!r.step(1.0 / 60.0));
+    // Past the left page the pan gives like rubber, at 0.28.
+    r.press(300.0, now);
+    now += 16.0;
+    r.drag(400.0, None, now);
+    assert!((r.pan() - (200.0 + 100.0 * 0.28)).abs() < 1e-3);
+    assert!(r.at_edge(1.0) && !r.at_edge(-1.0));
+    r.release();
+    step(&mut r, 2.0);
+    assert_eq!(r.pan(), 200.0);
+}
+
+#[test]
+fn read_mode_pinches_within_half_and_twice_with_give() {
+    let mut r = ReadView::new(200.0, 1.0);
+    for _ in 0..60 {
+        r.step(1.0 / 60.0);
+    }
+    r.pinch(100.0, 400.0);
+    r.drag(400.0, Some(150.0), 16.0);
+    assert!((r.zoom() - 1.5).abs() < 1e-4);
+    r.drag(400.0, Some(300.0), 32.0);
+    // Three times is past twice: only 0.35 of the excess shows, and it springs back on release.
+    assert!((r.zoom() - (2.0 + 1.0 * 0.35)).abs() < 1e-4);
+    r.release();
+    for _ in 0..120 {
+        r.step(1.0 / 60.0);
+    }
+    assert_eq!(r.zoom(), 2.0);
+}
+
+#[test]
+fn reading_on_a_phone_pushes_from_the_page_in_view() {
+    let mut r = Run::new(120, 60, 60.0);
+    let rest = r.book.pushed();
+    r.book.set_read_side(Some(1.0));
+    r.seconds(2.0);
+    let e = r.book.eased;
+    assert!((r.book.pushed() - rest - (e / 0.35).min(1.0) * (0.8 - e)).abs() < 1e-3);
+    r.book.set_read_side(Some(-1.0));
+    r.seconds(2.0);
+    assert!(r.book.pushed() < rest);
+}

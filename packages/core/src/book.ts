@@ -10,6 +10,8 @@ export interface BookOptions {
   backend?: Backend | "auto";
   /** Largest device-pixel ratio to render at (default 2). */
   maxDpr?: number;
+  /** Read mode for phones: open, one page at a time, panned and pinched by touch; hold or swipe past the edge to turn. `auto` (the default) on a coarse pointer under 700 px wide. */
+  readMode?: boolean | "auto";
   /** Called when the open page changes (leaves on the left). */
   onPage?: (page: number) => void;
   /** Called when the book starts to open (`true`) or close. */
@@ -34,6 +36,8 @@ export interface Book {
   /** Goes to a page (leaves on the left): more than three leaves away, they turn over together. Returns whether it changes. */
   goTo(page: number): boolean;
   setParams(p: Partial<Params>): void;
+  /** Read mode on or off. */
+  setReadMode(on: boolean): void;
   setDesign(d: Partial<Design>): void;
   destroy(): void;
 }
@@ -54,6 +58,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     selected: 0,
     backend: options.backend,
     maxDpr: options.maxDpr,
+    readMode: options.readMode,
     label: (s) =>
       s.isOpen
         ? `Book, open at leaf ${s.page} of ${design.leaves}. Drag a page or use the arrow keys to turn; Escape closes it.`
@@ -92,6 +97,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
       design = { ...design, ...d };
       act(() => m.view.set_design(designArray(design)));
     },
+    setReadMode: (on) => m.setReadMode(on),
     destroy: () => m.destroy(),
   };
   return book;

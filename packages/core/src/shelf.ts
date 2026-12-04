@@ -11,6 +11,8 @@ export interface ShelfOptions {
   backend?: Backend | "auto";
   /** Largest device-pixel ratio to render at (default 2). */
   maxDpr?: number;
+  /** Read mode for phones: open, one page at a time, panned and pinched by touch; hold or swipe past the edge to turn. `auto` (the default) on a coarse pointer under 700 px wide. */
+  readMode?: boolean | "auto";
   /** Nudge the row once at the start, to show it moves. */
   hint?: boolean;
   /** Called when another book is picked. */
@@ -41,6 +43,8 @@ export interface Shelf {
   flip(dir: 1 | -1): boolean;
   goTo(page: number): boolean;
   setParams(p: Partial<Params>): void;
+  /** Read mode on or off. */
+  setReadMode(on: boolean): void;
   destroy(): void;
 }
 
@@ -61,6 +65,7 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
     selected: options.selected ?? 0,
     backend: options.backend,
     maxDpr: options.maxDpr,
+    readMode: options.readMode,
     label: (s) =>
       s.isOpen
         ? `Book ${s.selected + 1} of ${designs.length}, open at leaf ${s.page}. Escape closes it.`
@@ -103,6 +108,7 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
       params = { ...params, ...p };
       act(() => m.view.set_params(paramsArray(params)));
     },
+    setReadMode: (on) => m.setReadMode(on),
     destroy: () => m.destroy(),
   };
   return shelf;

@@ -24,6 +24,7 @@ mod curve;
 mod leaf;
 mod look;
 mod params;
+mod read;
 mod shelf;
 mod spin;
 
@@ -35,6 +36,7 @@ use leaf::ease_pf;
 pub use leaf::{CurlUniforms, LiveLeaf, NODES};
 pub use look::{ease_out_cubic, Look};
 pub use params::Params;
+pub use read::{ReadView, HOLD_MS, SLOP};
 pub use shelf::{hint_offset, step_cost, Row, DRAG_STEP, STEP_MIN_MS, SWIPE_STEP, WHEEL_STEP};
 pub use spin::{shortest, Spin, DRAG_SLOP};
 use std::f32::consts::{FRAC_PI_2, PI};
@@ -176,6 +178,8 @@ pub struct Book {
     push_from: f32,
     push_target: f32,
     push_flip_at: f64,
+    /// Reading on a phone: the page in view (−1 left, +1 right) pushes instead of the cursor.
+    read_side: Option<f32>,
     grip: Grip,
     cooldown_until: f64,
     hover: Option<Hover>,
@@ -232,6 +236,7 @@ impl Book {
             push_from: 0.0,
             push_target: 0.0,
             push_flip_at: f64::NEG_INFINITY,
+            read_side: None,
             grip: Grip::Idle,
             cooldown_until: f64::NEG_INFINITY,
             hover: None,
@@ -987,15 +992,31 @@ impl Book {
         }
     }
 
-    /// Eases the push: the cursor near an edge rolls the book a little toward that side.
+    /// Reading on a phone, the page in view (−1 the left, +1 the right; none on a desktop) pushes
+    /// the book instead of the cursor.
+    pub fn set_read_side(&mut self, side: Option<f32>) {
+        if side != self.read_side {
+            self.read_side = side;
+            self.moving = true;
+        }
+    }
+
+    /// Eases the push: the cursor near an edge rolls the book a little toward that side (or, reading
+    /// on a phone, the page in view rolls flatter while there is room).
     fn update_push(&mut self, dt: f32) -> bool {
         let p = &self.params;
         let px = self.hover.map_or(0.0, |h| h.ndc.x.clamp(-1.0, 1.0));
-        let s = sign0(px);
-        let n = px.abs().min(1.0);
-        let i = 1.0 - (1.0 - n).powf(p.edge_ease_power);
-        let room = (p.edge_curl - if s > 0.0 { self.eased } else { 1.0 - self.eased }).max(0.0);
-        let raw = -s * (1.0 - n) * (1.0 - i) * p.max_reading + s * i * room;
+        let (s, raw) = if let Some(side) = self.read_side {
+            let e = if side > 0.0 { self.eased } else { 1.0 - self.eased };
+            let s = sign0(side);
+            (s, s * side.abs() * (e / 0.35).min(1.0) * (0.8 - e).max(0.0))
+        } else {
+            let s = sign0(px);
+            let n = px.abs().min(1.0);
+            let i = 1.0 - (1.0 - n).powf(p.edge_ease_power);
+            let room = (p.edge_curl - if s > 0.0 { self.eased } else { 1.0 - self.eased }).max(0.0);
+            (s, -s * (1.0 - n) * (1.0 - i) * p.max_reading + s * i * room)
+        };
         if s != 0.0 && s != self.push_side {
             self.push_from = self.push_target;
             self.push_flip_at = self.now;

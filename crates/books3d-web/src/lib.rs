@@ -113,16 +113,17 @@ impl BookView {
     }
 
     /// A pointer event (0 down, 1 move, 2 up, 3 cancel, 4 left the canvas) at CSS pixel `(x, y)`, time
-    /// `t` in seconds, by a finger if `touch`. For a press, returns whether it took hold of the book.
-    pub fn pointer(&mut self, kind: u32, x: f32, y: f32, t: f64, touch: bool) -> bool {
+    /// `t` in seconds, by a finger if `touch`, from pointer `id`. For a press, returns whether it took
+    /// hold of the book.
+    pub fn pointer(&mut self, kind: u32, x: f32, y: f32, t: f64, touch: bool, id: u32) -> bool {
         match kind {
-            DOWN => self.stage.pointer_down(x, y, t, touch),
+            DOWN => self.stage.pointer_down_id(x, y, t, touch, id),
             MOVE => {
-                self.stage.pointer_move(x, y, t);
+                self.stage.pointer_move_id(x, y, t, id);
                 true
             }
             UP | CANCEL => {
-                self.stage.pointer_up(t, kind == CANCEL);
+                self.stage.pointer_up_id(t, kind == CANCEL, id);
                 true
             }
             LEAVE => {
@@ -166,6 +167,11 @@ impl BookView {
     /// Nudges the shelf out and back, to show it moves.
     pub fn hint(&mut self) {
         self.stage.hint();
+    }
+
+    /// Read mode, for phones: open, one page at a time, panned and pinched by touch.
+    pub fn set_read_mode(&mut self, on: bool) {
+        self.stage.set_read_mode(on);
     }
 
     /// Opens (`true`) or closes the book.
