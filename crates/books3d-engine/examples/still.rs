@@ -1,13 +1,14 @@
 //! Renders the open book to a PNG without a window:
 //!
 //! ```sh
-//! cargo run -p books3d-engine --example still -- out.png [rest|drag|turn|closed|opening|closing|peek] [seconds] [dark] [page=N]
+//! cargo run -p books3d-engine --example still -- out.png [rest|drag|turn|closed|opening|closing|peek|spin] [seconds] [dark] [page=N]
 //! ```
 //!
 //! `rest`: the pointer resting over the right page. `drag`: the pointer pressed on the right page and
 //! dragged left 12 px every 16 ms for `seconds`. `turn`: a turn started with the arrow key, drawn that
 //! far into it. `closed`: the closed book; `peek`: with the pointer over it. `opening`, `closing`:
-//! that far into opening the closed book, or closing the open one. 1200 × 800, composited over the
+//! that far into opening the closed book, or closing the open one. `spin`: the closed book flung
+//! sideways, that long after letting go. 1200 × 800, composited over the
 //! page background.
 
 use books3d_engine::{Design, Stage};
@@ -26,7 +27,7 @@ fn main() {
     let format = wgpu::TextureFormat::Rgba8Unorm;
     // `page=N` opens the book at leaf N.
     let page = args.iter().find_map(|a| a.strip_prefix("page=")).and_then(|n| n.parse().ok()).unwrap_or(1);
-    let closed = matches!(mode, "closed" | "opening" | "peek");
+    let closed = matches!(mode, "closed" | "opening" | "peek" | "spin");
     let design = Design { dark, page, open: !closed, ..Design::default() };
     let mut stage = Stage::new(&device, &queue, format, design, Params::default());
     stage.resize(w as f32, h as f32);
@@ -42,9 +43,9 @@ fn main() {
     stage.advance(t);
     let (x0, y0) = (900.0, 480.0);
     if mode == "peek" {
-        stage.pointer_move(600.0, 400.0);
+        stage.pointer_move(600.0, 400.0, t);
     } else if !closed {
-        stage.pointer_move(x0, y0);
+        stage.pointer_move(x0, y0, t);
     }
     run(&mut stage, &mut t, 2.0);
     match mode {
@@ -56,12 +57,24 @@ fn main() {
             stage.set_open(false);
             run(&mut stage, &mut t, at);
         }
+        "spin" => {
+            // A sideways fling across the closed book, drawn `seconds` after letting go.
+            let (sx, sy) = (560.0, 420.0);
+            stage.pointer_down(sx, sy, t, false);
+            for k in 1..=12 {
+                t += 0.016;
+                stage.pointer_move(sx + 22.0 * k as f32, sy, t);
+                stage.advance(t);
+            }
+            stage.pointer_up(t, false);
+            run(&mut stage, &mut t, at);
+        }
         "drag" => {
-            stage.pointer_down(x0, y0, t);
+            stage.pointer_down(x0, y0, t, false);
             let steps = (at / 0.016).round() as usize;
             for k in 1..=steps {
                 t += 0.016;
-                stage.pointer_move(x0 - 12.0 * k as f32, y0);
+                stage.pointer_move(x0 - 12.0 * k as f32, y0, t);
                 stage.advance(t);
             }
         }

@@ -11,7 +11,7 @@ mod gpu;
 mod mesh;
 mod textures;
 
-use books3d_sim::{Book, Hit, Hover, Params, BOARD, BOARD_GAP, BOARD_OVERHANG, COVER_NODES, NODES, PAGE_HEIGHT, PAGE_WIDTH};
+use books3d_sim::{Book, Hit, Hover, Params, Spin, BOARD, BOARD_GAP, BOARD_OVERHANG, COVER_NODES, NODES, PAGE_HEIGHT, PAGE_WIDTH};
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4Swizzles};
 pub use gpu::Renderer;
 use std::f32::consts::PI;
@@ -275,6 +275,8 @@ pub struct Stage {
     spot_pos: Vec3,
     spot_target: Vec3,
     press: Option<ClosedPress>,
+    /// The closed book turned in the hand.
+    spin: Spin,
     last: Option<f64>,
     time: f64,
     reduced_motion: bool,
@@ -301,6 +303,7 @@ impl Stage {
             spot_pos,
             spot_target: Vec3::new(0.0, 0.0, -50.0),
             press: None,
+            spin: Spin::default(),
             last: None,
             time: 0.0,
             reduced_motion: false,
@@ -388,7 +391,10 @@ impl Stage {
         let view = glam::camera::rh::view::look_at_mat4(EYE, PIVOT, Vec3::Y);
         self.view_proj = proj * view;
         let t = books3d_sim::smoothstep(0.0, 0.7, self.book.cover_progress());
-        let closed = Quat::from_rotation_z(CLOSED_LEAN) * Quat::from_rotation_y(CLOSED_TURN) * Quat::from_rotation_x(CLOSED_PITCH);
+        // Closed: the presentation tilt, with the hand's pitch (about the screen's horizontal) and yaw
+        // (about the book's own vertical).
+        let closed =
+            Quat::from_rotation_z(CLOSED_LEAN) * Quat::from_rotation_x(CLOSED_PITCH + self.spin.pitch) * Quat::from_rotation_y(CLOSED_TURN + self.spin.yaw);
         let open = Quat::from_rotation_x(-OPEN_TILT);
         let q = closed.slerp(open, t);
         let base = Vec3::new(0.0, CENTRE_Y, BOOK_Z);
@@ -466,14 +472,16 @@ impl Stage {
         self.book.is_open() && self.book.leaves_shown()
     }
 
-    /// A press at CSS pixel `(x, y)`, time `t` in seconds. Returns whether it took hold of the book
-    /// (hosts then capture the pointer).
-    pub fn pointer_down(&mut self, x: f32, y: f32, t: f64) -> bool {
+    /// A press at CSS pixel `(x, y)`, time `t` in seconds, by a finger if `touch`. Returns whether it
+    /// took hold of the book (hosts then capture the pointer). On the closed book a press turns it in
+    /// the hand, and a click opens it.
+    pub fn pointer_down(&mut self, x: f32, y: f32, t: f64, touch: bool) -> bool {
         let at = Vec2::new(x, y);
         self.pointer = Some(at);
         if !self.book.is_open() {
-            if self.over_closed(at) {
+            if self.book.cover_progress() <= 0.0 && self.over_closed(at) {
                 self.press = Some(ClosedPress { at, t, max_move: 0.0 });
+                self.spin.press(x, y, t * 1000.0, touch);
                 self.book.set_peek(false);
                 return true;
             }
@@ -483,12 +491,13 @@ impl Stage {
         self.book.pointer_down(x, y, hit, t * 1000.0)
     }
 
-    /// The pointer moved: drags the held leaf, or hovers.
-    pub fn pointer_move(&mut self, x: f32, y: f32) {
+    /// The pointer moved, at `t` seconds: drags the held leaf or turns the closed book, or hovers.
+    pub fn pointer_move(&mut self, x: f32, y: f32, t: f64) {
         let at = Vec2::new(x, y);
         self.pointer = Some(at);
         if let Some(p) = &mut self.press {
             p.max_move = p.max_move.max((at - p.at).length());
+            self.spin.drag(x, y, t * 1000.0);
             return;
         }
         if !self.reading() {
@@ -510,8 +519,11 @@ impl Stage {
     /// The press ended (`cancel`: the pointer was lost). A click on the closed book opens it.
     pub fn pointer_up(&mut self, t: f64, cancel: bool) {
         if let Some(p) = self.press.take() {
-            if !cancel && p.max_move < 5.0 && t - p.t < 0.5 {
+            if !cancel && !self.spin.spinning() && p.max_move < books3d_sim::DRAG_SLOP && t - p.t < 0.5 {
+                self.spin.release(t * 1000.0);
                 self.book.set_open(true);
+            } else {
+                self.spin.release(t * 1000.0);
             }
             return;
         }
@@ -541,10 +553,28 @@ impl Stage {
         let dt = self.last.map_or(0.0, |l| (t - l).max(0.0)) as f32;
         self.last = Some(t);
         self.time = t;
+        // The closed book turns in the hand and its boards flap; opening, it lets go.
+        let spinning = if self.book.cover_progress() <= 0.0 && !self.book.is_open() {
+            let d = dt.min(0.1);
+            self.spin.step(d, 60.0 * d, t * 1000.0)
+        } else {
+            if self.book.cover_progress() >= 0.7 {
+                self.spin.reset();
+            }
+            false
+        };
+        let [front, back] = if self.book.is_open() { [0.0; 2] } else { self.spin.flaps() };
+        self.book.set_flaps(front, back);
         self.book.step(dt, t * 1000.0);
         self.place();
         self.ease_lights(dt.min(0.05));
-        self.book.moving() || self.lights_moving || self.press.is_some()
+        self.book.moving() || self.lights_moving || self.press.is_some() || spinning
+    }
+
+    /// Seconds from `t` until the book starts moving on its own while idle (a book left upside down
+    /// rights itself after a pause), so a host can sleep until then.
+    pub fn wakes_in(&self, t: f64) -> Option<f64> {
+        self.spin.wakes_in(t * 1000.0)
     }
 
     /// The presets for this frame: browsing blended into look-inside as the boards swing.

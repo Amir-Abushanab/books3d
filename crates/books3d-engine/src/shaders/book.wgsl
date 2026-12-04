@@ -770,8 +770,8 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
         // Foil: the accent colour, smooth and bright where it catches the light.
         albedo = mix(albedo, g.accent.rgb, foil);
         cloth = 1.0 - foil;
-        shininess = mix(shininess, 40.0, foil);
-        strength = mix(strength, 2.4, foil);
+        shininess = mix(shininess, 30.0, foil);
+        strength = mix(strength, 1.3, foil);
         spec = mix(spec, g.accent.rgb, foil);
     }
     let wrap = 0.3 * cloth;

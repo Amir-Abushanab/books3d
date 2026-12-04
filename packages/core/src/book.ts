@@ -112,6 +112,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
   let page = view.opened();
   let isOpen = view.is_open();
   let frame = 0;
+  let sleeper: ReturnType<typeof setTimeout> | undefined;
   let held: number | null = null;
   let destroyed = false;
   const now = () => performance.now() / 1000;
@@ -132,6 +133,12 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     }
     syncOpen();
     if (moving || held != null) frame = requestAnimationFrame(tick);
+    else {
+      // Idle: sleep, unless the book will start moving on its own (a book left upside down rights itself).
+      const w = view.wakes_in(now());
+      clearTimeout(sleeper);
+      if (w >= 0) sleeper = setTimeout(wake, w * 1000 + 16);
+    }
   };
   const wake = () => {
     if (!frame && !destroyed) frame = requestAnimationFrame(tick);
@@ -141,6 +148,8 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     if (o !== isOpen) {
       isOpen = o;
       canvas.setAttribute("aria-label", label());
+      // Closed, a vertical swipe still scrolls the page; open, the book takes every gesture.
+      canvas.style.touchAction = o ? "none" : "pan-y";
       options.onOpen?.(o);
     }
   };
@@ -157,7 +166,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
   const onDown = (e: PointerEvent) => {
     if (held != null || e.button > 0) return;
     const [x, y] = at(e);
-    if (view.pointer(KIND_DOWN, x, y, e.timeStamp / 1000)) {
+    if (view.pointer(KIND_DOWN, x, y, e.timeStamp / 1000, e.pointerType === "touch")) {
       held = e.pointerId;
       canvas.setPointerCapture(e.pointerId);
       // Taking the press stops the browser focusing the canvas: focus it here, for the keys.
@@ -170,18 +179,18 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     if (held != null && e.pointerId !== held) return;
     // Hover moves matter too: the cursor curls the page under it and leans the stacks.
     const [x, y] = at(e);
-    view.pointer(KIND_MOVE, x, y, e.timeStamp / 1000);
+    view.pointer(KIND_MOVE, x, y, e.timeStamp / 1000, e.pointerType === "touch");
     wake();
   };
   const onUp = (e: PointerEvent) => {
     if (e.pointerId !== held) return;
     held = null;
-    view.pointer(e.type === "pointercancel" ? KIND_CANCEL : KIND_UP, 0, 0, e.timeStamp / 1000);
+    view.pointer(e.type === "pointercancel" ? KIND_CANCEL : KIND_UP, 0, 0, e.timeStamp / 1000, e.pointerType === "touch");
     wake();
   };
   const onLeave = () => {
     if (held != null) return;
-    view.pointer(KIND_LEAVE, 0, 0, now());
+    view.pointer(KIND_LEAVE, 0, 0, now(), false);
     wake();
   };
   const onKey = (e: KeyboardEvent) => {
@@ -201,13 +210,13 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
   const label = () =>
     isOpen
       ? `Book, open at leaf ${page} of ${design.leaves}. Drag a page or use the arrow keys to turn; Escape closes it.`
-      : `Book, closed. Click or press Enter to open it.`;
+      : `Book, closed. Drag to turn it over; click or press Enter to open it.`;
 
   canvas.tabIndex = 0;
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-roledescription", "book");
   canvas.setAttribute("aria-label", label());
-  canvas.style.touchAction = "none";
+  canvas.style.touchAction = isOpen ? "none" : "pan-y";
   canvas.addEventListener("pointerdown", onDown);
   canvas.addEventListener("pointermove", onMove);
   canvas.addEventListener("pointerup", onUp);
@@ -256,6 +265,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     destroy() {
       destroyed = true;
       cancelAnimationFrame(frame);
+      clearTimeout(sleeper);
       resize.disconnect();
       reduced.removeEventListener("change", onReduced);
       canvas.removeEventListener("pointerdown", onDown);

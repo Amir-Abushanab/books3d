@@ -546,3 +546,144 @@ fn reopening_mid_book_shares_the_swing_between_the_boards() {
     assert!((back - 28f32.to_radians()).abs() < 0.03);
     assert!((r.book.frame_yaw() - BlockSpring::target(back, 1.0)).abs() < 1e-3);
 }
+
+/// A sideways mouse fling across the closed book: `px` pixels over `ms`, sampled at `hz`.
+fn fling(spin: &mut Spin, px: f32, ms: f64, hz: f32, now: &mut f64) {
+    spin.press(500.0, 400.0, *now, false);
+    let frames = (ms / 1000.0 * f64::from(hz)).round() as usize;
+    for k in 1..=frames {
+        *now += 1000.0 / f64::from(hz);
+        spin.drag(500.0 + px * k as f32 / frames as f32, 400.0, *now);
+        spin.step(1.0 / hz, 60.0 / hz, *now);
+    }
+    spin.release(*now);
+}
+
+#[test]
+fn a_flung_book_carries_on_and_slows_the_same_at_any_frame_rate() {
+    let mut travel = Vec::new();
+    for hz in [30.0f32, 60.0, 144.0] {
+        let mut s = Spin::default();
+        let mut now = 1000.0;
+        fling(&mut s, 120.0, 100.0, hz, &mut now);
+        let at_release = s.yaw;
+        // The drag itself: 120 px at three quarters of 0.01125 rad/px.
+        assert!((at_release - 120.0 * 0.011_25 * 0.75).abs() < 1e-4);
+        let mut t = 0.0;
+        while s.step(1.0 / hz, 60.0 / hz, now) && t < 10.0 {
+            now += 1000.0 / f64::from(hz);
+            t += 1.0 / hz;
+        }
+        travel.push(s.yaw - at_release);
+        assert!(s.flaps() == [0.0, 0.0]);
+    }
+    // 1200 px/s at 0.0084 rad/px is 0.17 rad a frame, decaying 5% a frame: about 3.4 rad in all.
+    assert!((travel[1] - 3.37).abs() < 0.2, "{travel:?}");
+    assert!((travel[0] - travel[1]).abs() < travel[1] * 0.05 && (travel[2] - travel[1]).abs() < travel[1] * 0.05, "{travel:?}");
+}
+
+#[test]
+fn the_fling_is_capped_and_a_stopped_pointer_drops_it() {
+    let mut s = Spin::default();
+    let mut now = 1000.0;
+    fling(&mut s, 3000.0, 50.0, 60.0, &mut now);
+    let before = s.yaw;
+    s.step(1.0 / 60.0, 1.0, now);
+    assert!((s.yaw - before - 0.42).abs() < 1e-4, "{}", s.yaw - before);
+    // Held still for 100 ms before letting go: no fling.
+    let mut s = Spin::default();
+    s.press(500.0, 400.0, now, false);
+    s.drag(600.0, 400.0, now + 16.0);
+    s.release(now + 116.0);
+    let before = s.yaw;
+    s.step(1.0 / 60.0, 1.0, now + 132.0);
+    assert_eq!(s.yaw, before);
+}
+
+#[test]
+fn the_boards_flap_one_way_with_the_spin_and_close_after() {
+    for (px, front) in [(240.0f32, true), (-240.0, false)] {
+        let mut s = Spin::default();
+        let mut now = 1000.0;
+        s.press(500.0, 400.0, now, false);
+        let mut peak = [0.0f32; 2];
+        for k in 1..=30 {
+            now += 1000.0 / 60.0;
+            s.drag(500.0 + px * k as f32 / 10.0, 400.0, now);
+            s.step(1.0 / 60.0, 1.0, now);
+            let f = s.flaps();
+            assert!(f[0] >= 0.0 && f[1] >= 0.0 && f[0] <= 80f32.to_radians() && f[1] <= 80f32.to_radians());
+            peak = [peak[0].max(f[0]), peak[1].max(f[1])];
+        }
+        let (open, shut) = if front { (0, 1) } else { (1, 0) };
+        assert!(peak[open] > 0.1, "{peak:?}");
+        assert_eq!(peak[shut], 0.0, "{peak:?}");
+        // The target is capped at 28°; the flap follows without passing it from rest.
+        assert!(peak[open] <= 28f32.to_radians() + 1e-4, "{peak:?}");
+        // Let go after holding still: no fling, so the flaps close at once.
+        s.release(now + 200.0);
+        let mut t = 0.0;
+        while s.step(1.0 / 60.0, 1.0, now) && t < 5.0 {
+            now += 1000.0 / 60.0;
+            t += 1.0 / 60.0;
+        }
+        assert_eq!(s.flaps(), [0.0, 0.0]);
+        assert!(t < 1.5, "{t}");
+    }
+}
+
+#[test]
+fn the_flap_step_is_exact_at_any_frame_rate() {
+    // A critically damped spring's exact solution: the same value at the same time, whatever the
+    // step, rising to its target without passing it.
+    let value = |hz: f32| {
+        let mut f = spin_flap();
+        let n = (0.25 * hz).round() as usize;
+        let mut prev = 0.0;
+        for _ in 0..n {
+            f.0.step(0.3, 1.0 / hz, true);
+            assert!(f.0.value >= prev && f.0.value <= 0.3 + 1e-6);
+            prev = f.0.value;
+        }
+        f.0.value
+    };
+    let v60 = value(60.0);
+    assert!((value(30.0) - v60).abs() < 1e-4 && (value(144.0) - v60).abs() < 1e-4, "{v60}");
+    assert!((v60 - 0.3 * (1.0 - (1.0 + 10.0) * (-10.0f32).exp())).abs() < 1e-4);
+}
+
+/// A flap at rest (the spin's internal type, reached through a test-only wrapper).
+fn spin_flap() -> spin::TestFlap {
+    spin::TestFlap(Default::default())
+}
+
+#[test]
+fn a_book_left_upside_down_rights_itself() {
+    let mut s = Spin::default();
+    let now = 1000.0;
+    s.press(500.0, 300.0, now, false);
+    // Pitched over by dragging down 400 px (about 194°), then held still and let go.
+    s.drag(500.0, 700.0, now + 16.0);
+    s.release(now + 300.0);
+    assert!(shortest(s.pitch, 0.0).abs() > 0.5 * PI);
+    let wait = s.wakes_in(now + 300.0).expect("it will right itself");
+    assert!((wait - 2.0).abs() < 1e-6);
+    let mut t = now + 300.0;
+    while t < now + 300.0 + 2000.0 {
+        t += 1000.0 / 60.0;
+        s.step(1.0 / 60.0, 1.0, t);
+    }
+    let pitch = s.pitch;
+    while t < now + 300.0 + 7200.0 {
+        t += 1000.0 / 60.0;
+        s.step(1.0 / 60.0, 1.0, t);
+    }
+    assert!(shortest(s.pitch, 0.0).abs() < 1e-3, "{} from {pitch}", s.pitch);
+    assert_eq!(s.wakes_in(t), None);
+    // Tilted less than a quarter turn, a mouse leaves it be.
+    let mut s = Spin::default();
+    s.press(500.0, 300.0, now, false);
+    s.drag(500.0, 400.0, now + 16.0);
+    s.release(now + 300.0);
+    assert_eq!(s.wakes_in(now + 300.0), None);
+}

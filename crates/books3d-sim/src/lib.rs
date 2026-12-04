@@ -23,6 +23,7 @@ mod curve;
 mod leaf;
 mod look;
 mod params;
+mod spin;
 
 pub use cover::{bone_angles, BlockSpring, Cover, BOARD, BOARD_GAP, BOARD_OVERHANG, CHAIN_GAIN, COVER_NODES};
 pub use curve::{clamp01, front_relax, integrate, lerp_exp, smooth_damp, smoothstep, smoothstep01, thin_ramp, Curve, Thin};
@@ -31,6 +32,7 @@ use leaf::ease_pf;
 pub use leaf::{CurlUniforms, LiveLeaf, NODES};
 pub use look::{ease_out_cubic, Look};
 pub use params::Params;
+pub use spin::{shortest, Spin, DRAG_SLOP};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 /// Live leaves at most.

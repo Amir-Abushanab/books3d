@@ -106,12 +106,12 @@ impl BookView {
     }
 
     /// A pointer event (0 down, 1 move, 2 up, 3 cancel, 4 left the canvas) at CSS pixel `(x, y)`, time
-    /// `t` in seconds. For a press, returns whether it took hold of the book.
-    pub fn pointer(&mut self, kind: u32, x: f32, y: f32, t: f64) -> bool {
+    /// `t` in seconds, by a finger if `touch`. For a press, returns whether it took hold of the book.
+    pub fn pointer(&mut self, kind: u32, x: f32, y: f32, t: f64, touch: bool) -> bool {
         match kind {
-            DOWN => self.stage.pointer_down(x, y, t),
+            DOWN => self.stage.pointer_down(x, y, t, touch),
             MOVE => {
-                self.stage.pointer_move(x, y);
+                self.stage.pointer_move(x, y, t);
                 true
             }
             UP | CANCEL => {
@@ -144,6 +144,12 @@ impl BookView {
     /// Runs the book to `t` (seconds). Returns whether the page should keep drawing frames.
     pub fn advance(&mut self, t: f64) -> bool {
         self.stage.advance(t)
+    }
+
+    /// Seconds from `t` until the idle book starts moving on its own (or a negative number if it
+    /// won't), so the page can sleep until then.
+    pub fn wakes_in(&self, t: f64) -> f64 {
+        self.stage.wakes_in(t).unwrap_or(-1.0)
     }
 
     /// Draws the current state. Returns false when the GPU has failed (see `failure`).
