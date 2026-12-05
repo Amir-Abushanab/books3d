@@ -1298,3 +1298,79 @@ fn a_turn_lands_once_for_the_sound() {
     run(&mut b, 180);
     assert_eq!(b.landings().0, after);
 }
+
+/// Runs `presses` (ms after the start: a turn forward, or a click on the right page held 70 ms) at
+/// `hz`, and returns each frame's live leaves as (leaf, angle, resting on its side).
+fn rustle(hz: f32, presses: &[(f64, bool)]) -> Vec<Vec<(usize, f32, bool)>> {
+    let mut r = Run::new(60, 20, hz);
+    let t0 = r.now;
+    let right = Hit { left: false, u: 0.8, v: 0.5, edge: None };
+    let mut ups = Vec::new();
+    let mut next = 0;
+    let mut frames = Vec::new();
+    while r.now - t0 < 4000.0 {
+        while next < presses.len() && t0 + presses[next].0 <= r.now {
+            if presses[next].1 {
+                r.book.pointer_down(900.0, 480.0, Some(right), r.now);
+                ups.push(r.now + 70.0);
+            } else {
+                r.book.flip(1);
+            }
+            next += 1;
+        }
+        if ups.first().is_some_and(|&t| t <= r.now) {
+            r.book.pointer_up(ups.remove(0), false);
+        }
+        r.frame();
+        frames.push(r.book.live().iter().map(|l| (l.leaf, l.angle, l.rests_on(PI) || l.rests_on(0.0))).collect());
+    }
+    frames
+}
+
+#[test]
+fn rustling_through_the_pages_never_jerks_a_leaf_in_the_air() {
+    // Turns asked for while others are in the air fly them together at the riffle's pace. A leaf
+    // eases to that pace and keeps it until it lands: it used to jump to it in one frame when another
+    // leaf set off, and drop back to a lone leaf's when the others landed (or a click braked it).
+    for hz in [60.0, 144.0] {
+        for (gap, click) in [(100.0, false), (250.0, false), (400.0, false), (200.0, true)] {
+            let presses: Vec<_> = (0..8).map(|i| (f64::from(i) * gap, click)).collect();
+            let frames = rustle(hz, &presses);
+            let per = 60.0 / hz;
+            let mut worst = 0.0f32;
+            for k in 2..frames.len() {
+                for &(leaf, a, _) in &frames[k] {
+                    let at = |f: &Vec<(usize, f32, bool)>| f.iter().find(|l| l.0 == leaf).map(|l| l.1);
+                    let (Some(b), Some(c)) = (at(&frames[k - 1]), at(&frames[k - 2])) else { continue };
+                    let mid = |x: f32| x > 0.3 && x < PI - 0.3;
+                    if mid(a) && mid(b) && mid(c) {
+                        // Radians per 60 Hz frame, per 60 Hz frame.
+                        worst = worst.max(((a - b) - (b - c)).abs() / (per * per));
+                    }
+                }
+            }
+            assert!(worst < 0.04, "{hz} Hz, a {} every {gap} ms: a leaf's speed jumped {worst} rad/frame", if click { "click" } else { "turn" });
+        }
+    }
+}
+
+#[test]
+fn a_held_key_never_drops_a_leaf_in_the_air() {
+    // A turn every 33 ms (a held arrow key) is quicker than the leaves clear the window: a turn that
+    // would take a leaf still in the air out of the window waits for it to land, where it used to
+    // vanish into the stack mid-turn.
+    for hz in [60.0, 144.0] {
+        let presses: Vec<_> = (0..30).map(|i| (f64::from(i) * 33.0, false)).collect();
+        let frames = rustle(hz, &presses);
+        for k in 1..frames.len() {
+            for &(leaf, a, rests) in &frames[k - 1] {
+                let gone = !frames[k].iter().any(|l| l.0 == leaf);
+                assert!(!gone || rests, "{hz} Hz, frame {k}: leaf {leaf} left the window at {a}");
+            }
+        }
+        let last = frames.last().expect("frames");
+        assert!(last.iter().all(|l| l.2), "everything lands");
+        let turned = last.iter().filter(|l| l.1 > FRAC_PI_2).map(|l| l.0 + 1).max().expect("a turned leaf");
+        assert!(turned >= 30, "the held key turned only {} leaves", turned - 20);
+    }
+}

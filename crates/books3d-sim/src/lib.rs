@@ -82,6 +82,11 @@ const LAND_GATHER: f32 = 0.0006;
 /// A leaf counts as landed (for a host's sound) as it comes within this of its stack: where its shape
 /// has all but stopped changing.
 const LAND_CUE: f32 = 0.3;
+/// Several leaves in the air at once (a riffle) fly at this pace, radians per 60 Hz frame, each
+/// easing to it at `RIFFLE_EASE` of the difference a frame: a leaf already on its way speeds up to
+/// it, and keeps it until it lands, instead of jumping to it and back.
+const RIFFLE_SPEED: f32 = 0.18;
+const RIFFLE_EASE: f32 = 0.2;
 
 /// Where a pointer is over the open book: which half (left of the spine on screen), U from the spine
 /// (0) to the fore-edge (1) and V from the foot (0) to the head (1), and the leaf under it if it is
@@ -162,6 +167,8 @@ pub struct Book {
     /// The reading index: leaves lying on the left.
     split: usize,
     requested: Option<usize>,
+    /// The turn asked for waits for a leaf still in the air (see `apply_request`).
+    held_back: bool,
     direction: i32,
     leaves: Vec<LiveLeaf>,
     page_changed: bool,
@@ -234,6 +241,7 @@ impl Book {
             thickness: thickness.max(0.05),
             split,
             requested: None,
+            held_back: false,
             direction: 1,
             leaves: Vec::new(),
             page_changed: false,
@@ -533,6 +541,11 @@ impl Book {
     }
 
     fn request_turn(&mut self, dir: i32) -> bool {
+        // While a turn waits for a leaf in the air, more turns the same way don't pile up behind it: a
+        // held key riffles as fast as the leaves clear the window, and stops when it is let go.
+        if self.held_back && self.requested.is_some_and(|r| (r > self.split) == (dir > 0)) {
+            return true;
+        }
         let from = self.requested.unwrap_or(self.split) as i64;
         let to = (from + i64::from(dir)).clamp(0, self.leaf_count as i64 - 1) as usize;
         if to as i64 == from {
@@ -608,7 +621,15 @@ impl Book {
         }
         let Some(to) = self.requested.take() else { return };
         let from = self.split;
+        self.held_back = false;
         if to == from {
+            return;
+        }
+        // Turning now would take a leaf still in the air out of the window (it would vanish into its
+        // block mid-turn): the turn waits for it to land.
+        if to.abs_diff(from) <= 3 && self.drops_flying(to) {
+            self.requested = Some(to);
+            self.held_back = true;
             return;
         }
         if to.abs_diff(from) > 3 && self.open >= 0.94 {
@@ -640,6 +661,16 @@ impl Book {
         }
     }
 
+    /// Whether moving the reading index to `to` would take a leaf still in the air out of the window.
+    fn drops_flying(&self, to: usize) -> bool {
+        let w = self.leaves.len();
+        let forward = to > self.split;
+        self.leaves.iter().any(|l| {
+            let out = if forward { to.saturating_sub(l.leaf) > w - 1 } else { l.leaf.saturating_sub(to) > w - 1 };
+            out && !l.rests_on(if forward { PI } else { 0.0 })
+        })
+    }
+
     /// Slides the window of live leaves toward the reading position, recycling a leaf from one end to
     /// the other once it has settled (or fallen too far behind).
     fn place_window(&mut self, force: bool) {
@@ -653,7 +684,7 @@ impl Book {
             }
             if first > cur {
                 let l = &self.leaves[0];
-                let settled = (l.angle - PI).abs() < 0.12 && l.omega.abs() < 0.03 && !l.dragging;
+                let settled = l.rests_on(PI);
                 let behind = self.split.saturating_sub(l.leaf) > w - 1;
                 if !(force || settled || behind) {
                     break;
@@ -665,7 +696,7 @@ impl Book {
                 self.leaves.push(l);
             } else {
                 let l = &self.leaves[w - 1];
-                let settled = l.angle.abs() < 0.12 && l.omega.abs() < 0.03 && !l.dragging;
+                let settled = l.rests_on(0.0);
                 let ahead = l.leaf.saturating_sub(self.split) > w - 1;
                 if !(force || settled || ahead) {
                     break;
@@ -1017,14 +1048,18 @@ impl Book {
                         if self.instant && b.is_none() {
                             l.angle = snap;
                             l.omega = 0.0;
-                        } else if flyers > 1 && b.is_none() {
-                            let step = 0.18 * fdt;
-                            if d <= step {
+                        } else if snap != FRAC_PI_2 && (l.riffling || (flyers > 1 && b.is_none())) {
+                            // The riffle: the leaf's speed eases to the riffle's pace (it never jumps
+                            // there, nor back to a lone leaf's when the others have landed); a press
+                            // eases it to a stop over the brake's 400 ms.
+                            l.riffling = true;
+                            l.omega = ease_pf(l.omega, s * RIFFLE_SPEED * torque, RIFFLE_EASE, fdt);
+                            let step = l.omega * fdt;
+                            if step * s >= d {
                                 l.angle = snap;
                                 l.omega = 0.0;
                             } else {
-                                l.angle += s * step;
-                                l.omega = 0.18 * s;
+                                l.angle += step;
                             }
                         } else {
                             let accel = 0.008 * s * d.min(FRAC_PI_2).sin() * fdt * torque;
@@ -1053,6 +1088,9 @@ impl Book {
                         let after = (snap - l.angle).abs();
                         if snap != FRAC_PI_2 && d >= LAND_CUE && after < LAND_CUE {
                             landed = Some(landed.unwrap_or(0.0).max((d - after) / fdt.max(1e-4) * 60.0));
+                        }
+                        if l.angle == snap && l.omega == 0.0 {
+                            l.riffling = false;
                         }
                         if d < 0.005 && l.omega.abs() < 5e-4 {
                             l.angle = snap;
@@ -1382,6 +1420,7 @@ impl Book {
         let snap_before = l.snap;
         l.snap = None;
         l.dragging = true;
+        l.riffling = false;
         l.trail_origin = if l.angle > FRAC_PI_2 { PI } else { 0.0 };
         l.grab_u = hit.u;
         l.grab_v = hit.v;
@@ -1463,7 +1502,7 @@ impl Book {
                     if let Some(i) = self.pick(hit.left, false) {
                         for (j, l) in self.leaves.iter_mut().enumerate() {
                             if j != i && l.brake_start.is_some() {
-                                l.unbrake();
+                                l.unbrake(false);
                             }
                         }
                         self.lock(i, hit, x0, y0);
@@ -1500,12 +1539,14 @@ impl Book {
                 self.cooldown_until = t + 250.0;
             }
             Grip::Brake { t0, left, max_move, .. } => {
+                let click = !cancel && max_move < 5.0 && t - t0 < 400.0;
+                let turns = click && !self.zine_cover(left);
                 for l in &mut self.leaves {
                     if l.brake_start.is_some() {
-                        l.unbrake();
+                        l.unbrake(turns);
                     }
                 }
-                if !cancel && max_move < 5.0 && t - t0 < 400.0 {
+                if click {
                     if self.zine_cover(left) {
                         self.look.close();
                     } else {
@@ -1566,7 +1607,7 @@ impl Book {
         if let Some(i) = self.pick(left, true) {
             for (j, l) in self.leaves.iter_mut().enumerate() {
                 if j != i && l.brake_start.is_some() {
-                    l.unbrake();
+                    l.unbrake(false);
                 }
             }
             let l = &self.leaves[i];

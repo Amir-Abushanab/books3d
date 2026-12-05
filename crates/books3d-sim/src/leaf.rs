@@ -97,6 +97,8 @@ pub struct LiveLeaf {
     pub(crate) hide_frames: u32,
     /// Inside a chunk turning over: the chunk draws it.
     pub(crate) chunked: bool,
+    /// Flying with other leaves at the riffle's pace: it keeps that pace until it lands.
+    pub(crate) riffling: bool,
     curl: Curl,
     pub curl_uniforms: CurlUniforms,
     /// The posed chain in the page frame (stack offset included).
@@ -127,6 +129,7 @@ impl LiveLeaf {
             cursor_lift_offset: 0.0,
             hide_frames: 0,
             chunked: false,
+            riffling: false,
             curl: Curl::default(),
             curl_uniforms: CurlUniforms::default(),
             nodes: [Vec2::ZERO; NODES],
@@ -164,6 +167,12 @@ impl LiveLeaf {
             }
     }
 
+    /// Close enough to lying on `side` (0 or π), and slow enough, to leave the window: its shape there
+    /// is the block's.
+    pub(crate) fn rests_on(&self, side: f32) -> bool {
+        (self.angle - side).abs() < 0.12 && self.omega.abs() < 0.03 && !self.dragging
+    }
+
     pub(crate) fn heading_left(&self) -> bool {
         self.snap == Some(PI) || (self.snap.is_none() && self.omega > 0.0)
     }
@@ -172,9 +181,16 @@ impl LiveLeaf {
         self.snap == Some(0.0) || (self.snap.is_none() && self.omega < 0.0)
     }
 
-    /// Clears a brake; a leaf with a snap gets a nudge toward it.
-    pub(crate) fn unbrake(&mut self) {
+    /// Clears a brake. A leaf in a riffle, or joining one (`join`: the press was a click that turns
+    /// another leaf), eases back to the riffle's pace; any other leaf with a snap gets a nudge toward it.
+    pub(crate) fn unbrake(&mut self, join: bool) {
         self.brake_start = None;
+        if join && matches!(self.snap, Some(s) if s != FRAC_PI_2) {
+            self.riffling = true;
+        }
+        if self.riffling {
+            return;
+        }
         if let Some(s) = self.snap {
             let d = s - self.angle;
             if d != 0.0 {
