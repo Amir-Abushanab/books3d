@@ -7,6 +7,7 @@
  */
 
 import { DEFAULT_PAGE_WIDTH, defaultLang, isRecto, pageBox, pageCss } from "./page.ts";
+import { imageSize } from "./raster.ts";
 
 export interface PaginateOptions {
   /** The width pages are laid out at, in CSS pixels (the book's `pageSize`; default 528). */
@@ -22,11 +23,75 @@ const SAFETY = 2;
 
 const HEADING = /^H[1-6]$/;
 
+/** Measuring only, taken off the pages it returns: an image the pages leave out, and the size attributes given to one without them. */
+const GONE = "data-b3-gone";
+const SIZED = "data-b3-sized";
+
+type Sizes = Map<string, { width: number; height: number } | null>;
+
 /**
  * `html` split into pages (each page's HTML, for a book's `pages`), from page 1. Runs in the browser,
  * after the fonts the pages use have loaded (`await document.fonts.ready`), because it measures text.
+ * It measures before any image has loaded, so an `<img>` needs `width` and `height` attributes (or a
+ * CSS size) to take its room: `paginateAsync()` fetches the images and measures them first.
  */
 export function paginate(html: string, options: PaginateOptions = {}): string[] {
+  return layout(html, options, new Map());
+}
+
+/**
+ * `paginate()` once the document's fonts have loaded and every `<img>` in `html` has been fetched and
+ * decoded as the page images draw it: one without `width` and `height` attributes is measured at its
+ * natural size (under the pages' `max-width: 100%; height: auto`), and one that can't be fetched is
+ * left out, as the page images leave it out. The pages it returns keep the HTML as given.
+ */
+export async function paginateAsync(html: string, options: PaginateOptions = {}): Promise<string[]> {
+  await document.fonts.ready;
+  const source = document.createElement("template");
+  source.innerHTML = html;
+  const srcs = new Set([...source.content.querySelectorAll("img")].map((img) => img.getAttribute("src") ?? "").filter(Boolean));
+  const sizes: Sizes = new Map(await Promise.all([...srcs].map(async (src) => [src, await imageSize(src)] as const)));
+  return layout(html, options, sizes);
+}
+
+/** A dimension attribute as a number of pixels, if it is one. */
+const pixels = (v: string | null) => (v != null && /^\s*\d+(\.\d+)?\s*$/.test(v) ? Number.parseFloat(v) : null);
+
+/** Gives `root`'s images what they take on the page images: their size, or no room at all. */
+function sizeImages(root: ParentNode, sizes: Sizes): void {
+  for (const img of root.querySelectorAll("img")) {
+    const src = img.getAttribute("src") ?? "";
+    const size = sizes.get(src);
+    if (size === null) img.setAttribute(GONE, "");
+    if (!size?.width || !size.height) continue;
+    const w = pixels(img.getAttribute("width"));
+    const h = pixels(img.getAttribute("height"));
+    const added: string[] = [];
+    if (w == null && h == null) {
+      img.setAttribute("width", String(size.width));
+      img.setAttribute("height", String(size.height));
+      added.push("width", "height");
+    } else if (h == null && w != null && img.getAttribute("height") == null) {
+      img.setAttribute("height", String((w * size.height) / size.width));
+      added.push("height");
+    } else if (w == null && h != null && img.getAttribute("width") == null) {
+      img.setAttribute("width", String((h * size.width) / size.height));
+      added.push("width");
+    }
+    if (added.length) img.setAttribute(SIZED, added.join(" "));
+  }
+}
+
+/** Takes the measuring marks off `root` again. */
+function unmark(root: ParentNode): void {
+  for (const el of root.querySelectorAll(`[${GONE}]`)) el.removeAttribute(GONE);
+  for (const el of root.querySelectorAll(`[${SIZED}]`)) {
+    for (const a of (el.getAttribute(SIZED) ?? "").split(" ")) el.removeAttribute(a);
+    el.removeAttribute(SIZED);
+  }
+}
+
+function layout(html: string, options: PaginateOptions, sizes: Sizes): string[] {
   const box = pageBox(options.pageSize ?? DEFAULT_PAGE_WIDTH);
   // A page off screen, in a shadow root so the page's styles touch nothing else.
   const host = document.createElement("div");
@@ -34,7 +99,7 @@ export function paginate(html: string, options: PaginateOptions = {}): string[] 
   document.body.append(host);
   const shadow = host.attachShadow({ mode: "open" });
   const style = document.createElement("style");
-  style.textContent = pageCss(box, "#000", options.style);
+  style.textContent = `${pageCss(box, "#000", options.style)}\n[${GONE}] { display: none !important; }`;
   const pageEl = document.createElement("div");
   pageEl.className = "b3-page b3-recto";
   pageEl.lang = options.lang ?? defaultLang();
@@ -50,6 +115,7 @@ export function paginate(html: string, options: PaginateOptions = {}): string[] 
 
   const source = document.createElement("template");
   source.innerHTML = html;
+  sizeImages(source.content, sizes);
   const queue: Node[] = [];
   for (const node of source.content.childNodes) {
     if (node.nodeType === Node.ELEMENT_NODE) queue.push(node);
@@ -66,6 +132,7 @@ export function paginate(html: string, options: PaginateOptions = {}): string[] 
     const carry: Element[] = [];
     while (body.childElementCount > 1 && body.lastElementChild && HEADING.test(body.lastElementChild.tagName)) carry.unshift(body.lastElementChild);
     for (const n of carry) n.remove();
+    unmark(body);
     pages.push(body.innerHTML);
     body.replaceChildren();
     queue.unshift(...carry);

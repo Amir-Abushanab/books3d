@@ -1,14 +1,29 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pageBox, pageCss, pageMarkup } from "./page.ts";
-import { paginate } from "./paginate.ts";
+import { paginate, paginateAsync } from "./paginate.ts";
+
+// The page images' image fetch: every image is 800 × 600 at its natural size, but "gone.png", which can't be fetched.
+vi.mock("./raster.ts", () => ({
+  imageSize: (src: string) => Promise.resolve(src.endsWith("gone.png") ? null : { width: 800, height: 600 }),
+}));
 
 // happy-dom doesn't lay anything out: a stand-in layout puts each block of the type block under the
 // one before, CHARS characters to a line (a heading takes two lines more), from the block's top at 0.
 const box = pageBox();
 const CHARS = 60;
 const LINES = Math.floor(box.blockHeight / box.lead);
-const lines = (el: Element) => Math.max(1, Math.ceil((el.textContent ?? "").length / CHARS)) + (/^H[1-6]$/.test(el.tagName) ? 2 : 0);
+// An image takes the lines its height covers at the type block's width (as `max-width: 100%; height: auto`
+// does), from its width and height attributes; without them, or left out, none.
+const imageLines = (el: Element) =>
+  [...(el.tagName === "IMG" ? [el] : []), ...el.querySelectorAll("img")].reduce((n, img) => {
+    const w = Number(img.getAttribute("width"));
+    const h = Number(img.getAttribute("height"));
+    if (!w || !h || img.hasAttribute("data-b3-gone")) return n;
+    return n + Math.ceil((h * Math.min(1, box.blockWidth / w)) / box.lead);
+  }, 0);
+const lines = (el: Element) =>
+  (el.tagName === "IMG" ? 0 : Math.max(1, Math.ceil((el.textContent ?? "").length / CHARS))) + (/^H[1-6]$/.test(el.tagName) ? 2 : 0) + imageLines(el);
 let real: typeof Element.prototype.getBoundingClientRect;
 
 beforeEach(() => {
@@ -108,5 +123,43 @@ describe("hyphenation", () => {
     expect(seen).toContain("de");
     expect(pageMarkup("<p>x</p>", 1, "", "", "fr")).toContain('lang="fr"');
     expect(pageCss(pageBox(), "#000")).toMatch(/\.b3-body \{ -webkit-hyphens: auto; hyphens: auto; \}/);
+  });
+});
+
+describe("paginateAsync", () => {
+  beforeEach(() => {
+    Object.defineProperty(document, "fonts", { value: { ready: Promise.resolve() }, configurable: true });
+  });
+
+  // Text that fills all but four lines of a page, an image without a size (taller than that at the
+  // type block's width), and the rest.
+  const html = () => `<p>${"abcd ".repeat(((LINES - 4) * CHARS) / 5).trim()}</p><img src="pic.png" alt=""><p>${words(40, 500)}</p>`;
+  const tall = Math.ceil((600 * Math.min(1, box.blockWidth / 800)) / box.lead);
+
+  it("measures an image without a size at the size the page images draw it, so nothing runs off the page", async () => {
+    expect(tall).toBeGreaterThan(4);
+    // Measured before it loads, the image takes no room and the page holds more than it can.
+    const sync = paginate(html());
+    expect(sync[0]).toContain("<img");
+    const pages = await paginateAsync(html());
+    for (const p of pages) expect(totalLines(p)).toBeLessThanOrEqual(LINES);
+    // The image doesn't fit under the text: it opens the next page, with what follows.
+    expect(pages[0]).not.toContain("<img");
+    expect(pages[1]).toMatch(/^<img/);
+    expect(text(pages)).toEqual(text([html()]));
+  });
+
+  it("gives back the HTML as written, without the sizes it measured with", async () => {
+    const pages = await paginateAsync(`<p>one</p><img src="pic.png" alt="a picture"><img src="b.png" width="400" alt=""><p>two</p>`);
+    const out = pages.join("");
+    expect(out).toContain('<img src="pic.png" alt="a picture">');
+    expect(out).toContain('<img src="b.png" width="400" alt="">');
+    expect(out).not.toMatch(/data-b3|height=/);
+  });
+
+  it("measures an image the page images leave out as taking no room", async () => {
+    const pages = await paginateAsync(`<p>${"abcd ".repeat(((LINES - 4) * CHARS) / 5).trim()}</p><img src="gone.png" width="800" height="600"><p>end</p>`);
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).toContain('<img src="gone.png" width="800" height="600">');
   });
 });

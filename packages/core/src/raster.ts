@@ -35,18 +35,26 @@ function dataUrl(url: string): Promise<string> {
 
 const absolute = (src: string) => new URL(src, document.baseURI).href;
 
-/** An image source as a data URL that decodes, once (a server can answer a missing image with a page), and the sources that failed. */
+/**
+ * An image source as a data URL that decodes, and its natural size, once (a server can answer a
+ * missing image with a page); and the sources that failed.
+ */
+interface Fetched {
+  url: string;
+  width: number;
+  height: number;
+}
 const failed = new Set<string>();
-const images = new Map<string, Promise<string>>();
-function imageUrl(url: string): Promise<string> {
+const images = new Map<string, Promise<Fetched>>();
+function imageUrl(url: string): Promise<Fetched> {
   let p = images.get(url);
   if (!p) {
-    p = dataUrl(url)
+    p = (url.startsWith("data:") ? Promise.resolve(url) : dataUrl(url))
       .then(async (data) => {
         const img = new Image();
         img.src = data;
         await img.decode();
-        return data;
+        return { url: data, width: img.naturalWidth, height: img.naturalHeight };
       })
       .catch((e: unknown) => {
         failed.add(url);
@@ -70,6 +78,14 @@ export function fetchImage(src: string): Promise<boolean> {
         () => true,
         () => false,
       );
+}
+
+/** The natural size the pages draw an image source at (fetched and decoded once), or null when they leave it out. */
+export function imageSize(src: string): Promise<{ width: number; height: number } | null> {
+  return imageUrl(src.startsWith("data:") ? src : absolute(src)).then(
+    ({ width, height }) => ({ width, height }),
+    () => null,
+  );
 }
 
 /** `@font-face` rules embedding `fonts`, which are also added to the document (for the page text and the paginator). */
@@ -103,7 +119,7 @@ async function embedImages(root: Element): Promise<void> {
       const src = img.getAttribute("src");
       if (!src || src.startsWith("data:")) return;
       try {
-        img.setAttribute("src", await imageUrl(absolute(src)));
+        img.setAttribute("src", (await imageUrl(absolute(src))).url);
       } catch {
         img.remove();
       }
