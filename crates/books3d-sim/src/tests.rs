@@ -1374,3 +1374,58 @@ fn a_held_key_never_drops_a_leaf_in_the_air() {
         assert!(turned >= 30, "the held key turned only {} leaves", turned - 20);
     }
 }
+
+#[test]
+fn a_pointer_resting_on_the_right_page_never_jerks_the_leaves_turning_under_it() {
+    // With the pointer over the right page, a leaf in the air kept the hover (its small curl instead
+    // of its flight's, dropped in one frame at upright); a lifted leaf dropped through the one under
+    // it the frame it set off; and a leaf turned by a click folded flat and back within a few frames
+    // around upright. Now the hover waits for the leaf that comes to rest on top, the lift turns with
+    // the leaf, and a click flies its leaf as a key does: turned by keys or clicks, one or many.
+    for hz in [60.0, 144.0] {
+        for (gap, clicks, count) in [(0.0, true, 1), (0.0, false, 1), (250.0, false, 8), (250.0, true, 8), (150.0, true, 8), (400.0, false, 8)] {
+            let mut r = Run::new(60, 20, hz);
+            let hit = Hit { left: false, u: 0.6, v: 0.5, edge: None };
+            let hover = Some(Hover { ndc: Vec2::new(0.5, 0.0), hit: Some(hit) });
+            r.book.set_hover(hover);
+            r.seconds(1.0);
+            let t0 = r.now;
+            let mut next = 0;
+            let mut up = None;
+            let mut prev: Vec<(usize, f32, f32)> = Vec::new();
+            let (mut roll, mut lift) = (0.0f32, 0.0f32);
+            let what = format!("{hz} Hz, {count} {} {gap} ms apart", if clicks { "clicks" } else { "turns" });
+            while r.now - t0 < 3500.0 {
+                if next < count && r.now - t0 >= f64::from(next as u32) * gap {
+                    if clicks {
+                        r.book.pointer_down(900.0, 480.0, Some(hit), r.now);
+                        up = Some(r.now + 70.0);
+                    } else {
+                        r.book.flip(1);
+                    }
+                    next += 1;
+                }
+                if up.is_some_and(|t| t <= r.now) {
+                    r.book.pointer_up(r.now, false);
+                    r.book.set_hover(hover);
+                    up = None;
+                }
+                r.frame();
+                let per = 60.0 / hz;
+                for l in r.book.live() {
+                    let a = l.render_angle;
+                    assert!(!(l.hovered && a > 0.05 && a < PI - 0.05), "{what}: leaf {} hovered in the air at {a}", l.leaf);
+                    let Some(&(_, amount, off)) = prev.iter().find(|p| p.0 == l.leaf) else { continue };
+                    if a > 0.3 && a < 2.3 {
+                        roll = roll.max((l.curl_uniforms.amount - amount).abs() / per);
+                    }
+                    lift = lift.max((l.cursor_lift_offset - off).abs() / per);
+                }
+                prev = r.book.live().iter().map(|l| (l.leaf, l.curl_uniforms.amount, l.cursor_lift_offset)).collect();
+            }
+            // A lone leaf's roll changes slowly in the air (riffling leaves turn three times as fast).
+            assert!(count > 1 || roll < 0.9, "{what}: a leaf's roll jumped {roll} in a frame");
+            assert!(lift < 0.004, "{what}: a leaf's lift jumped {lift} in a frame");
+        }
+    }
+}

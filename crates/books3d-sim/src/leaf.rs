@@ -41,6 +41,9 @@ pub(crate) struct Curl {
     was_dragged: bool,
     /// The roll the hand last gave the leaf, blended into what follows once it lets go.
     held: Option<Held>,
+    /// Hovered last frame, and the hover's roll blended into what follows when a moving leaf loses it.
+    was_hovered: bool,
+    unhovered: Option<Unhovered>,
     /// Whether any of it is still on its way to where it is heading.
     moving: bool,
 }
@@ -52,6 +55,16 @@ const HANDOFF_S: f32 = 0.3;
 #[derive(Clone, Copy, Debug)]
 struct Held {
     applied: f32,
+    angle: f32,
+    span: f32,
+    k: f32,
+}
+
+/// The roll a moving leaf had as the pointer stopped hovering it (after the edge-on fade), and how far
+/// the hand-off is.
+#[derive(Clone, Copy, Debug)]
+struct Unhovered {
+    amount: f32,
     angle: f32,
     span: f32,
     k: f32,
@@ -199,6 +212,11 @@ impl LiveLeaf {
         }
     }
 
+    /// The press on it was a click: it flies on as a kicked leaf, not as one let go of.
+    pub(crate) fn clicked(&mut self) {
+        self.curl.was_dragged = false;
+    }
+
     /// The drag flop: while held near upright, the outer half flops toward the pull; after release it
     /// relaxes as the leaf travels on.
     pub(crate) fn update_flop(&mut self, params: &Params, fdt: f32, now_ms: f64) {
@@ -316,7 +334,7 @@ impl LiveLeaf {
         let (mut applied, mut angle, mut span) = (c.applied, c.angle, (params.span * (1.0 + 1.2 * inner)).max(0.001));
         // The hand-off: from the roll the hand last gave the leaf to the flight's own, over 0.3 s, so
         // letting go never drops (or snaps up) the curl, its twist or its span.
-        c.moving = c.curl != curl_target || c.angle != target || c.applied_vel != 0.0 || c.held.is_some();
+        c.moving = c.curl != curl_target || c.angle != target || c.applied_vel != 0.0 || c.held.is_some() || c.unhovered.is_some();
         if self.dragging {
             c.held = Some(Held { applied, angle, span, k: 0.0 });
         } else if let Some(h) = &mut c.held {
@@ -330,8 +348,29 @@ impl LiveLeaf {
                 span = h.span + (span - h.span) * t;
             }
         }
+        let mut amount = applied * facing;
+        // A moving leaf the pointer stops hovering (it set off, or the hover went to the leaf under it)
+        // hands the hover's roll to the flight's over the same 0.3 s, instead of in one frame.
+        if hovered || self.dragging {
+            c.unhovered = None;
+        } else if c.was_hovered && !settled {
+            let u = self.curl_uniforms;
+            c.unhovered = Some(Unhovered { amount: u.amount, angle: u.angle, span: u.span, k: 0.0 });
+        }
+        c.was_hovered = hovered;
+        if let Some(h) = &mut c.unhovered {
+            h.k += dt / HANDOFF_S;
+            if h.k >= 1.0 {
+                c.unhovered = None;
+            } else {
+                let t = smoothstep01(h.k);
+                amount = h.amount + (amount - h.amount) * t;
+                angle = h.angle + (angle - h.angle) * t;
+                span = h.span + (span - h.span) * t;
+            }
+        }
         self.curl_uniforms = CurlUniforms {
-            amount: applied * facing,
+            amount,
             power: params.curl_power.max(0.01),
             angle,
             pivot_u: params.pivot_u,

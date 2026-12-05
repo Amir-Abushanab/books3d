@@ -1190,7 +1190,9 @@ impl Book {
 
     fn update_hover(&mut self) {
         let pick = match (self.grip, self.hover.and_then(|h| h.hit)) {
-            (Grip::Idle, Some(hit)) => self.pick(hit.left, false).map(|i| (i, hit)),
+            // A leaf on its way somewhere isn't hovered: it flies with its own curl, and the hover waits
+            // for the leaf that comes to rest on top.
+            (Grip::Idle, Some(hit)) => self.pick(hit.left, false).filter(|&i| !self.leaves[i].moving()).map(|i| (i, hit)),
             _ => None,
         };
         for (i, l) in self.leaves.iter_mut().enumerate() {
@@ -1219,7 +1221,10 @@ impl Book {
                 l.cursor_lift = target;
             }
             l.cursor_lift_target = target;
-            l.cursor_lift_offset = if left { -1.0 } else { 1.0 } * CURSOR_LIFT * l.cursor_lift;
+            // Off its stack, toward the reader on the right and away on the left: the direction turns
+            // with the leaf (at rest, ±1), so a lifted leaf that sets off doesn't drop through the one
+            // under it the frame it stops being the top one.
+            l.cursor_lift_offset = l.render_angle.cos() * CURSOR_LIFT * l.cursor_lift;
         }
     }
 
@@ -1572,8 +1577,11 @@ impl Book {
                         self.look.close();
                     } else if click {
                         // A click isn't a release: the turn it asks for kicks the leaf, which is not
-                        // tracked as the dragged one (it would count its own flight again).
+                        // tracked as the dragged one (it would count its own flight again), and flies
+                        // with a kicked leaf's curl (a let-go leaf's folds flat for the few frames around
+                        // upright, which at a turn's pace snapped its curl off and back on).
                         l.was_dragging_prev = false;
+                        l.clicked();
                         self.request_turn(if left_half { -1 } else { 1 });
                     }
                 } else {
