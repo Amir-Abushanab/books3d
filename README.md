@@ -127,8 +127,8 @@ The physics lives in its own crate with no GPU dependency. Every host runs the s
 
 | Build | main wasm (gzip) | JS glue and chunk loader (gzip) | chunks (gzip): shelf, spin, read, zine, shared |
 | --- | --- | --- | --- |
-| WebGPU | 104 KB | 15 + 1.4 KB | 2.7, 2.5, 2.6, 0.7, 0.5 KB |
-| WebGL 2 fallback | 728 KB | 14 + 1.4 KB | 2.7, 2.2, 2.6, 0.7, 0.5 KB |
+| WebGPU | 106 KB | 15 + 1.4 KB | 2.7, 2.5, 2.6, 0.7, 0.5 KB |
+| WebGL 2 fallback | 730 KB | 14 + 1.4 KB | 2.7, 2.2, 2.6, 0.7, 0.5 KB |
 
 Each build is a main module, which is all an open book needs, and a wasm chunk for each of the engine's optional parts (`crates/books3d-engine/src/parts.rs`, cut out by wasm-split): the shelf, the closed book's spin and flapping boards, read mode, and a zine's rules. A page downloads the parts its book needs with the main module (a closed book its spin, a shelf the shelf and the spin, a phone read mode) and the others when they are wanted: the spin as an open book starts to close (it is in before the boards are shut), read mode when it is turned on, a zine's rules before the design that asks for them. A part that can't be downloaded is retried once, then fails with an error named `Books3dLoadError` (a network problem: the page doesn't fall back to WebGL for it). Every file but each build's entry has its content hash in its name. The WebGL build carries naga's WGSL-to-GLSL translator and only loads where WebGPU isn't available. `build-web.sh` fails if a main module or a chunk grows past its budget (110 KB gzipped for the WebGPU main module, about 8 KB of it the shader's source, minified at build time).
 
