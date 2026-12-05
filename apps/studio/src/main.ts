@@ -43,8 +43,8 @@ const save = () => {
 const query = new URLSearchParams(location.search);
 const pick = query.get("backend");
 const backend: Backend | "auto" = pick === "webgpu" || pick === "webgl" ? pick : "auto";
-// The studio opens in the dark theme unless told otherwise (`?light`, `?dark=0`, or the saved setting).
-design.dark = query.has("light") ? false : query.has("dark") ? query.get("dark") !== "0" : (saved.design?.dark ?? true);
+// The studio opens in the light theme unless told otherwise (`?dark`, `?light`, `?dark=0`, or the saved setting).
+design.dark = query.has("light") ? false : query.has("dark") ? query.get("dark") !== "0" : (saved.design?.dark ?? false);
 const theme = () => document.documentElement.classList.toggle("dark", design.dark);
 theme();
 
