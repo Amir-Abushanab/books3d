@@ -80,7 +80,11 @@ function inverse([a, b, c, d, e, f]: number[]): number[] {
   return [d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det];
 }
 
-/** A word in its own box, and where that box sits on the page (CSS px of the page). */
+/**
+ * A word in its own box: where the page image prints it (CSS px of the page), and where its box is
+ * laid out (across, that can differ: a justified line of words in boxes is spread only at its spaces,
+ * and a line of Chinese or Japanese, which is spread between its characters, not at all).
+ */
 interface Word {
   el: HTMLElement;
   /** A block whose words couldn't be boxed (it takes a fit of its own). */
@@ -89,6 +93,9 @@ interface Word {
   y: number;
   w: number;
   h: number;
+  /** The box's own left and width. */
+  bx: number;
+  bw: number;
 }
 
 export class TextLayer {
@@ -189,8 +196,10 @@ export class TextLayer {
         const n = w.block ? fx * fy : 4;
         for (let k = 0; k < n; k++) {
           const [X, Y] = [to[at0 + 2 * k], to[at0 + 2 * k + 1]];
-          local.push(from[at0 + 2 * k] - w.x, from[at0 + 2 * k + 1] - w.y);
-          at.push(a * X + c * Y + e - w.x, b * X + d * Y + f - w.y);
+          // The box's own corner, from where the word is printed (only across can they differ).
+          const lx = w.block ? from[at0 + 2 * k] - w.x : ((from[at0 + 2 * k] - w.x) * w.bw) / (w.w || 1);
+          local.push(lx, from[at0 + 2 * k + 1] - w.y);
+          at.push(a * X + c * Y + e - w.bx, b * X + d * Y + f - w.y);
         }
         at0 += 2 * n;
         const t = fitAffine(local, at);
@@ -279,9 +288,73 @@ export class TextLayer {
   }
 }
 
+/** Scripts written without spaces between words (a line may break between most of their characters), and Korean, whose lines break inside words. */
+const UNSPACED =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\u3000-\u303F\uFF00-\uFFEF]/u;
+/** What a line may not start with (closing and stopping punctuation, small kana, the long vowel and iteration marks) or end with (opening brackets). */
+const NO_START =
+  /^[\p{Pe}\p{Pf}\p{Po}\p{Pd}\u30FC\u309D\u309E\u30FD\u30FE\u3005\u303B\u3041\u3043\u3045\u3047\u3049\u3063\u3083\u3085\u3087\u308E\u3095\u3096\u30A1\u30A3\u30A5\u30A7\u30A9\u30C3\u30E3\u30E5\u30E7\u30EE\u30F5\u30F6\u31F0-\u31FF\u309B\u309C]/u;
+const NO_END = /[\p{Ps}\p{Pi}]$/u;
+
+const segmenters = new Map<string, Intl.Segmenter | null>();
+function segmenter(lang: string, granularity: "word" | "grapheme"): Intl.Segmenter | null {
+  const key = `${granularity} ${lang}`;
+  let s = segmenters.get(key);
+  if (s === undefined) {
+    s = null;
+    if (typeof Intl.Segmenter === "function") {
+      try {
+        s = new Intl.Segmenter(lang || undefined, { granularity });
+      } catch {
+        // Not a language tag: the default locale's rules.
+        s = new Intl.Segmenter(undefined, { granularity });
+      }
+    }
+    segmenters.set(key, s);
+  }
+  return s;
+}
+
+/**
+ * The words of `text` in `lang`, as [start, end) offsets: its runs of non-spaces, and those in a script
+ * written without spaces (Chinese, Japanese, Thai…) cut into words by `Intl.Segmenter`. A run is cut
+ * only between two of that script's characters where a line may break, so no box allows a break the
+ * page image doesn't (each box is a break opportunity either side): a closing bracket or stop stays
+ * with the word before it, an opening bracket with the word after, and letters of other scripts
+ * (Latin inside Japanese, say) with their neighbours.
+ */
+export function wordSpans(text: string, lang: string): [number, number][] {
+  const out: [number, number][] = [];
+  for (const m of text.matchAll(/\S+/g)) {
+    const start = m.index ?? 0;
+    const run = m[0];
+    const seg = UNSPACED.test(run) ? segmenter(lang, "word") : null;
+    if (!seg) {
+      out.push([start, start + run.length]);
+      continue;
+    }
+    let from = 0;
+    for (const { index } of seg.segment(run)) {
+      if (index === 0) continue;
+      const before = run.slice(from, index);
+      const after = run.slice(index);
+      const a = [...before].at(-1) ?? "";
+      const b = String.fromCodePoint(after.codePointAt(0) ?? 0);
+      if (UNSPACED.test(a) && UNSPACED.test(b) && !NO_END.test(a) && !NO_START.test(b)) {
+        out.push([start + from, start + index]);
+        from = index;
+      }
+    }
+    out.push([start + from, start + run.length]);
+  }
+  return out;
+}
+
 /**
  * Puts each word of a laid-out page (`sheet`, untransformed) in a box of its own and says where it
- * is. A word broken across lines (hyphenated) stays as it is, so the lines break as before.
+ * is. A word broken across lines (hyphenated) stays as it is, so the lines break as before; one in a
+ * script whose lines break inside words without a hyphen (Chinese, Japanese, Thai, Korean) is boxed a
+ * line at a time, cut where its line breaks.
  */
 function boxWords(sheet: HTMLElement): Word[] {
   const origin = sheet.getBoundingClientRect();
@@ -289,16 +362,42 @@ function boxWords(sheet: HTMLElement): Word[] {
   const walk = document.createTreeWalker(sheet, NodeFilter.SHOW_TEXT);
   for (let t = walk.nextNode(); t; t = walk.nextNode()) texts.push(t as Text);
   // Measure every word first, then box them (boxing as it goes would lay the page out again each time).
-  const found: { text: Text; start: number; end: number; y: number }[] = [];
+  const found: { text: Text; start: number; end: number; x: number; w: number; y: number }[] = [];
   const range = document.createRange();
+  const rects = (text: Text, start: number, end: number) => {
+    range.setStart(text, start);
+    range.setEnd(text, end);
+    return range.getClientRects();
+  };
+  const add = (text: Text, start: number, end: number, r: DOMRect) =>
+    found.push({ text, start, end, x: r.left - origin.left, w: r.width, y: r.top + r.height / 2 });
   for (const text of texts) {
-    for (const m of text.data.matchAll(/\S+/g)) {
-      const start = m.index ?? 0;
-      range.setStart(text, start);
-      range.setEnd(text, start + m[0].length);
-      const rects = range.getClientRects();
-      const r = rects[0];
-      if (rects.length === 1 && r.width > 0) found.push({ text, start, end: start + m[0].length, y: r.top + r.height / 2 });
+    const lang = text.parentElement?.closest<HTMLElement>("[lang]")?.lang ?? "";
+    for (const [start, end] of wordSpans(text.data, lang)) {
+      const r = rects(text, start, end);
+      if (r.length === 1 && r[0].width > 0) add(text, start, end, r[0]);
+      else if (r.length > 1 && UNSPACED.test(text.data.slice(start, end))) {
+        // Broken across lines: a box for each line's part, cut between the characters the line breaks between.
+        const graphemes = segmenter(lang, "grapheme");
+        if (!graphemes) continue;
+        let from = start;
+        let line = Number.NaN;
+        let height = 0;
+        const part = (to: number) => {
+          const p = rects(text, from, to);
+          if (p.length === 1 && p[0].width > 0) add(text, from, to, p[0]);
+          from = to;
+        };
+        for (const g of graphemes.segment(text.data.slice(start, end))) {
+          const at = start + g.index;
+          const c = rects(text, at, at + g.segment.length)[0];
+          if (!c || c.height === 0) continue;
+          if (!Number.isNaN(line) && Math.abs(c.top - line) > height / 2) part(at);
+          line = c.top;
+          height = c.height;
+        }
+        part(end);
+      }
     }
   }
   const boxes: HTMLElement[] = [];
@@ -340,8 +439,11 @@ function boxWords(sheet: HTMLElement): Word[] {
   // An unboxed block takes a transform of its own, fitted over it (a nested one only through its parent's).
   const blocks = [...unboxed].filter((b) => b !== sheet && ![...unboxed].some((o) => o !== b && o.contains(b))) as HTMLElement[];
   for (const b of blocks) b.classList.add("b3-fit");
+  const printed = new Map(boxes.map((el, i) => [el, found[found.length - 1 - i]]));
   return [...left, ...blocks].map((el) => {
     const r = el.getBoundingClientRect();
-    return { el, block: blocks.includes(el), x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height };
+    const box = { el, x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height, bx: r.left - origin.left, bw: r.width };
+    const at = printed.get(el);
+    return blocks.includes(el) ? { ...box, block: true } : at ? { ...box, x: at.x, w: at.w } : box;
   });
 }

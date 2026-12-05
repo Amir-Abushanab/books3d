@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitAffine } from "./text-layer.ts";
+import { fitAffine, wordSpans } from "./text-layer.ts";
 
 describe("fitAffine", () => {
   it("recovers an affine map from four corners", () => {
@@ -32,5 +32,39 @@ describe("fitAffine", () => {
 
   it("refuses points that span no area", () => {
     expect(fitAffine([0, 0, 1, 1, 2, 2], [0, 0, 1, 1, 2, 2])).toBeNull();
+  });
+});
+
+describe("wordSpans", () => {
+  const words = (text: string, lang: string) => wordSpans(text, lang).map(([a, b]) => text.slice(a, b));
+
+  it("takes runs of non-spaces as words in spaced scripts", () => {
+    expect(words("  Well-known words, (and) more ", "en")).toEqual(["Well-known", "words,", "(and)", "more"]);
+    expect(words("كانت الشمس قد بدأت", "ar")).toEqual(["كانت", "الشمس", "قد", "بدأت"]);
+  });
+
+  it("cuts Japanese, Chinese and Thai into words, covering every character once", () => {
+    for (const [text, lang] of [
+      ["朝の駅は、いつもより静かだった。", "ja"],
+      ["清晨的小镇还没有完全醒来，街角的面包店已经亮起了灯。", "zh"],
+      ["เช้าวันนี้ฝนตกปรอยๆ", "th"],
+    ]) {
+      const w = words(text, lang);
+      expect(w.length).toBeGreaterThan(3);
+      expect(w.join("")).toBe(text);
+    }
+  });
+
+  it("never starts a word with closing punctuation or ends one with an opening bracket", () => {
+    const w = words("「また会えますか」と書かれた一行が、なぜか頭から離れない。", "ja");
+    for (const x of w) {
+      expect(x).not.toMatch(/^[」、。]/);
+      expect(x).not.toMatch(/「$/);
+    }
+    expect(w[0].startsWith("「")).toBe(true);
+  });
+
+  it("keeps letters of other scripts with their neighbours", () => {
+    expect(words("Wi-Fiを使う", "ja")[0]).toBe("Wi-Fiを");
   });
 });
