@@ -73,17 +73,27 @@ const asShelf = query.has("shelf");
 // Classics in the public domain; the one in hand to start with has the demo's pages.
 const shelfBooks: ShelfBook[] = (
   [
-    ["#2b3352", "#b89450", 2.6, 120, "Moby-Dick", "Herman Melville"],
-    ["#6b2d2a", "#e2c27a", 1.8, 80, "Pride and Prejudice", "Jane Austen"],
-    ["#2f4a3a", "#d8c690", 3.2, 150, "Middlemarch", "George Eliot"],
-    ["#c9a96e", "#3a2a1a", 2.2, 100, "Frankenstein", "Mary Shelley"],
-    ["#1d1d22", "#c8a25a", 3.4, 160, TITLE, AUTHOR],
-    ["#8a5a3c", "#f1dfb0", 1.6, 70, "Walden", "Henry David Thoreau"],
-    ["#3d5a7a", "#e8d9a8", 2.8, 130, "The Odyssey", "Homer"],
-    ["#d8d2c4", "#7a2a2a", 2.0, 90, "Dracula", "Bram Stoker"],
-    ["#5a2f4f", "#e6c98a", 2.4, 110, "Little Women", "Louisa May Alcott"],
-    ["#24403f", "#d6b36a", 3.0, 140, "Bleak House", "Charles Dickens"],
-    ["#7a6a3a", "#1d1c1a", 1.9, 84, "The Time Machine", "H. G. Wells"],
+    ["#3a4a5c", "#e4cf9a", 2.4, 110, "Jane Eyre", "Charlotte Brontë"],
+    ["#4f3b2a", "#e8c98a", 2.0, 90, "Wuthering Heights", "Emily Brontë"],
+    ["#a8b0a0", "#2a2a2a", 3.3, 150, "Great Expectations", "Charles Dickens"],
+    ["#2b3352", "#b89450", 2.9, 120, "Moby-Dick", "Herman Melville"],
+    ["#6b2d2a", "#e2c27a", 2.2, 80, "Pride and Prejudice", "Jane Austen"],
+    ["#e1c66a", "#2c2a26", 3.55, 160, "The Count of Monte Cristo", "Alexandre Dumas"],
+    ["#2f4a3a", "#d8c690", 3.4, 150, "Middlemarch", "George Eliot"],
+    ["#c9a96e", "#3a2a1a", 2.5, 100, "Frankenstein", "Mary Shelley"],
+    ["#456f8f", "#f0e2b8", 3.1, 140, "Anna Karenina", "Leo Tolstoy"],
+    ["#9a4a3a", "#f2dcae", 2.3, 96, "Treasure Island", "Robert Louis Stevenson"],
+    ["#1d1d22", "#c8a25a", 3.0, 160, TITLE, AUTHOR],
+    ["#8a5a3c", "#f1dfb0", 1.95, 70, "Walden", "Henry David Thoreau"],
+    ["#3d5a7a", "#e8d9a8", 3.0, 130, "The Odyssey", "Homer"],
+    ["#d8d2c4", "#7a2a2a", 2.3, 90, "Dracula", "Bram Stoker"],
+    ["#5a2f4f", "#e6c98a", 2.7, 110, "Little Women", "Louisa May Alcott"],
+    ["#24403f", "#d6b36a", 3.2, 140, "Bleak House", "Charles Dickens"],
+    ["#7a6a3a", "#1d1c1a", 1.92, 84, "The Time Machine", "H. G. Wells"],
+    ["#b8573a", "#f4e4c0", 3.5, 160, "Don Quixote", "Miguel de Cervantes"],
+    ["#5d6b4a", "#efe0b0", 2.6, 104, "Emma", "Jane Austen"],
+    ["#30303a", "#cfa860", 2.1, 88, "The Scarlet Letter", "Nathaniel Hawthorne"],
+    ["#7d8fa0", "#22303a", 2.2, 92, "Persuasion", "Jane Austen"],
   ] as const
 ).map(([cover, accent, thickness, leaves, title, author], i) => ({
   ...design,
@@ -94,11 +104,11 @@ const shelfBooks: ShelfBook[] = (
   open: false,
   title,
   author,
-  ...(i === 4 ? { pages: paginate(TEXT, { style: STYLE }), pageStyle: STYLE, leaves: undefined } : {}),
+  ...(i === 10 ? { pages: paginate(TEXT, { style: STYLE }), pageStyle: STYLE, leaves: undefined } : {}),
 }));
 if (rtl) {
-  shelfBooks.splice(5, 0, { ...design, cover: "#1f4a4a", accent: "#e0c07a", thickness: 1.6, open: false, ...rtlBook, leaves: undefined });
-  shelfBooks.splice(8, 0, {
+  shelfBooks.splice(13, 0, { ...design, cover: "#1f4a4a", accent: "#e0c07a", thickness: 2.0, open: false, ...rtlBook, leaves: undefined });
+  shelfBooks.splice(16, 0, {
     ...design,
     cover: "#4a2f2a",
     accent: "#e8d2a0",
@@ -111,7 +121,7 @@ if (rtl) {
     dir: "rtl",
   });
 }
-let selectedNow = 4;
+let selectedNow = 10;
 // The page counter: leaves on the left, of how many.
 const showPage = () => {
   const b = asShelf ? shelfBooks[selectedNow] : undefined;
@@ -122,7 +132,7 @@ const showPage = () => {
 const target: Book | Shelf = asShelf
   ? await createShelf($<HTMLCanvasElement>("book"), {
       books: shelfBooks,
-      selected: 4,
+      selected: 10,
       params,
       backend,
       readMode,
