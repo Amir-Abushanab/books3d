@@ -1429,3 +1429,81 @@ fn a_pointer_resting_on_the_right_page_never_jerks_the_leaves_turning_under_it()
         }
     }
 }
+
+#[test]
+fn moving_the_pointer_across_the_spine_rolls_the_book_smoothly() {
+    // Crossing the spine flips the push's target from a fifth of the book one way to a fifth the
+    // other (the page under the cursor rolls toward the reader), cross-faded over 400 ms from the
+    // push as it is; the whole book turns with it (the page frame) while the leaves and blocks curl
+    // back against the turn, so the fore-edges stay put and the gutter rolls. Side to side, slowly or
+    // in quick 20 px wiggles, nothing jumps in a frame and the push never carries on the old way.
+    for hz in [60.0, 144.0] {
+        let per = 60.0 / hz;
+        // Canvas x (−1…1) a frame: wiggles 20 px either side of the spine on a 960 px canvas, then
+        // passes across the book of 1.5 s and 0.5 s.
+        let mut path: Vec<f32> = (0..(4.0 * hz) as usize).map(|f| if ((f as f32 / (0.25 * hz)) as usize).is_multiple_of(2) { -0.04 } else { 0.04 }).collect();
+        let wiggles = path.len();
+        for secs in [1.5, 0.5] {
+            let n = (secs * hz) as usize;
+            for k in 0..2 * n {
+                let t = k as f32 / n as f32;
+                path.push(if t < 1.0 { -0.625 + 1.25 * t } else { 0.625 - 1.25 * (t - 1.0) });
+            }
+        }
+        let mut r = Run::new(18, 9, hz);
+        let hover = |px: f32| Some(Hover { ndc: Vec2::new(px, 0.0), hit: Some(Hit { left: px < 0.0, u: (px.abs() / 0.6).min(1.0), v: 0.5, edge: None }) });
+        r.book.set_hover(hover(path[0]));
+        r.seconds(2.0);
+        let world = |b: &Book| {
+            let (s, c) = b.frame_yaw().sin_cos();
+            let split = b.split();
+            let top = |leaf: usize| b.live().iter().find(|l| l.leaf == leaf).expect("live").nodes;
+            [top(split - 1), top(split)]
+                .into_iter()
+                .chain([b.block(0).layers[0], b.block(1).layers[0]].map(|l| std::array::from_fn::<_, NODES, _>(|k| l[k * (BLOCK_NODES - 1) / (NODES - 1)])))
+                .map(|n| n.map(|v| Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)))
+                .collect::<Vec<_>>()
+        };
+        let mut prev = world(&r.book);
+        let (mut step, mut yaw, mut tip, mut range) = (0.0f32, 0.0f32, 0.0f32, (f32::MAX, f32::MIN));
+        let mut last = (r.book.push, r.book.frame_yaw());
+        let mut side = 0.0f32;
+        for (f, &px) in path.iter().enumerate() {
+            r.book.set_hover(hover(px));
+            r.frame();
+            let now = world(&r.book);
+            for (a, b) in prev.iter().zip(&now) {
+                for (p, q) in a.iter().zip(b) {
+                    step = step.max((*q - *p).length() / per);
+                }
+                tip = tip.max((b[NODES - 1] - a[NODES - 1]).length() / per);
+            }
+            let fy = r.book.frame_yaw();
+            yaw = yaw.max((fy - last.1).abs() / per);
+            range = (range.0.min(fy), range.1.max(fy));
+            // The cursor resting either side of the spine: the push heads for that side's page from the
+            // moment it crosses (pushing that page's progress back toward the reader).
+            let s = if px < 0.0 { -1.0 } else { 1.0 };
+            if f < wiggles && side != 0.0 {
+                assert!((r.book.push - last.0) * s <= 1e-6, "{hz} Hz, frame {f} at {px}: the push carried on the old way");
+            }
+            side = s;
+            last = (r.book.push, fy);
+            prev = now;
+        }
+        // Measured: 0.114 units a 60 Hz frame at most (pages 15 wide), fore-edges 0.10, the frame
+        // 3° a frame; the frame's turn spans 51° (the push ±0.16 resting 20 px either side).
+        assert!(step < 0.16, "{hz} Hz: the shape moved {step} in a frame");
+        assert!(tip < 0.14, "{hz} Hz: a fore-edge moved {tip} in a frame");
+        assert!(yaw < 4f32.to_radians(), "{hz} Hz: the frame turned {}° in a frame", yaw.to_degrees());
+        assert!(range.1 - range.0 < 60f32.to_radians(), "{hz} Hz: the frame swung {}°", (range.1 - range.0).to_degrees());
+    }
+    // On the spine counts as the right; and the push keeps the cursor's last place when it leaves.
+    let mut r = Run::new(18, 9, 60.0);
+    r.book.set_hover(Some(Hover { ndc: Vec2::ZERO, hit: None }));
+    r.seconds(2.0);
+    assert!((r.book.push + 0.2).abs() < 1e-3, "on the spine: {}", r.book.push);
+    r.book.set_hover(None);
+    r.seconds(1.0);
+    assert!((r.book.push + 0.2).abs() < 1e-3, "left the view: {}", r.book.push);
+}

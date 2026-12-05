@@ -201,10 +201,13 @@ pub struct Book {
     frame: BlockSpring,
     eased: f32,
     push: f32,
+    /// The side the cursor pushes from (−1 left, +1 right; 0 none yet, or reading on a phone), and
+    /// the push a change of side cross-fades from, since `push_flip_at`.
     push_side: f32,
     push_from: f32,
-    push_target: f32,
     push_flip_at: f64,
+    /// The cursor's last x across the canvas (−1…1), kept when it leaves: what the push follows.
+    pointer_x: Option<f32>,
     /// Reading on a phone: the page in view (−1 left, +1 right) pushes instead of the cursor.
     read_side: Option<f32>,
     grip: Grip,
@@ -267,8 +270,8 @@ impl Book {
             push: 0.0,
             push_side: 0.0,
             push_from: 0.0,
-            push_target: 0.0,
             push_flip_at: f64::NEG_INFINITY,
+            pointer_x: None,
             read_side: None,
             grip: Grip::Idle,
             cooldown_until: f64::NEG_INFINITY,
@@ -1154,33 +1157,43 @@ impl Book {
         }
     }
 
-    /// Eases the push: the cursor near an edge rolls the book a little toward that side (or, reading
-    /// on a phone, the page in view rolls flatter while there is room).
+    /// Eases the push: the cursor rolls the book toward the page it is over (a fifth of the way at
+    /// the spine, fading out by mid-page) or, near an edge, a little toward that side while there is
+    /// room; reading on a phone, the page in view rolls flatter while there is room. Its cursor is
+    /// the last one seen over the canvas, raw: crossing the spine flips the target, and the flip
+    /// cross-fades over 400 ms from the push as it is (a flip in the middle restarts it).
     fn update_push(&mut self, dt: f32) -> bool {
         let p = &self.params;
-        let px = self.hover.map_or(0.0, |h| h.ndc.x.clamp(-1.0, 1.0));
-        let (s, raw) = if self.zine.is_some() {
-            // A zine's spread doesn't lean with the cursor.
-            (0.0, 0.0)
+        let gesture = self.chunk.as_ref().is_some_and(|c| c.gesture);
+        let raw = if self.leaf_count <= self.window() {
+            // A book with every leaf live (a zine's spread too) doesn't lean with the cursor.
+            0.0
         } else if let Some(side) = self.read_side {
             let e = if side > 0.0 { self.eased } else { 1.0 - self.eased };
-            let s = sign0(side);
-            (s, s * side.abs() * (e / 0.35).min(1.0) * (0.8 - e).max(0.0))
-        } else {
-            let s = sign0(px);
+            // Its own rule, with no cross-fade: a cursor afterwards starts afresh.
+            self.push_side = 0.0;
+            self.push_flip_at = f64::NEG_INFINITY;
+            sign0(side) * side.abs() * (e / 0.35).min(1.0) * (0.8 - e).max(0.0)
+        } else if let Some(px) = self.pointer_x {
+            // On the spine counts as the right.
+            let s = if px < 0.0 { -1.0 } else { 1.0 };
             let n = px.abs().min(1.0);
             let i = 1.0 - (1.0 - n).powf(p.edge_ease_power);
             let room = (p.edge_curl - if s > 0.0 { self.eased } else { 1.0 - self.eased }).max(0.0);
-            (s, -s * (1.0 - n) * (1.0 - i) * p.max_reading + s * i * room)
+            if s != self.push_side {
+                if self.push_side != 0.0 {
+                    self.push_from = self.push;
+                    self.push_flip_at = self.now;
+                }
+                self.push_side = s;
+            }
+            -s * (1.0 - n) * (1.0 - i) * p.max_reading + s * i * room
+        } else {
+            0.0
         };
-        if s != 0.0 && s != self.push_side {
-            self.push_from = self.push_target;
-            self.push_flip_at = self.now;
-            self.push_side = s;
-        }
         let cross = smoothstep01(((self.now - self.push_flip_at) / 400.0) as f32);
-        let target = self.push_from + (raw - self.push_from) * cross;
-        self.push_target = target;
+        // Leaves gathered at the fore-edge (or flicked over) hold the push where it is.
+        let target = if gesture { self.push } else { self.push_from + (raw - self.push_from) * cross };
         self.push = lerp_exp(self.push, target, p.push_ease, dt);
         if target == 0.0 && self.push.abs() < 1e-4 {
             self.push = 0.0;
@@ -1603,6 +1616,10 @@ impl Book {
         if hover != self.hover {
             self.hover = hover;
             self.moving = true;
+        }
+        // The push keeps the cursor's last place when it leaves.
+        if let Some(h) = hover {
+            self.pointer_x = Some(h.ndc.x);
         }
     }
 
