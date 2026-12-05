@@ -3,9 +3,18 @@
  * book in hand's pages that can be seen now or next (the open spread, the faces under it, the
  * engine's live leaves and the blocks' top faces, the spreads a turn either way, and wherever a
  * jump is heading), least recently wanted out first. Pages are drawn one at a time, the decode off
- * the main thread and the copy into the texture just after a frame, so turning never waits on them;
- * until a page is up it is blank paper, never the page that layer held before. Covers' titles go
- * into the cover store once, at the start.
+ * the main thread and the drawing and copying in the gaps after two frames (the page itself in one,
+ * its smaller levels and the copies in the next), so turning never waits on them; until a page is
+ * up it is blank paper, never the page that layer held before. Covers' titles go into the cover
+ * store once, at the start.
+ *
+ * The copy: the browser copies each level's canvas into the texture, GPU to GPU where it can
+ * (Chromium's WebGPU: a tenth of a millisecond). Where that copy instead waits on the GPU (WebGL 2
+ * reads a texture array's image back through the CPU, and Chromium and Safari wait for the frame in
+ * flight to do it: 20 to 50 ms a page; Safari's WebGPU 8 to 13 ms), the pages are drawn on canvases
+ * kept in memory and their pixels written into the texture instead (3 to 5 ms). The WebGL build
+ * starts with the pixels (Firefox's copies are quick there too, but its pixels cost about the same);
+ * on WebGPU two slow copies in a row switch to them.
  */
 
 import type { BookView } from "../wasm/pkg/books3d_web.js";
@@ -18,21 +27,30 @@ const LAYERS = 12;
 /** A page image's width bounds (pixels): WebGL 2 allows 2048, and 1024 already matches a page across most of a 2× screen. */
 const MIN_WIDTH = 384;
 const MAX_WIDTH = 1024;
+/** A page's copies taking longer than this (ms) are waiting on the GPU. */
+const SLOW_COPY_MS = 5;
 
 export interface PageHost {
   readonly view: BookView;
   readonly canvas: HTMLCanvasElement;
   /** Read mode zooms one page to the screen's width. */
   readonly readMode: boolean;
+  /** The WebGL build: pages go in as pixels from the start (see above). */
+  readonly webgl: boolean;
   /** Whether frames are running. */
   busy(): boolean;
   wake(): void;
 }
 
-/** Resolves just after the next frame has run (or at once when none are running). */
+/**
+ * Resolves when there is room for some of a page's drawing: at once while no frames are running;
+ * otherwise just after the next frame, in the idle time before the one after where the browser says
+ * when that is (Safari doesn't), so a page drawn while the book moves stays out of a frame's own work.
+ */
 function afterFrame(busy: boolean): Promise<void> {
   return new Promise((resolve) => {
     if (!busy) resolve();
+    else if (typeof requestIdleCallback === "function") requestAnimationFrame(() => requestIdleCallback(() => resolve(), { timeout: 50 }));
     else requestAnimationFrame(() => setTimeout(resolve, 0));
   });
 }
@@ -50,6 +68,9 @@ export class PageTextures {
   /** The store's page size, and canvases for its mip levels. */
   private size = { width: 0, height: 0 };
   private levels: HTMLCanvasElement[] = [];
+  /** Pages go in as pixels read from canvases in memory, not copied from canvases (see above); how many copies in a row were slow. */
+  private pixels = false;
+  private slow = 0;
   /** The page each layer holds (0: none), when each was last wanted, and which page is in which layer. */
   private holds: number[] = Array.from({ length: LAYERS }, () => 0);
   private stamps: number[] = Array.from({ length: LAYERS }, () => 0);
@@ -63,7 +84,9 @@ export class PageTextures {
   private gen = 0;
   private destroyed = false;
 
-  constructor(private readonly host: PageHost) {}
+  constructor(private readonly host: PageHost) {
+    this.pixels = host.webgl;
+  }
 
   /** The book in hand (`book`) and what it says, its text in `ink`. */
   setBook(book: number, content: Content, ink: string): void {
@@ -97,7 +120,7 @@ export class PageTextures {
     const width = this.wantedWidth();
     if (this.size.width && width <= this.size.width * 1.3) return;
     this.size = { width, height: Math.round(width * PAGE_ASPECT) };
-    this.levels = levelCanvases(this.size.width, this.size.height);
+    this.levels = levelCanvases(this.size.width, this.size.height, this.pixels);
     // The engine unmaps everything when it makes a new store.
     this.host.view.make_store(false, this.size.width, this.size.height, LAYERS, this.levels.length);
     this.placed.clear();
@@ -172,8 +195,13 @@ export class PageTextures {
         }
         await afterFrame(this.host.busy());
         if (this.destroyed || gen !== this.gen) continue;
-        drawLevels(image, this.levels, "#fff");
-        this.levels.forEach((c, level) => this.host.view.upload(false, layer, level, c));
+        drawLevels(image, this.levels, "#fff", 0, 1);
+        if (this.pixels) this.write(layer, 0);
+        await afterFrame(this.host.busy());
+        if (this.destroyed || gen !== this.gen) continue;
+        drawLevels(image, this.levels, "#fff", 1);
+        if (this.pixels) for (let level = 1; level < this.levels.length; level++) this.write(layer, level);
+        else this.copy(layer);
         this.host.view.set_page_layer(this.book, n - 1, layer);
         this.placed.set(n, layer);
         this.stamps[layer] = this.stamp;
@@ -182,6 +210,24 @@ export class PageTextures {
     } finally {
       this.running = false;
     }
+  }
+
+  /** The browser copies each level's canvas into layer `layer`; two slow pages in a row switch to writing pixels. */
+  private copy(layer: number): void {
+    const t = performance.now();
+    this.levels.forEach((c, level) => this.host.view.upload(false, layer, level, c));
+    this.slow = performance.now() - t > SLOW_COPY_MS ? this.slow + 1 : 0;
+    if (this.slow >= 2) {
+      this.pixels = true;
+      this.levels = levelCanvases(this.size.width, this.size.height, true);
+    }
+  }
+
+  /** Writes a level's pixels into layer `layer` (its canvas is kept in memory, so reading it waits on nothing). */
+  private write(layer: number, level: number): void {
+    const c = this.levels[level];
+    const data = c.getContext("2d")?.getImageData(0, 0, c.width, c.height).data;
+    if (data) this.host.view.upload_pixels(layer, level, c.width, c.height, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
   }
 
   destroy(): void {

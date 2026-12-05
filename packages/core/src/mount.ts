@@ -235,6 +235,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     get readMode() {
       return readMode;
     },
+    webgl: backend === "webgl",
     busy: () => frame !== 0,
     wake,
   });

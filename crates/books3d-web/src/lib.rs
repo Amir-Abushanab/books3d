@@ -312,6 +312,23 @@ impl BookView {
         }
     }
 
+    /// Writes `pixels` (RGBA, 8 bits a channel, `width` × `height`, the size of that mip level) into mip
+    /// `level` of layer `layer` of the page store: where the browser's copy of a canvas waits on the GPU
+    /// (WebGL 2 reads a texture array's image back through the CPU, and Safari's WebGPU stalls too).
+    pub fn upload_pixels(&mut self, layer: u32, level: u32, width: u32, height: u32, pixels: &[u8]) {
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: self.stage.store(false),
+                mip_level: level,
+                origin: wgpu::Origin3d { x: 0, y: 0, z: layer },
+                aspect: wgpu::TextureAspect::All,
+            },
+            pixels,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+    }
+
     /// Draws content page `page` (from 0) of book `book` from layer `layer` of the page store, or
     /// (−1) as blank paper.
     pub fn set_page_layer(&mut self, book: u32, page: u32, layer: i32) {

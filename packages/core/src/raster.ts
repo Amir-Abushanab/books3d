@@ -116,34 +116,43 @@ export class PageRaster {
   }
 }
 
-/** Canvases for each mip level of a `width` × `height` image, down to 16 pixels across. */
-export function levelCanvases(width: number, height: number): HTMLCanvasElement[] {
+/**
+ * Canvases for each mip level of a `width` × `height` image, down to 16 pixels across. `cpu` keeps them
+ * in memory rather than on the GPU, for reading their pixels back without waiting on the GPU.
+ */
+export function levelCanvases(width: number, height: number, cpu = false): HTMLCanvasElement[] {
   const out: HTMLCanvasElement[] = [];
   for (let l = 0; width >> l >= 16; l++) {
     const c = document.createElement("canvas");
     c.width = Math.max(1, width >> l);
     c.height = Math.max(1, height >> l);
+    // The first context asked for decides how the canvas is kept.
+    c.getContext("2d", { willReadFrequently: cpu });
     out.push(c);
   }
   return out;
 }
 
-/** Draws `image` into the first canvas over `background`, then each smaller level from the one before. */
-export function drawLevels(image: CanvasImageSource, levels: HTMLCanvasElement[], background: string): void {
-  let prev: HTMLCanvasElement | undefined;
-  for (const c of levels) {
+/**
+ * Draws `image` into the first canvas over `background`, then each smaller level from the one before:
+ * levels `from` to `to` (all of them by default). Halving with the plain bilinear filter ("low") is
+ * an exact 2×2 box filter, the mip filter, in Chromium, WebKit and Firefox alike, and the quickest
+ * ("high" costs up to three times as long, and in WebKit strays from the box).
+ */
+export function drawLevels(image: CanvasImageSource, levels: HTMLCanvasElement[], background: string, from = 0, to = levels.length): void {
+  for (let l = from; l < to; l++) {
+    const c = levels[l];
     const g = c.getContext("2d");
     if (!g) return;
     g.imageSmoothingEnabled = true;
-    g.imageSmoothingQuality = "high";
-    if (!prev) {
+    g.imageSmoothingQuality = l === 0 ? "high" : "low";
+    if (l === 0) {
       g.fillStyle = background;
       g.fillRect(0, 0, c.width, c.height);
       g.drawImage(image, 0, 0, c.width, c.height);
     } else {
-      g.drawImage(prev, 0, 0, c.width, c.height);
+      g.drawImage(levels[l - 1], 0, 0, c.width, c.height);
     }
-    prev = c;
   }
 }
 
