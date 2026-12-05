@@ -1201,3 +1201,51 @@ fn a_turned_book_comes_to_rest() {
         }
     }
 }
+
+#[test]
+fn letting_go_of_a_page_keeps_its_curl() {
+    // A page dragged most of the way up and let go, the pointer still over the book (a mouse): the
+    // hand hands its curl, twist and span over to the flight, so nothing on the page jumps.
+    let mut b = Book::new(18, 4, 1.0, Params::default());
+    let mut t = 0.0;
+    let frame = |b: &mut Book, t: &mut f64| {
+        *t += 1000.0 / 60.0;
+        b.step(1.0 / 60.0, *t);
+    };
+    for _ in 0..120 {
+        frame(&mut b, &mut t);
+    }
+    let hit = Hit { left: false, u: 0.7, v: 0.3, edge: None };
+    let hover = |x: f32| Hover { ndc: Vec2::new((x - 600.0) / 600.0, -0.2), hit: Some(Hit { left: x < 600.0, ..hit }) };
+    b.set_hover(Some(hover(900.0)));
+    assert!(b.pointer_down(900.0, 500.0, Some(hit), t));
+    let leaf = b.live().iter().find(|l| l.dragging).expect("held").leaf;
+    for k in 1..=12 {
+        let x = 900.0 - 25.0 * k as f32;
+        b.pointer_move(x, 500.0, hit, 1200.0, t);
+        b.set_hover(Some(hover(x)));
+        frame(&mut b, &mut t);
+    }
+    for _ in 0..10 {
+        frame(&mut b, &mut t);
+    }
+    let curl = |b: &Book| b.live().iter().find(|l| l.leaf == leaf).expect("live").curl_uniforms;
+    let held = curl(&b);
+    assert!(held.amount > 5.0, "{held:?}");
+    b.pointer_up(t, false);
+    let mut prev = held;
+    for i in 0..8 {
+        frame(&mut b, &mut t);
+        let c = curl(&b);
+        let jump = ((c.amount - prev.amount).abs(), (c.angle - prev.angle).abs(), (c.span - prev.span).abs());
+        assert!(jump.0 < 0.5 && jump.1 < 0.05 && jump.2 < 0.5, "frame {i} after letting go: {prev:?} -> {c:?}");
+        prev = c;
+    }
+    // And it turns over and comes to rest once the pointer has left.
+    b.set_hover(None);
+    for _ in 0..200 {
+        frame(&mut b, &mut t);
+    }
+    assert!(!b.moving());
+    assert_eq!(b.split(), 5);
+}

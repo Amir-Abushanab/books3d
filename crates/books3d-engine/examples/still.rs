@@ -1,11 +1,12 @@
 //! Renders the open book to a PNG without a window:
 //!
 //! ```sh
-//! cargo run -p books3d-engine --example still -- out.png [rest|drag|turn|jump|closed|opening|closing|peek|spin|shelf] [seconds] [dark] [page=N] [zine]
+//! cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|opening|closing|peek|spin|shelf] [seconds] [dark] [page=N] [zine]
 //! ```
 //!
 //! `rest`: the pointer resting over the right page. `drag`: the pointer pressed on the right page and
-//! dragged left 12 px every 16 ms for `seconds`. `turn`: a turn started with the arrow key, drawn that
+//! dragged left 12 px every 16 ms for `seconds`. `release`: that drag for 0.3 s, then let go and drawn
+//! `seconds` later. `turn`: a turn started with the arrow key, drawn that
 //! far into it. `jump`: forty leaves turning over together, that far in. `closed`: the closed book; `peek`: with the pointer over it. `opening`, `closing`:
 //! that far into opening the closed book, or closing the open one. `spin`: the closed book flung
 //! sideways, that long after letting go. `shelf`: nine books, one in hand; with `seconds`, that long
@@ -99,13 +100,17 @@ fn main() {
             stage.pointer_up(t, false);
             run(&mut stage, &mut t, at);
         }
-        "drag" => {
+        "drag" | "release" => {
             stage.pointer_down(x0, y0, t, false);
-            let steps = (at / 0.016).round() as usize;
+            let steps = ((if mode == "release" { 0.3 } else { at }) / 0.016).round() as usize;
             for k in 1..=steps {
                 t += 0.016;
                 stage.pointer_move(x0 - 12.0 * k as f32, y0, t);
                 stage.advance(t);
+            }
+            if mode == "release" {
+                stage.pointer_up(t, false);
+                run(&mut stage, &mut t, at);
             }
         }
         "turn" => {
