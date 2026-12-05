@@ -30,9 +30,10 @@ const LAYER_CSS = `
 .b3-page img, .b3-page svg, .b3-page video, .b3-page canvas { visibility: hidden; }
 .b3-page ::selection { color: transparent; background: rgb(60 120 230 / 0.32); }
 .b3-boxed ::selection { background: transparent; }
-.b3-boxed .b3-w::selection { background: rgb(60 120 230 / 0.32); }
+.b3-boxed .b3-w::selection, .b3-boxed .b3-fit ::selection { background: rgb(60 120 230 / 0.32); }
+.b3-fit { transform-origin: 0 0; }
 :host(.b3-pick) .b3-body { pointer-events: auto; cursor: text; }
-.b3-w { display: inline-block; text-indent: 0; white-space: pre; transform-origin: 0 0; margin-inline-end: -0.05px; }
+.b3-w { display: inline-block; text-indent: 0; white-space: pre; transform-origin: 0 0; }
 `;
 
 /** The affine map [a, b, c, d, e, f] (x' = a x + c y + e, y' = b x + d y + f) taking the points `from` to `to` (x, y pairs), best in the least-squares sense. */
@@ -81,6 +82,8 @@ function inverse([a, b, c, d, e, f]: number[]): number[] {
 /** A word in its own box, and where that box sits on the page (CSS px of the page). */
 interface Word {
   el: HTMLElement;
+  /** A block whose words couldn't be boxed (it takes a fit of its own). */
+  block?: boolean;
   x: number;
   y: number;
   w: number;
@@ -92,6 +95,8 @@ export class TextLayer {
   private readonly root: ShadowRoot;
   private readonly style: HTMLStyleElement;
   private sheets: { n: number; left: boolean; el: HTMLDivElement; words: Word[] }[] = [];
+  /** How many points across and down a block that couldn't be boxed is fitted over. */
+  private static readonly FIT = [9, 3];
   private key = "";
   private css = "";
   private visible = false;
@@ -153,8 +158,12 @@ export class TextLayer {
       for (let j = 0; j < GRID; j++) {
         for (let i = 0; i < GRID; i++) from.push(x0 + (i / (GRID - 1)) * box.blockWidth, box.top + (j / (GRID - 1)) * box.blockHeight);
       }
-      // Then every word's corners.
-      for (const w of s.words) from.push(w.x, w.y, w.x + w.w, w.y, w.x + w.w, w.y + w.h, w.x, w.y + w.h);
+      // Then every word's corners (a block left unboxed: a grid across it).
+      const [fx, fy] = TextLayer.FIT;
+      for (const w of s.words) {
+        if (!w.block) from.push(w.x, w.y, w.x + w.w, w.y, w.x + w.w, w.y + w.h, w.x, w.y + w.h);
+        else for (let j = 0; j < fy; j++) for (let i = 0; i < fx; i++) from.push(w.x + (w.w * i) / (fx - 1), w.y + (w.h * j) / (fy - 1));
+      }
       const to = view.page_points(s.left, new Float32Array(from.map((v, k) => v / (k % 2 ? box.height : box.width))));
       const grid = 2 * GRID * GRID;
       const g = to.length === from.length ? fitAffine(from.slice(0, grid), to.subarray(0, grid)) : null;
@@ -164,15 +173,20 @@ export class TextLayer {
       s.el.style.transform = css(g);
       // A word: from its box to where the page's transform would have to start for its corners to land on the engine's.
       const [a, b, c, d, e, f] = inverse(g);
-      s.words.forEach((w, i) => {
+      let at0 = grid;
+      for (const w of s.words) {
+        const local: number[] = [];
         const at: number[] = [];
-        for (let k = 0; k < 4; k++) {
-          const [X, Y] = [to[grid + 8 * i + 2 * k], to[grid + 8 * i + 2 * k + 1]];
+        const n = w.block ? fx * fy : 4;
+        for (let k = 0; k < n; k++) {
+          const [X, Y] = [to[at0 + 2 * k], to[at0 + 2 * k + 1]];
+          local.push(from[at0 + 2 * k] - w.x, from[at0 + 2 * k + 1] - w.y);
           at.push(a * X + c * Y + e - w.x, b * X + d * Y + f - w.y);
         }
-        const t = fitAffine([0, 0, w.w, 0, w.w, w.h, 0, w.h], at);
+        at0 += 2 * n;
+        const t = fitAffine(local, at);
         w.el.style.transform = t ? css(t) : "";
-      });
+      }
     }
     if (!any) return this.hide();
     this.visible = true;
@@ -272,6 +286,7 @@ function boxWords(sheet: HTMLElement): Word[] {
   // otherwise than its image. Unboxing can move later blocks back, so it looks again.
   const was = new Map(boxes.map((el, i) => [el, found[found.length - 1 - i].y]));
   let left = boxes;
+  const unboxed = new Set<Element>();
   for (let pass = 0; pass < 4; pass++) {
     const moved = new Set<Element>();
     for (const el of left) {
@@ -285,10 +300,16 @@ function boxWords(sheet: HTMLElement): Word[] {
       el.replaceWith(...el.childNodes);
       return false;
     });
-    for (const b of moved) b.normalize();
+    for (const b of moved) {
+      b.normalize();
+      unboxed.add(b);
+    }
   }
-  return left.map((el) => {
+  // An unboxed block takes a transform of its own, fitted over it (a nested one only through its parent's).
+  const blocks = [...unboxed].filter((b) => b !== sheet && ![...unboxed].some((o) => o !== b && o.contains(b))) as HTMLElement[];
+  for (const b of blocks) b.classList.add("b3-fit");
+  return [...left, ...blocks].map((el) => {
     const r = el.getBoundingClientRect();
-    return { el, x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height };
+    return { el, block: blocks.includes(el), x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height };
   });
 }
