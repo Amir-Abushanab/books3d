@@ -1,7 +1,7 @@
 //! Renders the open book to a PNG without a window:
 //!
 //! ```sh
-//! cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|opening|closing|peek|spin|shelf] [seconds] [dark] [page=N] [zine] [rtl]
+//! cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|opening|closing|peek|spin|shelf] [seconds] [dark] [page=N] [at=X,Y] [zine] [rtl]
 //! ```
 //!
 //! `rest`: the pointer resting over the right page. `drag`: the pointer pressed on the right page and
@@ -73,7 +73,12 @@ fn main() {
     stage.advance(t);
     // A right-to-left book takes the mirror of the left-to-right one's pointer, so its still is that one's mirror image.
     let mx = |x: f32| if rtl { w as f32 - x } else { x };
-    let (x0, y0) = (900.0, 480.0);
+    // `at=X,Y`: where the pointer rests (CSS pixels), the right page by default.
+    let (x0, y0) = args
+        .iter()
+        .find_map(|a| a.strip_prefix("at=").and_then(|v| v.split_once(',')))
+        .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))
+        .unwrap_or((900.0, 480.0));
     if mode == "peek" {
         stage.pointer_move(mx(600.0), 400.0, t);
     } else if !closed {

@@ -1318,15 +1318,18 @@ impl Stage {
         mix_lights(base, inside, if v > 0.001 { books3d_sim::smoothstep01(v) } else { 0.0 })
     }
 
-    /// The pointer-following spot eases toward its goal once per 60 Hz frame (6%).
+    /// The pointer-following spot eases toward its goal once per 60 Hz frame (6%). Over the open book
+    /// it reaches half as far, so its pool of light lands under the cursor as the reference's does on
+    /// screen (the travel as traced would put it twice the cursor's distance out, off the pages).
     fn ease_lights(&mut self, dt: f32) {
         if let Some(at) = self.pointer {
             self.light_pointer = self.ndc(at).clamp(Vec2::splat(-1.0), Vec2::ONE);
         }
         let p = self.lights();
         let (px, py) = (self.light_pointer.x, self.light_pointer.y);
-        let r = 36.0 * (px * 0.7 * PI).sin();
-        let n = 36.0 * (py * 0.6 * PI).sin();
+        let reach = 36.0 * (1.0 - 0.5 * books3d_sim::smoothstep01(self.book().cover_progress()));
+        let r = reach * (px * 0.7 * PI).sin();
+        let n = reach * (py * 0.6 * PI).sin();
         let goal = Vec3::new(p.spot_base.x + r, p.spot_base.y + n, 10.0);
         let k = 1.0 - (1.0 - 0.06f32).powf(60.0 * dt);
         self.spot_pos += (goal - self.spot_pos) * k;
