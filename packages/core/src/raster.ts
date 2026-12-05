@@ -33,12 +33,51 @@ function dataUrl(url: string): Promise<string> {
   return p;
 }
 
+const absolute = (src: string) => new URL(src, document.baseURI).href;
+
+/** An image source as a data URL that decodes, once (a server can answer a missing image with a page), and the sources that failed. */
+const failed = new Set<string>();
+const images = new Map<string, Promise<string>>();
+function imageUrl(url: string): Promise<string> {
+  let p = images.get(url);
+  if (!p) {
+    p = dataUrl(url)
+      .then(async (data) => {
+        const img = new Image();
+        img.src = data;
+        await img.decode();
+        return data;
+      })
+      .catch((e: unknown) => {
+        failed.add(url);
+        throw e;
+      });
+    images.set(url, p);
+  }
+  return p;
+}
+
+/** Whether an image source has been fetched for the pages and failed (its `<img>` is left out of them). */
+export function imageMissing(src: string): boolean {
+  return !src.startsWith("data:") && failed.has(absolute(src));
+}
+
+/** Fetches an image source for the pages (once): resolves whether it can be drawn. */
+export function fetchImage(src: string): Promise<boolean> {
+  return src.startsWith("data:")
+    ? Promise.resolve(true)
+    : imageUrl(absolute(src)).then(
+        () => true,
+        () => false,
+      );
+}
+
 /** `@font-face` rules embedding `fonts`, which are also added to the document (for the page text and the paginator). */
 async function fontRules(fonts: PageFont[]): Promise<string> {
   const rules = await Promise.all(
     fonts.map(async (f) => {
       try {
-        const url = await dataUrl(new URL(f.url, document.baseURI).href);
+        const url = await dataUrl(absolute(f.url));
         const face = new FontFace(f.family, `url(${url})`, { weight: f.weight ?? "normal", style: f.style ?? "normal" });
         document.fonts.add(await face.load());
         return `@font-face { font-family: ${JSON.stringify(f.family)}; src: url(${url}); font-weight: ${f.weight ?? "normal"}; font-style: ${f.style ?? "normal"}; }`;
@@ -51,7 +90,11 @@ async function fontRules(fonts: PageFont[]): Promise<string> {
   return rules.join("\n");
 }
 
-/** Replaces each image's source with a data URL (an SVG image can't load anything); drops what can't be fetched. */
+/**
+ * Replaces each image's source with a data URL (an SVG image can't load anything). An image that
+ * can't be fetched is left out altogether: an `<img>` without its source would draw the browser's
+ * broken-image icon and its alt text on the page (the text over the page leaves it out too).
+ */
 async function embedImages(root: Element): Promise<void> {
   await Promise.all(
     [...root.querySelectorAll("img")].map(async (img) => {
@@ -60,9 +103,9 @@ async function embedImages(root: Element): Promise<void> {
       const src = img.getAttribute("src");
       if (!src || src.startsWith("data:")) return;
       try {
-        img.setAttribute("src", await dataUrl(new URL(src, document.baseURI).href));
+        img.setAttribute("src", await imageUrl(absolute(src)));
       } catch {
-        img.removeAttribute("src");
+        img.remove();
       }
     }),
   );

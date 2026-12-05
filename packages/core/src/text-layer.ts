@@ -18,6 +18,7 @@
 import type { BookView } from "../wasm/pkg/books3d_web.js";
 import { spread, type Content } from "./content.ts";
 import { pageBox, pageCss, pageMarkup, type PageBox } from "./page.ts";
+import { fetchImage, imageMissing } from "./raster.ts";
 
 /** The fit: a grid of this many points a side across the type block. */
 const GRID = 5;
@@ -98,11 +99,19 @@ export class TextLayer {
   /** How many points across and down a block that couldn't be boxed is fitted over. */
   private static readonly FIT = [9, 3];
   private key = "";
+  /** An image has loaded since the pages were laid out, or turned out to be missing: lay them out again. */
+  private dirty = false;
+  /** The images that have asked for that, once each for the content shown. */
+  private relaid = new Set<string>();
   private css = "";
   private visible = false;
   private destroyed = false;
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
+  /** `stale` asks for the text to be shown again (an image it was laid out without has loaded). */
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly stale: () => void = () => {},
+  ) {
     this.host = document.createElement("div");
     this.host.dataset.books3dSelect = "";
     this.host.setAttribute("aria-hidden", "true");
@@ -149,7 +158,7 @@ export class TextLayer {
     if (!shown.length) return this.hide();
     this.place();
     const key = `${content.lang}\u0000${content.pageSize}\u0000${content.pageStyle}\u0000${content.title}\u0000${content.author}\u0000${shown.map(([, n]) => `${n}\u0000${pages[n - 1]}`).join("\u0000")}`;
-    if (key !== this.key) this.build(content, box, shown, key);
+    if (key !== this.key || this.dirty) this.build(content, box, shown, key);
     let any = false;
     for (const s of this.sheets) {
       // The page: the best fit over a grid across its type block.
@@ -196,7 +205,9 @@ export class TextLayer {
 
   /** The pages' markup, laid out as their images were, each word in a box of its own. */
   private build(content: Content, box: PageBox, shown: [boolean, number][], key: string): void {
+    if (key !== this.key) this.relaid.clear();
     this.key = key;
+    this.dirty = false;
     const css = pageCss(box, "transparent", content.pageStyle);
     if (css !== this.css) {
       this.css = css;
@@ -211,11 +222,32 @@ export class TextLayer {
       el.className = "b3-sheet";
       // Trusted author content, as given (see BookContent), as in the page image.
       el.innerHTML = pageMarkup(content.pages?.[n - 1] ?? "", n, content.title, content.author, content.lang);
+      for (const img of el.querySelectorAll("img")) this.watch(img, key);
       this.root.append(el);
       const words = boxWords(el);
       el.classList.toggle("b3-boxed", words.length > 0);
       return { n, left, el, words };
     });
+  }
+
+  /**
+   * An image on a page: left out where the page images leave it out (it couldn't be fetched), and
+   * laid out again once it has loaded, or once it turns out to be missing (until then it takes no room).
+   */
+  private watch(img: HTMLImageElement, key: string): void {
+    const src = img.getAttribute("src") ?? "";
+    if (src && imageMissing(src)) {
+      img.remove();
+      return;
+    }
+    const again = () => {
+      if (this.key !== key || this.relaid.has(src) || this.destroyed) return;
+      this.relaid.add(src);
+      this.dirty = true;
+      this.stale();
+    };
+    if (!img.complete) img.addEventListener("load", again, { once: true });
+    if (src) void fetchImage(src).then((ok) => ok || again());
   }
 
   /** Over the canvas, wherever it is laid out: the host is placed by where it lands. */

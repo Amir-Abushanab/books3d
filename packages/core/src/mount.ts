@@ -259,7 +259,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   const state = (): ReadState => ({ selected, open: isOpen, split: page });
   const mirror = new Mirror(canvas, o.shelf);
   // The spread's text over the pages, to select and find (at rest).
-  const text = new TextLayer(canvas);
+  const text = new TextLayer(canvas, () => wake());
   const announcer = new Announcer(state());
   let speaker: ReturnType<typeof setTimeout> | undefined;
   // The label and the page text follow the book once it settles, with the announcement, so a chunk
