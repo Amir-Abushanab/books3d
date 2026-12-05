@@ -278,6 +278,8 @@ const SHADOW_MAP: u32 = 2048;
 /// reference seats its row by the page around it; this is where that puts it in a 1280 × 800 view,
 /// near the camera's axis). The row's plane and the books' places in it are the `shelf` part's.
 const ROW_Y: f32 = -1.16;
+/// The wall moves back this far behind the shelf, its shadow half as dark.
+const ROW_WALL_BACK: f32 = 15.75;
 
 /// A press: on the closed book on its own (a spin, or a click that opens it), or on the shelf (a drag
 /// along it, or a click on a book: the face-out one opens, another is picked).
@@ -1298,8 +1300,10 @@ impl Stage {
         let key_color = p.key * gain;
         let sun_dir = (p.sun_pos + Vec3::new(px * lift, py * lift, z_push)).normalize();
         let sun_color = p.sun * gain;
+        // Behind the shelf the wall stands further back, its shadow half as dark.
+        let back = if self.row.is_some() { ROW_WALL_BACK } else { 0.0 };
         // The shadow camera looks along the key's direction at the wall's centre.
-        let c = WALL_CENTER;
+        let c = WALL_CENTER - Vec3::Z * back;
         let off = c - c.dot(key_dir) * key_dir;
         let eye = off + key_dir * (key_pos.length() + SHADOW_BACK);
         let light_view = glam::camera::rh::view::look_at_mat4(eye, off, Vec3::Y);
@@ -1322,7 +1326,7 @@ impl Stage {
         // The wall's shadow fades and softens as the book in hand comes forward off its plane.
         let dist = books3d_sim::smoothstep(2.0, 36.0, self.slots[self.active].model.w_axis.z - BOOK_Z);
         let wall_radius = p.radius * (1.0 + 1.69 * (1.0 + 2.25 * dist) * 0.06).max(0.25);
-        let wall_alpha = 0.855 * (1.0 - 0.875 * dist) * (1.0 - 0.5 * self.book().cover_progress());
+        let wall_alpha = 0.855 * (1.0 - 0.5 * back / ROW_WALL_BACK) * (1.0 - 0.875 * dist) * (1.0 - 0.5 * self.book().cover_progress());
         gpu::Globals {
             view_proj: gpu::cols(self.draw_proj),
             light_view_proj: gpu::cols(light_proj * light_view),
@@ -1341,7 +1345,7 @@ impl Stage {
             tint_mid: [0.5, 0.452_857, 0.335, 0.0],
             tint_dark: [0.255, 0.3, 0.278_143, 0.0],
             hue: gpu::v4(hue, if self.renderer.srgb_target() { 1.0 } else { 0.0 }),
-            page: [PAGE_WIDTH, PAGE_HEIGHT, 0.0, 0.0],
+            page: [PAGE_WIDTH, PAGE_HEIGHT, -back, 0.0],
             bounce: [0.6, 0.52, 0.69, 0.39],
             bounce2: [0.29, 1.87, 0.116, 0.0505],
             page_spec: [0.59, 0.63, 0.62, 12.5],

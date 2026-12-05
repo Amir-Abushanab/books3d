@@ -38,7 +38,7 @@ struct Globals {
     tint_dark: vec4<f32>,
     // rgb: the directional lights' hue (colour over its luma), w: 1 when the target encodes sRGB.
     hue: vec4<f32>,
-    // x: page width, y: page height.
+    // x: page width, y: page height, z: the wall's shift along z (back behind a shelf).
     page: vec4<f32>,
     // Page bounce: rgb colour, w intensity.
     bounce: vec4<f32>,
@@ -929,8 +929,10 @@ struct WallOut {
 @vertex
 fn vs_wall(@location(0) a0: vec4<f32>) -> WallOut {
     var out: WallOut;
-    out.clip = g.view_proj * vec4<f32>(a0.xyz, 1.0);
-    out.world = a0.xyz;
+    // page.z: the wall's shift back from its place (behind a shelf).
+    let p = a0.xyz + vec3<f32>(0.0, 0.0, g.page.z);
+    out.clip = g.view_proj * vec4<f32>(p, 1.0);
+    out.world = p;
     return out;
 }
 
