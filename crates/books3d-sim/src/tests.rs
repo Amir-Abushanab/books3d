@@ -544,10 +544,11 @@ fn reopening_mid_book_shares_the_swing_between_the_boards() {
     r.book.set_open(true);
     r.settle(5.0);
     let [front, back] = r.book.board_angles();
-    // Each board takes about half the 56° root swing; the page frame follows the back one.
+    // Each board takes about half the 56° root swing; the page frame has turned half of half a turn,
+    // with the back one.
     assert!((front + back - 56f32.to_radians()).abs() < 0.03, "{} {}", front.to_degrees(), back.to_degrees());
     assert!((back - 28f32.to_radians()).abs() < 0.03);
-    assert!((r.book.frame_yaw() - BlockSpring::target(back, 1.0)).abs() < 1e-3);
+    assert!((r.book.frame_yaw() - PI * back / 56f32.to_radians()).abs() < 1e-3);
 }
 
 /// A sideways mouse fling across the closed book: `px` pixels over `ms`, sampled at `hz`.
@@ -1162,7 +1163,7 @@ fn a_turned_book_comes_to_rest() {
     // A turned leaf lands on its stack in about a second; the heavily damped spring alone would leave it
     // creeping the last few degrees for seconds more (where its shape no longer changes), and the book
     // asking for frames all that while. Forward and back, at 30, 60 and 144 Hz: the book stops within
-    // 2.2 s of the turn, the leaf lands exactly on its side, and nothing on it jumps as it does.
+    // 2.2 s of the turn, the leaf lands exactly on its side, and nothing on it jumps (in the world) as it does.
     for hz in [30.0, 60.0, 144.0] {
         for dir in [1, -1] {
             let mut b = Book::new(18, 4, 1.0, Params::default());
@@ -1176,7 +1177,11 @@ fn a_turned_book_comes_to_rest() {
             assert!(b.flip(dir));
             let leaf = if dir > 0 { 4 } else { 3 };
             let side = if dir > 0 { PI } else { 0.0 };
-            let nodes = |b: &Book| b.live().iter().find(|l| l.leaf == leaf).expect("live").nodes;
+            // In the world: the page frame turns with the leaf as it goes over.
+            let nodes = |b: &Book| {
+                let (s, c) = b.frame_yaw().sin_cos();
+                b.live().iter().find(|l| l.leaf == leaf).expect("live").nodes.map(|v| Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c))
+            };
             let mut prev = nodes(&b);
             let mut last = 0.0;
             let mut landing_step = f32::MAX;
@@ -1195,7 +1200,8 @@ fn a_turned_book_comes_to_rest() {
                 }
             }
             assert!(last > 0.5 && last < 2.2, "{hz} Hz, dir {dir}: still drawing {last} s after the turn");
-            assert!(landing_step < 1e-3, "{hz} Hz, dir {dir}: the leaf jumped {landing_step} as it landed");
+            // The book rolls the last of the leaf's turn as it lands (1.2e-3 units in a 30 Hz frame).
+            assert!(landing_step < 2e-3, "{hz} Hz, dir {dir}: the leaf jumped {landing_step} as it landed");
             let l = b.live().iter().find(|l| l.leaf == leaf).expect("live");
             assert_eq!((l.angle, l.omega), (side, 0.0));
         }
@@ -1506,4 +1512,61 @@ fn moving_the_pointer_across_the_spine_rolls_the_book_smoothly() {
     r.book.set_hover(None);
     r.seconds(1.0);
     assert!((r.book.push + 0.2).abs() < 1e-3, "left the view: {}", r.book.push);
+}
+
+#[test]
+fn the_book_turns_with_the_leaf_in_flight_and_the_resting_pages_stay_put() {
+    // The page frame turns half a turn over the book, with the reading as drawn (each live leaf's
+    // share of its turn) and the push, and the leaves and blocks curl back against it by the same
+    // progress: as a leaf goes over, the book rolls with it, step-free, while the pages lying on
+    // either side go straight from where they lay to where they come to rest (a leaf's thickness
+    // nearer or further, a fraction of a degree), never swinging out of the way and back. On a thin
+    // book (18 leaves: a leaf is 10° of the frame's turn) a click's turn and a riffle of five, at 60
+    // and 144 Hz.
+    for hz in [60.0, 144.0] {
+        for turns in [1, 5] {
+            let mut r = Run::new(18, 8, hz);
+            r.seconds(1.0);
+            let world = |b: &Book, leaf: usize| {
+                let (s, c) = b.frame_yaw().sin_cos();
+                b.live().iter().find(|l| l.leaf == leaf).map(|l| {
+                    let v = l.nodes[NODES - 1];
+                    Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
+                })
+            };
+            // The page lying on the left throughout, and the one on the right, tracked while live.
+            let (left, right) = (7, 9 + turns);
+            let mut paths = [vec![], vec![]];
+            for _ in 0..turns {
+                assert!(r.book.flip(1));
+            }
+            let mut step = 0.0f32;
+            let mut last = r.book.frame_yaw();
+            for _ in 0..(4.0 * hz) as usize {
+                r.frame();
+                for (path, leaf) in paths.iter_mut().zip([left, right]) {
+                    path.extend(world(&r.book, leaf));
+                }
+                step = step.max((r.book.frame_yaw() - last).abs() * hz / 60.0);
+                last = r.book.frame_yaw();
+            }
+            r.settle(5.0);
+            assert_eq!(r.book.split(), 8 + turns);
+            assert!((r.book.frame_yaw() - PI * r.book.pushed()).abs() < 1e-5);
+            // How far each fore-edge strays from the straight way between where it lay and where it rests.
+            let mut stray = 0.0f32;
+            for path in &paths {
+                let (a, b) = (path[0], path[path.len() - 1]);
+                let d = (b - a).normalize_or(Vec2::X);
+                for p in path {
+                    let t = (*p - a).dot(d).clamp(0.0, (b - a).length());
+                    stray = stray.max((*p - (a + d * t)).length());
+                }
+            }
+            // Measured: 0.006 (one turn) and 0.10 (five) of a page 15 wide; the frame turns at most
+            // 0.25° and 1.7° in a 60 Hz frame (the spring it replaces jumped 2.6° as the index changed).
+            assert!(stray < 0.15, "{hz} Hz, {turns} turns: a resting page strayed {stray}");
+            assert!(step < 4f32.to_radians(), "{hz} Hz, {turns} turns: the frame turned {}° in a frame", step.to_degrees());
+        }
+    }
 }

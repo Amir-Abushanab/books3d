@@ -376,9 +376,10 @@ impl Book {
         (self.leaf_count - 1) / 2
     }
 
-    /// Reading progress for the boards: what the open book's swing is shared out by.
+    /// Reading progress for the boards and the page frame: what the open book's swing is shared out
+    /// by, faded in with the boards' swing (a shut book's boards stay shut wherever it is open at).
     fn board_reading(&self) -> f32 {
-        clamp01(self.pushed()) * self.look.cover
+        self.pushed() * self.look.cover
     }
 
     /// The boards' root angles from the timeline, the peek and the flaps. A zine has none to draw;
@@ -402,12 +403,10 @@ impl Book {
         [BlockSpring::target(self.flaps[0] + self.peek, look) * gate, BlockSpring::target(self.flaps[1], look) * gate]
     }
 
+    /// A zine's spread lies level: its frame turns its right-hand leaves flat (a book's frame turns
+    /// with the reading directly, see `frame_yaw`).
     fn frame_target(&self) -> f32 {
-        if let Some(z) = self.zine {
-            // A zine's spread lies level: the frame turns its right-hand leaves flat.
-            return -z.ends(self)[1];
-        }
-        BlockSpring::target(2.0 * self.board_reading() * OPEN_ROOT, self.look.cover)
+        self.zine.map_or(0.0, |z| -z.ends(self)[1])
     }
 
     /// Every spring at its target, at once.
@@ -470,14 +469,33 @@ impl Book {
 
     /// The page frame's turn about the spine (radians, toward the reader from the right): the frame
     /// rolls as reading progresses, so that at the middle of the book the pages rise from the gutter
-    /// and curl over to either side.
+    /// and curl over to either side. Half a turn over the whole book, the push included, taken
+    /// directly (the book turns rigidly with the leaf in flight and the cursor, as the leaves and
+    /// blocks curl back against it by the same amount); a zine's follows its spread through a spring.
     pub fn frame_yaw(&self) -> f32 {
-        self.frame.yaw
+        if self.zine.is_some() {
+            self.frame.yaw
+        } else {
+            PI * self.board_reading()
+        }
     }
 
-    /// Reading progress with the cursor's push: what the stacks' droop follows.
+    /// Reading progress with the cursor's push: what the stacks' droop, the leaves' lie, the boards
+    /// and the page frame all follow.
     pub fn pushed(&self) -> f32 {
-        clamp01(self.eased + self.push)
+        clamp01(self.progress() + self.push)
+    }
+
+    /// Reading progress as drawn: the leaves left of the live ones and each live leaf's share of its
+    /// turn (its drawn angle over π), over the leaves that can turn. At rest it is the reading
+    /// index's share; while leaves turn it rolls with them, without a step anywhere along a turn.
+    /// Leaves turning together count as their chunk does; a zine's eases to its reading index.
+    pub fn progress(&self) -> f32 {
+        if self.zine.is_some() || self.chunk.is_some() || self.leaves.is_empty() {
+            return if self.zine.is_some() { self.eased } else { self.reading_target() };
+        }
+        let turned: f32 = self.leaves.iter().map(|l| clamp01(l.render_angle / PI)).sum();
+        clamp01((self.leaves[0].leaf as f32 + turned) / (self.leaf_count - 1) as f32)
     }
 
     /// Whether anything is still moving (the host keeps drawing frames while it is).
@@ -833,7 +851,9 @@ impl Book {
             spring.step(t, look, dt, fdt);
         }
         let frame_target = self.frame_target();
-        self.frame.step(frame_target, look, dt, fdt);
+        if self.zine.is_some() {
+            self.frame.step(frame_target, look, dt, fdt);
+        }
         self.update_hover();
         self.update_gather();
         for l in &mut self.leaves {
@@ -856,7 +876,7 @@ impl Book {
             || !push_settled
             || self.eased != target
             || self.peek != peek_before
-            || !self.frame.settled(frame_target)
+            || (self.zine.is_some() && !self.frame.settled(frame_target))
             || self.fans.iter().zip(fan_targets).any(|(s, t)| !s.settled(t))
             || self.leaves.iter().any(|l| l.unsettled() || l.brake_start.is_some() || l.easing())
             // The tip fold only spaces out leaves in the air: its slow tail (a leaf creeping the last
