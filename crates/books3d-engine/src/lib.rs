@@ -113,11 +113,16 @@ pub(crate) const WALL_CENTER: Vec3 = Vec3::new(0.0, CENTRE_Y, -54.5);
 pub(crate) const WALL_SIZE: f32 = 172.736;
 /// The model's scale.
 const MODEL_SCALE: f32 = 0.85;
-/// The open book's pose (not specified by the reference: chosen to frame the spread as it does): a
-/// look-inside zoom, a tilt with the head away from the reader, and an offset that centres the spread.
-const OPEN_ZOOM: f32 = 0.93;
-const OPEN_TILT: f32 = 28.0 * PI / 180.0;
-const OPEN_OFFSET: Vec3 = Vec3::new(0.11, -1.3, 0.0);
+/// The open book: brought forward to the look-inside plane, a tenth larger, its spine on the camera's
+/// axis; it leans back 22° (head away from the reader), nodding with the cursor's height from 12° (at
+/// the top of the view) to 34° (at the bottom), eased at 6/s. Read mode (a phone) leans it 12.5°.
+const OPEN_POS: Vec3 = Vec3::new(0.11, -1.512, -25.75);
+const OPEN_ZOOM: f32 = 1.1;
+const OPEN_LEAN: f32 = 22.0 * PI / 180.0;
+const LEAN_UP: f32 = 10.0 * PI / 180.0;
+const LEAN_DOWN: f32 = 12.0 * PI / 180.0;
+const LEAN_READ: f32 = 12.5 * PI / 180.0;
+const LEAN_EASE: f32 = 6.0;
 /// The closed book's pose: standing nearer the camera (so its fore-edge recedes visibly), turned to
 /// show its spine, leaning, and seen slightly from below (chosen to match the reference's closed
 /// book; the open pose is the look-inside framing).
@@ -367,6 +372,11 @@ pub struct Stage {
     /// The pointer over the canvas (CSS pixels), if any, and its last position for the lights.
     pointer: Option<Vec2>,
     light_pointer: Vec2,
+    /// The open book's lean back, and the mouse's height over the canvas it follows (−1…1, up; kept
+    /// when it leaves, untouched by fingers), and whether the press now is a finger's.
+    lean: f32,
+    lean_y: f32,
+    touch_press: bool,
     spot_pos: Vec3,
     spot_target: Vec3,
     press: Option<Press>,
@@ -461,6 +471,9 @@ impl Stage {
             draw_proj: Mat4::IDENTITY,
             pointer: None,
             light_pointer: Vec2::ZERO,
+            lean: OPEN_LEAN,
+            lean_y: 0.0,
+            touch_press: false,
             spot_pos,
             spot_target: Vec3::new(0.0, 0.0, -50.0),
             press: None,
@@ -772,7 +785,7 @@ impl Stage {
         };
         let base = Vec3::new(0.0, CENTRE_Y, BOOK_Z);
         let near = base + Vec3::new(0.0, 0.0, CLOSED_NEAR);
-        let open = Pose { pos: base + OPEN_OFFSET, rot: Quat::from_rotation_x(-OPEN_TILT), scale: MODEL_SCALE * OPEN_ZOOM };
+        let open = Pose { pos: OPEN_POS, rot: Quat::from_rotation_x(-self.lean), scale: MODEL_SCALE * OPEN_ZOOM };
         let t_active = books3d_sim::smoothstep(0.0, 0.7, self.book().cover_progress());
         let row_at = self.row.as_ref().map_or(0.0, |r| r.display(self.time * 1000.0));
         let (active, pitch, spin) = (self.active, self.pitch, self.spin.as_ref().map_or((0.0, 0.0), |h| h.turn()));
@@ -1064,6 +1077,7 @@ impl Stage {
         let raw = Vec2::new(x, y);
         let x = self.hand_x(x);
         let at = Vec2::new(x, y);
+        self.touch_press = touch;
         if let Some(r) = self.reader {
             if let Some(took) = r.down(self, at, t, touch, id) {
                 return took;
@@ -1104,6 +1118,9 @@ impl Stage {
         let raw = Vec2::new(x, y);
         let x = self.hand_x(x);
         let at = Vec2::new(x, y);
+        if !self.touch_press {
+            self.lean_y = self.ndc(at).y;
+        }
         if let Some(r) = self.reader {
             if r.moved(self, at, t, id) {
                 return;
@@ -1153,6 +1170,7 @@ impl Stage {
 
     /// The pointer `id` lifted (`cancel`: it was lost).
     pub fn pointer_up_id(&mut self, t: f64, cancel: bool, id: u32) {
+        self.touch_press = false;
         if let Some(r) = self.reader {
             if r.up(self, t, cancel, id) {
                 return;
@@ -1262,9 +1280,17 @@ impl Stage {
         book.set_flaps(front, back);
         book.step(dt, now);
         let book_moving = book.moving();
+        // The open book leans back, nodding with the mouse's height.
+        let y = self.lean_y;
+        let lean = if self.reader.is_some() { LEAN_READ } else { OPEN_LEAN - y * if y >= 0.0 { LEAN_UP } else { LEAN_DOWN } };
+        self.lean += (lean - self.lean) * (1.0 - (-LEAN_EASE * dt.min(0.064)).exp());
+        if (lean - self.lean).abs() < 1e-4 {
+            self.lean = lean;
+        }
+        let leaning = self.lean != lean && self.book().cover_progress() > 0.0;
         self.place();
         self.ease_lights(dt.min(0.05));
-        moving || book_moving || self.lights_moving || self.press.is_some() || spinning || reading || !self.touches.is_empty()
+        moving || book_moving || leaning || self.lights_moving || self.press.is_some() || spinning || reading || !self.touches.is_empty()
     }
 
     /// What a host's sound follows in the book in hand, after `advance`: the fastest visible leaf's
