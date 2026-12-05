@@ -76,10 +76,11 @@ async function retried<T>(f: () => Promise<T>): Promise<T> {
 /** The parts a book (or a shelf) of these designs needs from the start. */
 function partsFor(o: MountOptions, readMode: boolean): Part[] {
   const fields = o.designs.length / Math.max(1, o.contents.length);
-  const parts = new Set<Part>(o.shelf ? ["shelf", "spin"] : []);
+  // A shelf's books stay in the row (no spin in the hand); a closed book on its own turns in the hand.
+  const parts = new Set<Part>(o.shelf ? ["shelf"] : []);
   for (let i = 0; i < o.designs.length; i += fields) {
     if (designFlag(o.designs, i, "zine")) parts.add("zine");
-    if (!designFlag(o.designs, i, "open")) parts.add("spin");
+    if (!o.shelf && !designFlag(o.designs, i, "open")) parts.add("spin");
   }
   if (readMode) parts.add("read");
   return [...parts];
@@ -302,8 +303,8 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     const open = view.is_open();
     if (open !== isOpen) {
       isOpen = open;
-      // Closing: the closed book will turn in the hand; its part loads while the boards swing shut.
-      if (!open) want("spin");
+      // Closing: a closed book on its own will turn in the hand; its part loads while the boards swing shut.
+      if (!open && !o.shelf) want("spin");
       changed();
       // Closed, a vertical swipe still scrolls the page; open, the book takes every gesture.
       canvas.style.touchAction = open ? "none" : "pan-y";
@@ -385,7 +386,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     let used = true;
     if (!isOpen && (e.key === "Enter" || e.key === " ")) view.set_open(true);
     else if (isOpen && e.key === "Escape") view.set_open(false);
-    else if (!isOpen && o.shelf && (e.key === "ArrowRight" || e.key === "ArrowLeft")) used = view.step(e.key === "ArrowRight" ? 1 : -1);
+    else if (!isOpen && o.shelf && (e.key === "ArrowRight" || e.key === "ArrowLeft")) used = view.step(e.key === "ArrowRight" ? 1 : -1, e.repeat);
     else if (isOpen && (e.key === "Home" || e.key === "End")) view.go_to(e.key === "Home" ? 0 : view.leaves() - 1);
     else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
       // A right-to-left book turns forward to the left.

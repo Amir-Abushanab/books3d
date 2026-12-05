@@ -9,7 +9,7 @@
 //! `seconds` later. `turn`: a turn started with the arrow key, drawn that
 //! far into it. `jump`: forty leaves turning over together, that far in. `closed`: the closed book; `peek`: with the pointer over it. `opening`, `closing`:
 //! that far into opening the closed book, or closing the open one. `spin`: the closed book flung
-//! sideways, that long after letting go. `shelf`: nine books, one in hand; with `seconds`, that long
+//! sideways, that long after letting go. `shelf`: 21 books, the middle one face-out; with `seconds`, that long
 //! after stepping to the next. `rtl`: a right-to-left book (on the shelf, every other one, the one in
 //! hand among them), drawn mirrored. 1200 × 800, composited over the
 //! page background.
@@ -39,16 +39,14 @@ fn main() {
     } else {
         Design { dark, page, open: !closed, rtl, ..Design::default() }
     };
-    // `shelf`: nine books in a row, the fifth in hand; `seconds` after a step along it.
+    // `shelf`: twenty-one books in a row, the middle one face-out; `seconds` after a step along it.
     let mut stage = if mode == "shelf" {
         let hex = |h: u32| [((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0];
         let covers = [0x2b_3352, 0x6b_2d2a, 0x2f_4a3a, 0xc9_a96e, 0x1d_1d22, 0x8a_5a3c, 0x3d_5a7a, 0xd8_d2c4, 0x5a_2f4f];
-        let designs = covers
-            .iter()
-            .enumerate()
-            .map(|(i, c)| Design {
-                cover: hex(*c),
-                thickness: 1.6 + (i % 4) as f32 * 0.55,
+        let designs = (0..21)
+            .map(|i| Design {
+                cover: hex(covers[(i * 4) % covers.len()]),
+                thickness: 1.92 + ((i * 7) % 5) as f32 * 0.4,
                 leaves: 80 + 30 * (i % 3),
                 dark,
                 open: false,
@@ -56,7 +54,7 @@ fn main() {
                 ..Design::default()
             })
             .collect();
-        pollster::block_on(Stage::new_shelf(&device, &queue, format, designs, Params::default(), 4)).expect("shelf")
+        pollster::block_on(Stage::new_shelf(&device, &queue, format, designs, Params::default(), 10)).expect("shelf")
     } else {
         pollster::block_on(Stage::new(&device, &queue, format, design, Params::default())).expect("book")
     };
@@ -96,7 +94,7 @@ fn main() {
         }
         "shelf" => {
             if at > 0.0 {
-                stage.step(1);
+                stage.step(1, false);
                 run(&mut stage, &mut t, at);
             }
         }

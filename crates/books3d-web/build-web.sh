@@ -20,7 +20,7 @@ OUT=../../packages/core/wasm
 BUDGET_pkg=${BUDGET_pkg:-110000}
 BUDGET_pkg_webgl=${BUDGET_pkg_webgl:-800000}
 # Each chunk's budget, the same in both builds (a shared chunk_<n> takes BUDGET_chunk).
-BUDGET_split_shelf=${BUDGET_split_shelf:-3500}
+BUDGET_split_shelf=${BUDGET_split_shelf:-6000}
 BUDGET_split_spin=${BUDGET_split_spin:-3200}
 BUDGET_split_read=${BUDGET_split_read:-3500}
 BUDGET_split_zine=${BUDGET_split_zine:-1000}

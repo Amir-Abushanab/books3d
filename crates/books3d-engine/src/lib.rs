@@ -274,35 +274,27 @@ fn linear(hex: u32) -> Vec3 {
 const SHADOW_BACK: f32 = 120.0;
 const SHADOW_MAP: u32 = 2048;
 
-/// The shelf: books standing spine-out in a row, behind and below the one in hand, a little smaller
-/// than life. The row sinks out of view while the book in hand is open.
-const ROW_Z: f32 = -46.0;
-const ROW_DROP: f32 = 2.5;
-const ROW_SCALE: f32 = MODEL_SCALE * 0.8;
-const ROW_GAP: f32 = 0.45;
-const ROW_SINK: f32 = 36.0;
-/// How quickly a book comes out of the row or goes back (seconds).
-const PULL_TIME: f32 = 0.2;
+/// The shelf: books standing life size on one seat across the view, their middles this high (the
+/// reference seats its row by the page around it; this is where that puts it in a 1280 × 800 view,
+/// near the camera's axis). The row's plane and the books' places in it are the `shelf` part's.
+const ROW_Y: f32 = -1.16;
 
-/// A press: on the closed book in hand (a spin, or a click that opens it), or on the shelf (a drag
-/// that steps along it, or a click on a book that picks it).
+/// A press: on the closed book on its own (a spin, or a click that opens it), or on the shelf (a drag
+/// along it, or a click on a book: the face-out one opens, another is picked).
 #[derive(Clone, Copy, Debug)]
 enum Press {
     Book { at: Vec2, t: f64, max_move: f32 },
-    Row { at: Vec2, max_move: f32, over: Option<usize> },
+    Row { at: Vec2, t: f64, max_move: f32, over: Option<usize> },
 }
 
 /// One book on the stage.
 struct Slot {
     book: Book,
     design: Design,
-    /// 0 standing in the row … 1 out in front, and its speed.
-    pull: f32,
-    pull_vel: f32,
     model: Mat4,
     rot: Mat4,
     /// A right-to-left book is drawn mirrored across the plane x = this (world): in its place on the
-    /// shelf, through the eye once in hand, where its image is the screen's mirror of `model`'s.
+    /// shelf, through the eye on its own or open, where its image is the screen's mirror of `model`'s.
     mirror: f32,
     /// Its mesh while at rest, built once.
     mesh: Option<(Vec<Vertex>, [u32; 4])>,
@@ -314,21 +306,9 @@ struct Slot {
 }
 
 impl Slot {
-    fn new(design: Design, params: Params, reduced: bool, pull: f32) -> Self {
+    fn new(design: Design, params: Params, reduced: bool) -> Self {
         let book = Stage::make_book(&design, design.page, params, reduced);
-        Self {
-            book,
-            design,
-            pull,
-            pull_vel: 0.0,
-            model: Mat4::IDENTITY,
-            rot: Mat4::IDENTITY,
-            mirror: 0.0,
-            mesh: None,
-            content: false,
-            layers: Vec::new(),
-            cover: -1,
-        }
+        Self { book, design, model: Mat4::IDENTITY, rot: Mat4::IDENTITY, mirror: 0.0, mesh: None, content: false, layers: Vec::new(), cover: -1 }
     }
 
     /// The layer a page id is drawn from (−1: none).
@@ -358,10 +338,9 @@ pub struct Stage {
     slots: Vec<Slot>,
     /// The book in hand.
     active: usize,
-    /// The shelf's row, if this stage is one (otherwise a single book).
+    /// The shelf's row, if this stage is one (otherwise a single book), and its books' places.
     row: Option<Box<dyn parts::Shelf>>,
-    /// Between neighbours' middles in the row (world units).
-    pitch: f32,
+    shelved: Vec<books3d_sim::Shelved>,
     renderer: Renderer,
     /// The canvas in CSS pixels.
     css: Vec2,
@@ -412,11 +391,11 @@ impl Stage {
         if !design.open {
             load(Part::Spin).await?;
         }
-        let slots = vec![Slot::new(design, params, false, 1.0)];
+        let slots = vec![Slot::new(design, params, false)];
         Ok(Self::with(device, queue, format, slots, None, 0))
     }
 
-    /// A shelf of books, `selected` in hand (closed); the others stand in a row behind it. Loads the
+    /// A shelf of books standing spine-out in a row, `selected` turned face-out in its place. Loads the
     /// shelf part of the engine first (and a zine's rules if a book is one).
     pub async fn new_shelf(
         device: &wgpu::Device,
@@ -427,7 +406,6 @@ impl Stage {
         selected: usize,
     ) -> Result<Self, LoadError> {
         load(Part::Shelf).await?;
-        load(Part::Spin).await?;
         if designs.iter().any(|d| d.zine) {
             load(Part::Zine).await?;
         }
@@ -437,12 +415,10 @@ impl Stage {
         if designs.is_empty() {
             designs.push(Design::default());
         }
-        let slots = designs
-            .into_iter()
-            .enumerate()
-            .map(|(i, d)| Slot::new(Design { open: false, ..d }, params, false, if i == selected { 1.0 } else { 0.0 }))
-            .collect();
-        let row = parts::shelf().map(|new_row| new_row(n, selected));
+        let slots: Vec<Slot> = designs.into_iter().map(|d| Slot::new(Design { open: false, ..d }, params, false)).collect();
+        // Packed by their spines' widths.
+        let widths = slots.iter().map(|s| 2.0 * (s.book.stack_half() + BOARD_GAP + BOARD) * MODEL_SCALE).collect();
+        let row = parts::shelf().map(|new_row| new_row(widths, selected));
         Ok(Self::with(device, queue, format, slots, row, selected))
     }
 
@@ -457,13 +433,11 @@ impl Stage {
         let renderer = Renderer::new(device, queue, format, SHADOW_MAP);
         let p = if slots[active].design.dark { &BROWSE_DARK } else { &BROWSE };
         let spot_pos = p.spot_base + Vec3::new(0.0, 0.0, 10.0 - p.spot_base.z);
-        // The row's pitch fits its thickest book.
-        let thickest = slots.iter().map(|s| s.book.stack_half() + BOARD_GAP + BOARD).fold(0.0f32, f32::max);
         let mut s = Self {
             slots,
             active,
             row,
-            pitch: 2.0 * thickest * ROW_SCALE + ROW_GAP,
+            shelved: Vec::new(),
             renderer,
             css: Vec2::new(1.0, 1.0),
             aspect: 1.0,
@@ -697,33 +671,38 @@ impl Stage {
     pub fn resize(&mut self, css_width: f32, css_height: f32) {
         self.css = Vec2::new(css_width.max(1.0), css_height.max(1.0));
         self.aspect = self.css.x / self.css.y;
+        // The view where the row stands: half its width, its middle, and pixels a world unit.
+        let high = 2.0 * (0.5 * FOV_Y).tan() * (EYE.z - books3d_sim::ROW_Z);
+        let (aspect, px) = (self.aspect, self.css.y / high);
+        if let Some(row) = &mut self.row {
+            row.view(0.5 * high * aspect, EYE.x, px);
+        }
         self.place();
     }
 
-    /// Picks book `i` from the shelf (the one in hand goes back). Only while the one in hand is
-    /// closed. Returns whether the selection changed.
+    /// Picks book `i` from the shelf (it turns face-out as the row glides to it). Only while the one
+    /// in hand is closed. Returns whether the selection changed.
     pub fn select(&mut self, i: usize) -> bool {
         let now = self.time * 1000.0;
         if !self.can_browse() {
             return false;
         }
         let Some(row) = &mut self.row else { return false };
-        row.select(i, now);
-        self.sync_selection()
+        row.select(i, now) && self.sync_selection()
     }
 
-    /// Steps the shelf's selection by one book either way.
-    pub fn step(&mut self, dir: i32) -> bool {
-        let now = self.time * 1000.0;
+    /// Steps the shelf's selection by one book either way: steps queue (three at most) and are taken
+    /// from the next frame, one per 150 ms; a key's auto-repeat (`repeat`) only queues when none are
+    /// waiting. Returns whether the step was taken in.
+    pub fn step(&mut self, dir: i32, repeat: bool) -> bool {
         if !self.can_browse() {
             return false;
         }
-        let Some(row) = &mut self.row else { return false };
-        row.step(dir, now) && self.sync_selection()
+        self.row.as_mut().is_some_and(|row| row.step(dir, repeat))
     }
 
-    /// A wheel's travel over the shelf (CSS pixels): sideways travel steps along it. Returns whether
-    /// the shelf took it.
+    /// A wheel's travel over the shelf (CSS pixels): a sideways gesture moves the row along it. Returns
+    /// whether the shelf took it.
     pub fn wheel(&mut self, dx: f32, dy: f32, t: f64) -> bool {
         if !self.can_browse() || dx.abs() < dy.abs() {
             return false;
@@ -736,9 +715,8 @@ impl Stage {
 
     /// Nudges the shelf out and back, to show it moves.
     pub fn hint(&mut self) {
-        let now = self.time * 1000.0;
         if let Some(row) = &mut self.row {
-            row.hint(now);
+            row.hint();
         }
     }
 
@@ -758,18 +736,14 @@ impl Stage {
         self.slots[old].book.set_peek(false);
         self.slots[old].book.set_flaps(0.0, 0.0);
         self.slots[old].mesh = None;
-        if let Some(h) = &mut self.spin {
-            h.reset();
-        }
-        self.press = None;
         self.active = next;
         self.fixed_dirty = true;
         true
     }
 
     /// The camera, and each book's frame in the world. The book in hand blends from where it stands
-    /// (in the row, or out in front, closed) into the open pose as its boards swing, its page frame
-    /// turning about the spine as reading goes on; the row sinks away while it is open.
+    /// (in the row, or on its own closed) into the open pose as its boards swing, its page frame
+    /// turning about the spine as reading goes on; the row stays where it is behind it.
     fn place(&mut self) {
         let proj = glam::camera::rh::proj::directx::perspective(FOV_Y, self.aspect, 1.0, 1000.0);
         let view = glam::camera::rh::view::look_at_mat4(EYE, PIVOT, Vec3::Y);
@@ -783,50 +757,36 @@ impl Stage {
         } else {
             self.view_proj
         };
-        let base = Vec3::new(0.0, CENTRE_Y, BOOK_Z);
-        let near = base + Vec3::new(0.0, 0.0, CLOSED_NEAR);
+        let near = Vec3::new(0.0, CENTRE_Y, BOOK_Z + CLOSED_NEAR);
         let open = Pose { pos: OPEN_POS, rot: Quat::from_rotation_x(-self.lean), scale: MODEL_SCALE * OPEN_ZOOM };
         let t_active = books3d_sim::smoothstep(0.0, 0.7, self.book().cover_progress());
-        let row_at = self.row.as_ref().map_or(0.0, |r| r.display(self.time * 1000.0));
-        let (active, pitch, spin) = (self.active, self.pitch, self.spin.as_ref().map_or((0.0, 0.0), |h| h.turn()));
-        // The row parts around the book in hand as it comes out, so its neighbours stand clear of it:
-        // each side moves out by what the book covers of the row (seen from the eye), past the gap a
-        // neighbour leaves anyway, as far as the view's edge.
-        let (part_left, part_right) = if self.row.is_some() {
-            let (left, right) = self.hand_on_row(near);
-            // Drawn mirrored through the eye, a right-to-left book covers the mirror of that.
-            let (left, right) = if rtl { (2.0 * EYE.x - right, 2.0 * EYE.x - left) } else { (left, right) };
-            let half = 0.5 * (pitch - ROW_GAP);
-            let out = books3d_sim::smoothstep01(self.slots[active].pull);
-            // On a narrow view (a phone held upright) the book in hand covers most of it: there the
-            // nearest neighbours stop at the view's edges, still in sight.
-            let edge = (0.5 * FOV_Y).tan() * self.aspect * (EYE.z - ROW_Z) - 1.5 * half;
-            let side = |reach: f32| ((reach + ROW_GAP + half).min(edge.max(pitch)) - pitch).max(0.0) * out;
-            (side(-left), side(right))
-        } else {
-            (0.0, 0.0)
+        let (active, spin) = (self.active, self.spin.as_ref().map_or((0.0, 0.0), |h| h.turn()));
+        let tilt = match &self.row {
+            Some(row) => {
+                row.layout(&mut self.shelved);
+                row.tilt()
+            }
+            None => (0.0, 0.0),
         };
+        let tilt = Quat::from_rotation_y(tilt.0) * Quat::from_rotation_x(tilt.1);
         for (i, slot) in self.slots.iter_mut().enumerate() {
-            let hand = if i == active { spin } else { (0.0, 0.0) };
-            // Closed and out in front: the presentation tilt with the hand's turn, nearer the camera
-            // and smaller, so it looks the same size with a stronger perspective.
-            let detail = Pose {
-                pos: near,
-                rot: Quat::from_rotation_z(CLOSED_LEAN) * Quat::from_rotation_x(CLOSED_PITCH + hand.0) * Quat::from_rotation_y(CLOSED_TURN + hand.1),
-                scale: MODEL_SCALE * (EYE.z - near.z) / (EYE.z - BOOK_Z),
-            };
-            // In the row: spine to the camera.
-            let d = i as f32 - row_at;
-            let parted = books3d_sim::smoothstep01(d.abs().min(1.0)) * if d < 0.0 { -part_left } else { part_right };
-            let shelved = Pose {
-                pos: Vec3::new(d * pitch + parted, CENTRE_Y - ROW_DROP - ROW_SINK * t_active, ROW_Z),
-                rot: Quat::from_rotation_y(0.5 * PI),
-                scale: ROW_SCALE,
-            };
-            let pull = books3d_sim::smoothstep01(slot.pull);
-            let closed = shelved.mix(detail, pull);
             let t = if i == active { t_active } else { 0.0 };
-            slot.mirror = shelved.pos.x + (EYE.x - shelved.pos.x) * pull.max(t);
+            let (closed, mirror) = match self.shelved.get(i) {
+                // On the shelf: spine to the camera, turned face-out as far as it is, tilted a little
+                // after the mouse.
+                Some(b) => (Pose { pos: Vec3::new(b.x, ROW_Y, b.z), rot: tilt * Quat::from_rotation_y(0.5 * PI * (1.0 - b.turn)), scale: MODEL_SCALE }, t),
+                // On its own: the presentation tilt with the hand's turn, nearer the camera and smaller,
+                // so it looks the same size with a stronger perspective.
+                None => (
+                    Pose {
+                        pos: near,
+                        rot: Quat::from_rotation_z(CLOSED_LEAN) * Quat::from_rotation_x(CLOSED_PITCH + spin.0) * Quat::from_rotation_y(CLOSED_TURN + spin.1),
+                        scale: MODEL_SCALE * (EYE.z - near.z) / (EYE.z - BOOK_Z),
+                    },
+                    1.0,
+                ),
+            };
+            slot.mirror = closed.pos.x + (EYE.x - closed.pos.x) * mirror;
             let pose = closed.mix(open, t);
             // Closed, a book turns about its middle; open, about the spine.
             let centre = Vec3::new(-0.5 * (PAGE_WIDTH + BOARD_OVERHANG - SPINE_BULGE) * (1.0 - t), 0.0, 0.0);
@@ -835,28 +795,6 @@ impl Stage {
                 Mat4::from_translation(pose.pos) * Mat4::from_quat(pose.rot) * Mat4::from_scale(Vec3::splat(pose.scale)) * Mat4::from_translation(centre) * yaw;
             slot.rot = Mat4::from_quat(pose.rot) * yaw;
         }
-    }
-
-    /// How far the book in hand, out in front at rest (closed, not turned in the hand), reaches across
-    /// the row behind it, seen from the eye: its left and right edges where the row stands (world x).
-    fn hand_on_row(&self, near: Vec3) -> (f32, f32) {
-        let slot = &self.slots[self.active];
-        let rot = Quat::from_rotation_z(CLOSED_LEAN) * Quat::from_rotation_x(CLOSED_PITCH) * Quat::from_rotation_y(CLOSED_TURN);
-        let scale = MODEL_SCALE * (EYE.z - near.z) / (EYE.z - BOOK_Z);
-        let centre = Vec3::new(-0.5 * (PAGE_WIDTH + BOARD_OVERHANG - SPINE_BULGE), 0.0, 0.0);
-        let model = Mat4::from_translation(near) * Mat4::from_quat(rot) * Mat4::from_scale(Vec3::splat(scale)) * Mat4::from_translation(centre);
-        let x = [-SPINE_BULGE - BOARD, PAGE_WIDTH + BOARD_OVERHANG];
-        let y = 0.5 * PAGE_HEIGHT + BOARD_SQUARE;
-        let z = slot.book.stack_half() + BOARD_GAP + BOARD;
-        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-        for k in 0..8 {
-            let p = model.transform_point3(Vec3::new(x[k & 1], if k & 2 == 0 { -y } else { y }, if k & 4 == 0 { -z } else { z }));
-            // Along the ray from the eye to the plane of the row.
-            let at = EYE.x + (p.x - EYE.x) * (EYE.z - ROW_Z) / (EYE.z - p.z);
-            lo = lo.min(at);
-            hi = hi.max(at);
-        }
-        (lo, hi)
     }
 
     /// Read mode's zoom and pan, after the projection: the spread's centre to the middle of the
@@ -973,10 +911,10 @@ impl Stage {
         })
     }
 
-    /// The shelved book under a point on the canvas, if any.
+    /// The shelf's book under a point on the canvas, if any (the nearest where they overlap).
     fn row_book_at(&self, at: Vec2) -> Option<usize> {
         self.row.as_ref()?;
-        self.drawn.clone().filter(|i| *i != self.active).find(|i| self.over_closed(*i, at))
+        self.drawn.clone().filter(|i| self.over_closed(*i, at)).max_by(|a, b| self.slots[*a].model.w_axis.z.total_cmp(&self.slots[*b].model.w_axis.z))
     }
 
     /// Where a point on the canvas is over the open book: which half, and U, V on that page. With
@@ -1055,9 +993,9 @@ impl Stage {
     }
 
     /// A press at CSS pixel `(x, y)`, time `t` in seconds, by a finger if `touch`. Returns whether it
-    /// took hold (hosts then capture the pointer). On the closed book in hand a press turns it in the
-    /// hand and a click opens it; on a shelf, a press elsewhere drags along the row, and a click on a
-    /// shelved book picks it.
+    /// took hold (hosts then capture the pointer). On a closed book on its own a press turns it in the
+    /// hand and a click opens it; on a shelf a press drags the row, and a click on a spine picks that
+    /// book while a click on the face-out one opens it.
     pub fn pointer_down(&mut self, x: f32, y: f32, t: f64, touch: bool) -> bool {
         self.pointer_down_id(x, y, t, touch, 0)
     }
@@ -1085,6 +1023,18 @@ impl Stage {
         }
         self.pointer = Some(raw);
         if !self.is_open() {
+            if self.row.is_some() {
+                if !self.can_browse() {
+                    return false;
+                }
+                let over = self.row_book_at(raw);
+                if let Some(row) = &mut self.row {
+                    row.press(raw.x, y, t * 1000.0, touch);
+                    row.hover(None);
+                }
+                self.press = Some(Press::Row { at: raw, t, max_move: 0.0, over });
+                return true;
+            }
             if self.book().cover_progress() <= 0.0 && self.over_closed(self.active, at) {
                 self.press = Some(Press::Book { at, t, max_move: 0.0 });
                 if let Some(h) = self.hand() {
@@ -1092,14 +1042,6 @@ impl Stage {
                 }
                 self.book_mut().set_peek(false);
                 return true;
-            }
-            if self.can_browse() {
-                let over = self.row_book_at(raw);
-                if let Some(row) = &mut self.row {
-                    row.press(raw.x, y, t * 1000.0, touch);
-                    self.press = Some(Press::Row { at: raw, max_move: 0.0, over });
-                    return true;
-                }
             }
             return false;
         }
@@ -1145,6 +1087,19 @@ impl Stage {
             }
             None => {}
         }
+        if self.row.is_some() && !self.is_open() {
+            // Over the shelf: the spine under the pointer comes forward; the books tilt after the mouse.
+            let over = if self.can_browse() { self.row_book_at(raw) } else { None };
+            let ndc = self.ndc(raw);
+            let mouse = !self.touch_press;
+            if let Some(row) = &mut self.row {
+                row.hover(over);
+                if mouse {
+                    row.pointer(ndc.x, ndc.y);
+                }
+            }
+            return;
+        }
         if !self.reading() {
             let over = !self.is_open() && self.over_closed(self.active, at);
             self.book_mut().set_peek(over);
@@ -1188,17 +1143,19 @@ impl Stage {
                 }
                 return;
             }
-            Some(Press::Row { max_move, over, .. }) => {
+            Some(Press::Row { t: t0, max_move, over, .. }) => {
                 let dragged = self.row.as_ref().is_some_and(|r| r.dragged());
                 if let Some(row) = &mut self.row {
                     row.release(t * 1000.0);
                 }
-                if !cancel && !dragged && max_move < books3d_sim::DRAG_SLOP {
-                    if let Some(i) = over {
-                        self.select(i);
+                self.sync_selection();
+                if !cancel && !dragged && max_move < books3d_sim::DRAG_SLOP && t - t0 < 0.5 {
+                    match over {
+                        Some(i) if i == self.active => self.book_mut().set_open(true),
+                        Some(i) => _ = self.select(i),
+                        None => {}
                     }
                 }
-                self.sync_selection();
                 return;
             }
             None => {}
@@ -1216,6 +1173,9 @@ impl Stage {
     /// The pointer left the canvas.
     pub fn pointer_leave(&mut self) {
         self.pointer = None;
+        if let Some(row) = &mut self.row {
+            row.hover(None);
+        }
         self.book_mut().set_hover(None);
         self.book_mut().set_peek(false);
     }
@@ -1239,24 +1199,13 @@ impl Stage {
         let now = t * 1000.0;
         let mut moving = false;
         if let Some(row) = &mut self.row {
-            moving |= row.update(dt.min(0.1), now);
+            moving |= row.update(dt, now);
         }
         self.sync_selection();
-        // Books come out of the row, or go back.
-        let active = self.active;
-        for (i, s) in self.slots.iter_mut().enumerate() {
-            let target = if i == active { 1.0 } else { 0.0 };
-            if s.pull != target {
-                s.pull = books3d_sim::smooth_damp(s.pull, target, &mut s.pull_vel, PULL_TIME, dt.min(0.1));
-                if (s.pull - target).abs() < 1e-3 {
-                    s.pull = target;
-                    s.pull_vel = 0.0;
-                }
-                moving = true;
-            }
-        }
-        // The closed book in hand turns in the hand and its boards flap; opening, it lets go.
-        let spinning = if self.book().cover_progress() <= 0.0 && !self.book().is_open() {
+        // A closed book on its own turns in the hand and its boards flap; opening, it lets go. On the
+        // shelf it stays in the row.
+        let shelf = self.row.is_some();
+        let spinning = if !shelf && self.book().cover_progress() <= 0.0 && !self.book().is_open() {
             let d = dt.min(0.1);
             self.hand().is_some_and(|h| h.step(d, 60.0 * d, now))
         } else {
@@ -1268,7 +1217,7 @@ impl Stage {
             false
         };
         let [front, back] = match &self.spin {
-            Some(h) if !self.book().is_open() => h.flaps(),
+            Some(h) if !shelf && !self.book().is_open() => h.flaps(),
             _ => [0.0; 2],
         };
         // Read mode: a finger held still takes the page; the page in view pushes.

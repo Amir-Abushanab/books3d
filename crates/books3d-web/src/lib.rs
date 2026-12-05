@@ -173,9 +173,10 @@ impl BookView {
         self.stage.select(i as usize)
     }
 
-    /// Steps along the shelf by one book (`dir` ±1).
-    pub fn step(&mut self, dir: i32) -> bool {
-        self.stage.step(dir)
+    /// Steps along the shelf by one book (`dir` ±1); steps queue, three at most, and a key's
+    /// auto-repeat (`repeat`) only queues when none are waiting. Returns whether it was taken in.
+    pub fn step(&mut self, dir: i32, repeat: bool) -> bool {
+        self.stage.step(dir, repeat)
     }
 
     /// A wheel's travel (CSS pixels) at `t` seconds. Returns whether the shelf took it.

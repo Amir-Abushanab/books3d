@@ -821,77 +821,135 @@ fn a_flick_or_a_click_on_the_gathered_edge_turns_it_over() {
     }
 }
 
-/// Runs a row's frames for `s` seconds at 60 Hz.
+/// A shelf of `n` books of a few widths, `sel` face-out, seen as a 1280 × 800 view sees its row.
+fn shelf(n: usize, sel: usize) -> Row {
+    let widths = (0..n).map(|i| [2.2, 1.7, 2.9, 2.5][i % 4]).collect();
+    let mut row = Row::new(widths, sel);
+    row.view(16.75 * 1.6, 0.11, 800.0 / 33.5);
+    row
+}
+
+/// Runs a row's frames for `s` seconds at `hz`, checking each frame with `check`.
+fn row_run(row: &mut Row, now: &mut f64, s: f32, hz: f32, mut check: impl FnMut(&Row)) {
+    for _ in 0..(s * hz).round() as usize {
+        *now += 1000.0 / f64::from(hz);
+        row.update(1.0 / hz, *now);
+        check(row);
+    }
+}
+
 fn row_for(row: &mut Row, now: &mut f64, s: f32) {
-    for _ in 0..(s * 60.0) as usize {
-        *now += 1000.0 / 60.0;
-        row.update(1.0 / 60.0, *now);
-    }
+    row_run(row, now, s, 60.0, |_| {});
+}
+
+fn placed(row: &Row) -> Vec<Shelved> {
+    let mut out = Vec::new();
+    row.layout(&mut out);
+    out
 }
 
 #[test]
-fn the_wheel_steps_every_80_px_at_most_once_per_150_ms() {
-    let mut row = Row::new(20, 5);
-    let mut now = 1000.0;
-    assert!(!row.wheel(79.0, now));
-    assert!(row.wheel(2.0, now + 10.0));
-    assert_eq!(row.selected, 6);
-    // A hard, steady scroll: steps keep coming, but never closer than 150 ms.
-    let mut steps = Vec::new();
-    for i in 0..40 {
-        now += 30.0;
-        if row.wheel(-120.0, now) {
-            steps.push(now);
+fn the_selected_book_turns_face_out_in_the_row_and_the_row_parts_around_it() {
+    let row = shelf(21, 10);
+    let p = placed(&row);
+    assert_eq!(p[10].turn, 1.0);
+    assert_eq!(p[10].z, ROW_Z + 8.0);
+    assert!(p.iter().enumerate().all(|(i, b)| i == 10 || (b.turn == 0.0 && b.z == ROW_Z - 2.0)));
+    // Packed by their own widths, a gap apart; the face-out book's neighbours part by its extra width.
+    let w = |i: usize| [2.2, 1.7, 2.9, 2.5][i % 4];
+    for i in 0..20 {
+        let mut d = 0.5 * (w(i) + w(i + 1)) + GAP;
+        if i == 9 || i == 10 {
+            d += 0.5 * (FACE_WIDTH - w(10));
         }
-        let _ = i;
+        assert!((p[i + 1].x - p[i].x - d).abs() < 1e-4, "{i}: {} vs {d}", p[i + 1].x - p[i].x);
     }
-    assert!(steps.len() >= 6, "{steps:?}");
-    assert!(steps.windows(2).all(|w| w[1] - w[0] >= STEP_MIN_MS));
-    // A trackpad's inertia after a step (each event smaller than the last) doesn't step again.
-    let mut row = Row::new(20, 5);
-    now += 1000.0;
-    assert!(row.wheel(90.0, now));
-    let mut mag = 90.0;
-    for _ in 0..40 {
-        now += 16.0;
-        mag *= 0.93;
-        assert!(!row.wheel(mag, now));
-    }
-    assert_eq!(row.selected, 6);
+    // In the middle of a long row the selection stands in the middle of the view.
+    assert!((p[10].x - 0.11).abs() < 1e-4);
 }
 
 #[test]
-fn a_drag_steps_cheaply_at_first_then_dearer_while_fast() {
-    assert!((step_cost(0.0) - 115.0).abs() < 1e-3 && (step_cost(1.0) - 1200.0).abs() < 1e-2);
-    assert!((step_cost(2.0) - 900.0).abs() < 1e-2 && (step_cost(10.0) - 600.0).abs() < 1e-2);
-    // A fast drag of 1000 px: 60 px for the first book, then the ladder climbs.
-    let mut row = Row::new(40, 20);
+fn a_key_step_follows_without_overshoot_and_steps_queue_one_per_150_ms() {
+    for hz in [30.0, 60.0, 144.0] {
+        let mut row = shelf(21, 10);
+        let mut now = 1000.0;
+        let start = row.offset;
+        assert!(row.step(1, false));
+        row.update(0.0, now);
+        assert_eq!(row.selected, 11);
+        let mut prev = start;
+        let mut target = f32::NAN;
+        row_run(&mut row, &mut now, 2.0, hz, |r| {
+            assert!(r.offset <= prev + 1e-5, "{hz} Hz: backs up {} after {prev}", r.offset);
+            prev = r.offset;
+            target = r.offset;
+        });
+        let end = placed(&row);
+        assert!((end[11].x - 0.11).abs() < 1e-3, "{hz} Hz: lands centred, {}", end[11].x);
+        assert!(target < start && !row.update(1.0 / hz, now + 1.0), "{hz} Hz: at rest");
+        // The face-out turn handed over, adding up to one all the way.
+        assert_eq!(end[11].turn, 1.0);
+    }
+    // Three steps queue and go one per 150 ms; a fourth is not taken in.
+    let mut row = shelf(21, 10);
     let mut now = 1000.0;
-    row.press(1000.0, 400.0, now, false);
-    for k in 1..=50 {
-        now += 16.0;
-        row.drag(1000.0 - 20.0 * k as f32, 400.0, now);
-        row.update(0.016, now);
-    }
-    let fast = row.selected - 20;
-    row.release(now + 200.0);
-    // The same distance slowly (250 px/s): the ladder comes back down between books.
-    let mut row = Row::new(40, 20);
-    row.press(1000.0, 400.0, now, false);
-    for k in 1..=250 {
-        now += 16.0;
-        row.drag(1000.0 - 4.0 * k as f32, 400.0, now);
-        row.update(0.016, now);
-    }
-    let slow = row.selected - 20;
-    assert!((1..=3).contains(&fast), "fast: {fast}");
-    assert!(slow >= fast + 2, "slow {slow} vs fast {fast}");
+    assert!(row.step(1, false) && row.step(1, false) && row.step(1, false) && row.step(1, false));
+    row_for(&mut row, &mut now, 1.0);
+    assert_eq!(row.selected, 13);
+    // An auto-repeat while steps wait adds nothing; the other way clears the queue.
+    let mut row = shelf(21, 10);
+    row.step(1, false);
+    row.step(1, false);
+    assert!(row.step(1, true));
+    row.step(-1, false);
+    row_for(&mut row, &mut now, 1.0);
+    assert_eq!(row.selected, 9, "the reversal clears the queue");
 }
 
 #[test]
-fn a_touch_swipes_sideways_and_leaves_vertical_scrolls_alone() {
-    let mut row = Row::new(10, 3);
+fn a_mouse_drag_moves_the_row_one_to_one_and_takes_the_next_book_past_055() {
+    let mut row = shelf(21, 10);
+    let px = 800.0 / 33.5;
     let mut now = 1000.0;
+    let start = row.offset;
+    let gap = 0.5 * (2.9 + 2.5) + GAP;
+    row.press(640.0, 400.0, now, false);
+    // Half way to the next book: the row is half a gap over, nothing taken.
+    for k in 1..=20 {
+        now += 16.0;
+        row.drag(640.0 - 0.5 * gap * px * k as f32 / 20.0, 400.0, now);
+        row.update(0.016, now);
+    }
+    row_for(&mut row, &mut now, 1.0);
+    assert_eq!(row.selected, 10);
+    assert!((row.offset - (start - 0.5 * gap)).abs() < 1e-3, "{} vs {}", row.offset, start - 0.5 * gap);
+    // Past 0.55 the next book is taken, and the row stays under the hand.
+    row.drag(640.0 - 0.6 * gap * px, 400.0, now);
+    assert_eq!(row.selected, 11);
+    row_for(&mut row, &mut now, 1.0);
+    assert!((row.offset - (start - 0.6 * gap)).abs() < 1e-3, "{} vs {}", row.offset, start - 0.6 * gap);
+    // While between them the two books share the face-out turn.
+    let p = placed(&row);
+    assert!(p[10].turn > 0.0 && p[11].turn > 0.0);
+    // Let go slowly: past half way, it settles on the book taken, on a glide that never overshoots.
+    now += 200.0;
+    row.release(now);
+    let target = start - gap;
+    let mut prev = row.offset;
+    row_run(&mut row, &mut now, 2.0, 60.0, |r| {
+        assert!(r.offset <= prev + 1e-5 && r.offset >= target - 1e-4, "{} after {prev}", r.offset);
+        prev = r.offset;
+    });
+    assert_eq!(row.offset, target);
+    assert_eq!(placed(&row)[11].turn, 1.0);
+}
+
+#[test]
+fn a_touch_drags_sideways_and_leaves_vertical_scrolls_alone() {
+    let mut row = shelf(21, 3);
+    let mut now = 1000.0;
+    row.select(10, now);
+    row_for(&mut row, &mut now, 1.0);
     row.press(500.0, 400.0, now, true);
     for k in 1..=10 {
         now += 16.0;
@@ -899,68 +957,123 @@ fn a_touch_swipes_sideways_and_leaves_vertical_scrolls_alone() {
     }
     assert!(row.scrolling());
     row.release(now + 200.0);
-    assert_eq!(row.selected, 3);
+    assert_eq!(row.selected, 10);
+    // Sideways it moves the row one to one, as the mouse does.
+    let start = row.offset;
     row.press(500.0, 400.0, now, true);
-    now += 16.0;
-    row.drag(470.0, 402.0, now);
-    assert_eq!(row.selected, 3, "under 64 px");
-    now += 16.0;
-    row.drag(434.0, 403.0, now);
-    assert_eq!(row.selected, 4);
+    for k in 1..=10 {
+        now += 16.0;
+        row.drag(500.0 - 3.0 * k as f32, 401.0, now);
+        row.update(0.016, now);
+    }
+    row_for(&mut row, &mut now, 0.5);
+    assert!((row.offset - (start - 30.0 * 33.5 / 800.0)).abs() < 1e-3);
 }
 
 #[test]
-fn a_fling_adds_up_to_three_books_one_per_150_ms_and_the_row_settles_without_overshoot() {
-    let mut row = Row::new(30, 10);
+fn a_fling_adds_up_to_three_books_and_the_row_glides_to_rest_without_overshoot() {
+    let mut row = shelf(30, 10);
     let mut now = 1000.0;
     row.press(800.0, 400.0, now, false);
+    // 2000 px/s to the left: 0.15 s of it is 300 px, about four books, held to three.
     for k in 1..=6 {
         now += 10.0;
         row.drag(800.0 - 20.0 * k as f32, 400.0, now);
         row.update(0.01, now);
     }
-    assert_eq!(row.selected, 11);
+    assert_eq!(row.selected, 11, "120 px took one");
     row.release(now);
-    let mut times = Vec::new();
-    let mut last = row.selected;
+    assert_eq!(row.selected, 15, "and the fling three more, past the part book the drag was into");
     let mut prev = row.offset;
-    let target = 14.0;
-    for _ in 0..120 {
-        now += 1000.0 / 60.0;
-        row.update(1.0 / 60.0, now);
-        if row.selected != last {
-            times.push(now);
-            last = row.selected;
-        }
-        assert!(row.offset <= target + 1e-4 && row.offset >= prev - 1e-4, "{} after {prev}", row.offset);
-        prev = row.offset;
-    }
-    assert_eq!(row.selected, 14, "a fling of 1200 px/s adds three");
-    assert!(times.windows(2).all(|w| w[1] - w[0] >= STEP_MIN_MS));
-    assert!(!row.update(1.0 / 60.0, now) && row.offset == 14.0);
+    row_run(&mut row, &mut now, 2.0, 60.0, |r| {
+        assert!(r.offset <= prev + 1e-5, "{} after {prev}", r.offset);
+        prev = r.offset;
+    });
+    let p = placed(&row);
+    assert!((p[15].x - 0.11).abs() < 1e-3 && !row.update(1.0 / 60.0, now));
 }
 
 #[test]
-fn the_hint_nudges_out_and_back() {
+fn the_rows_ends_stay_on_screen() {
+    let (half, centre) = (16.75 * 1.6, 0.11);
+    for sel in [0, 1, 20] {
+        let mut row = shelf(21, 10);
+        let mut now = 1000.0;
+        row.select(sel, now);
+        row_for(&mut row, &mut now, 2.0);
+        let p = placed(&row);
+        let left = p[0].x - if sel == 0 { 0.5 * FACE_WIDTH } else { 0.5 * 2.2 };
+        let right = p[20].x + if sel == 20 { 0.5 * FACE_WIDTH } else { 0.5 * 2.2 };
+        // The row runs past both edges, its ends in by no more than an end spine and two units.
+        assert!(left <= centre - half + 2.2 + 2.0 + 1e-3 && right >= centre + half - 2.2 - 2.0 - 1e-3, "{sel}: {left} {right}");
+        assert!(sel == 1 || (p[sel].x - centre).abs() > 1.0, "{sel}: an end book isn't centred");
+    }
+    // A short row stands in the middle.
+    let row = shelf(3, 1);
+    let p = placed(&row);
+    assert!((0.5 * (p[0].x + p[2].x) - 0.11).abs() < 0.5);
+}
+
+#[test]
+fn a_wheel_gesture_climbs_the_ladder_and_its_inertia_is_ignored() {
+    assert!((step_cost(0.0) - 115.0).abs() < 1e-3 && (step_cost(1.0) - 1200.0).abs() < 1e-2);
+    assert!((step_cost(2.0) - 900.0).abs() < 1e-2 && (step_cost(10.0) - 600.0).abs() < 1e-2);
+    assert_eq!(wheel_ease(0.0), 0.0);
+    assert!((wheel_ease(1.0) - 1.0).abs() < 1e-6);
+    let mut row = shelf(21, 10);
+    let mut now = 1000.0;
+    // 110 px: no book yet, the row leans toward the next one.
+    for _ in 0..11 {
+        now += 16.0;
+        assert!(row.wheel(10.0, now));
+        row.update(0.016, now);
+    }
+    assert_eq!(row.selected, 10);
+    now += 16.0;
+    row.wheel(10.0, now);
+    assert_eq!(row.selected, 11, "the first book costs 115 px");
+    // The second costs far more while the gesture goes on.
+    for _ in 0..20 {
+        now += 16.0;
+        row.wheel(10.0, now);
+        row.update(0.016, now);
+    }
+    assert_eq!(row.selected, 11);
+    // A trackpad's dying inertia ends the gesture; the row glides back to the book taken.
+    let mut mag = 9.0;
+    for _ in 0..40 {
+        now += 16.0;
+        mag *= 0.9;
+        assert!(row.wheel(mag, now));
+        row.update(0.016, now);
+    }
+    row_for(&mut row, &mut now, 2.0);
+    assert_eq!(row.selected, 11);
+    assert!((placed(&row)[11].x - 0.11).abs() < 1e-3);
+}
+
+#[test]
+fn the_hint_nudges_out_and_back_and_a_hovered_spine_comes_forward() {
     assert_eq!(hint_offset(0.0), 0.0);
     assert!((hint_offset(352.0) - 0.42).abs() < 1e-3);
     assert!(hint_offset(1100.0).abs() < 1e-6);
-    let mut row = Row::new(5, 0);
+    let mut row = shelf(21, 10);
     let mut now = 1000.0;
-    row.hint(now);
-    let mut peak = 0.0f32;
-    for _ in 0..80 {
-        now += 1000.0 / 60.0;
-        row.update(1.0 / 60.0, now);
-        peak = peak.max(row.display(now));
-    }
-    assert!((peak - 0.42).abs() < 0.01);
-    assert!(!row.update(1.0 / 60.0, now));
-    // A wheel step settles with a little give.
-    let mut row = Row::new(5, 0);
-    assert!(row.step(1, now));
-    row_for(&mut row, &mut now, 2.0);
-    assert_eq!(row.offset, 1.0);
+    row_for(&mut row, &mut now, 0.1);
+    let start = row.offset;
+    row.hint();
+    let mut reach = 0.0f32;
+    row_run(&mut row, &mut now, 3.0, 60.0, |r| reach = reach.max(start - r.offset));
+    assert!(reach > 0.1, "{reach}");
+    assert!(!row.update(1.0 / 60.0, now) && row.offset == start);
+    let mut row = shelf(21, 10);
+    row.hover(Some(12));
+    row_for(&mut row, &mut now, 1.0);
+    let p = placed(&row);
+    assert!((p[12].z - (ROW_Z - 2.0 + POP)).abs() < 1e-3);
+    row.hover(Some(10));
+    row_for(&mut row, &mut now, 1.0);
+    assert_eq!(placed(&row)[10].z, ROW_Z + 8.0, "the face-out book stays put");
 }
 
 #[test]

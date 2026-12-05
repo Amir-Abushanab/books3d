@@ -39,8 +39,9 @@ export interface Shelf {
   /** The book in hand: whether it is open, and its page. */
   readonly isOpen: boolean;
   readonly page: number;
-  /** Picks a book (only while the one in hand is closed). Returns whether the selection changed. */
+  /** Picks a book (only while the one in hand is closed, and not within 150 ms of the last step): it turns face-out as the row glides to it. Returns whether the selection changed. */
   select(index: number): boolean;
+  /** Steps one book along: steps queue (three at most) and are taken from the next frame, one per 150 ms. Returns whether the step was taken in. */
   next(): boolean;
   prev(): boolean;
   /** Nudges the row out and back. */
@@ -58,9 +59,10 @@ export interface Shelf {
 }
 
 /**
- * Puts a shelf of books on `canvas`: a row of spines with one book out in front. Step along the row
- * with a sideways wheel or drag, a swipe, the arrow keys or `next()` / `prev()`; click a spine to
- * take that book; turn the one in hand by dragging it, and click it to open it.
+ * Puts a shelf of books on `canvas`: a row of spines across the view with the selected book turned
+ * face-out in its place. Drag the row (it moves under the mouse or finger), use a sideways wheel or
+ * trackpad gesture, the arrow keys or `next()` / `prev()`; click a spine to take that book, and click
+ * the face-out book to open it.
  */
 export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptions): Promise<Shelf> {
   const books: ShelfBook[] = options.books.length ? options.books : [{}];
@@ -107,8 +109,8 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
       return m.page;
     },
     select: (i) => act(() => m.view.select(Math.max(0, Math.round(i)))),
-    next: () => act(() => m.view.step(1)),
-    prev: () => act(() => m.view.step(-1)),
+    next: () => act(() => m.view.step(1, false)),
+    prev: () => act(() => m.view.step(-1, false)),
     hint: () => act(() => m.view.hint()),
     open: () => act(() => m.view.set_open(true)),
     close: () => act(() => m.view.set_open(false)),

@@ -11,7 +11,7 @@
 //! A part's code is reached only through what its split point returns (a constructor, or a trait
 //! object), so nothing in the main module calls into it directly.
 
-use books3d_sim::{Row, Spin, Zine};
+use books3d_sim::{Row, Shelved, Spin, Zine};
 use std::sync::OnceLock;
 
 /// A lazily loaded part of the engine.
@@ -66,33 +66,37 @@ impl std::fmt::Display for LoadError {
 }
 
 /// The shelf's row as the stage drives it: `books3d_sim::Row` behind a trait object, so that its
-/// code is the `shelf` part.
+/// code (the row's layout, its motion and its input) is the `shelf` part.
 pub(crate) trait Shelf {
     fn selected(&self) -> usize;
-    fn display(&self, now: f64) -> f32;
-    fn step(&mut self, dir: i32, now: f64) -> bool;
-    fn select(&mut self, i: usize, now: f64);
+    fn view(&mut self, half: f32, centre: f32, px: f32);
+    fn step(&mut self, dir: i32, repeat: bool) -> bool;
+    fn select(&mut self, i: usize, now: f64) -> bool;
     fn wheel(&mut self, dx: f32, now: f64) -> bool;
     fn press(&mut self, x: f32, y: f32, now: f64, touch: bool);
     fn drag(&mut self, x: f32, y: f32, now: f64);
     fn dragged(&self) -> bool;
     fn release(&mut self, now: f64);
-    fn hint(&mut self, now: f64);
+    fn hint(&mut self);
+    fn hover(&mut self, i: Option<usize>);
+    fn pointer(&mut self, x: f32, y: f32);
+    fn tilt(&self) -> (f32, f32);
     fn update(&mut self, dt: f32, now: f64) -> bool;
+    fn layout(&self, out: &mut Vec<Shelved>);
 }
 
 impl Shelf for Row {
     fn selected(&self) -> usize {
         self.selected
     }
-    fn display(&self, now: f64) -> f32 {
-        Row::display(self, now)
+    fn view(&mut self, half: f32, centre: f32, px: f32) {
+        Row::view(self, half, centre, px);
     }
-    fn step(&mut self, dir: i32, now: f64) -> bool {
-        Row::step(self, dir, now)
+    fn step(&mut self, dir: i32, repeat: bool) -> bool {
+        Row::step(self, dir, repeat)
     }
-    fn select(&mut self, i: usize, now: f64) {
-        Row::select(self, i, now);
+    fn select(&mut self, i: usize, now: f64) -> bool {
+        Row::select(self, i, now)
     }
     fn wheel(&mut self, dx: f32, now: f64) -> bool {
         Row::wheel(self, dx, now)
@@ -109,11 +113,23 @@ impl Shelf for Row {
     fn release(&mut self, now: f64) {
         Row::release(self, now);
     }
-    fn hint(&mut self, now: f64) {
-        Row::hint(self, now);
+    fn hint(&mut self) {
+        Row::hint(self);
+    }
+    fn hover(&mut self, i: Option<usize>) {
+        Row::hover(self, i);
+    }
+    fn pointer(&mut self, x: f32, y: f32) {
+        Row::pointer(self, x, y);
+    }
+    fn tilt(&self) -> (f32, f32) {
+        Row::tilt(self)
     }
     fn update(&mut self, dt: f32, now: f64) -> bool {
         Row::update(self, dt, now)
+    }
+    fn layout(&self, out: &mut Vec<Shelved>) {
+        Row::layout(self, out);
     }
 }
 
@@ -169,11 +185,11 @@ fn new_hand() -> Box<dyn Hand> {
     Box::<Spin>::default()
 }
 
-/// A shelf's row: `count` books, `selected` in hand.
-pub(crate) type NewRow = fn(usize, usize) -> Box<dyn Shelf>;
+/// A shelf's row: books this wide (world units), `selected` face-out.
+pub(crate) type NewRow = fn(Vec<f32>, usize) -> Box<dyn Shelf>;
 
-fn new_row(count: usize, selected: usize) -> Box<dyn Shelf> {
-    Box::new(Row::new(count, selected))
+fn new_row(widths: Vec<f32>, selected: usize) -> Box<dyn Shelf> {
+    Box::new(Row::new(widths, selected))
 }
 
 #[wasm_split_helpers::wasm_split(shelf, fallible)]

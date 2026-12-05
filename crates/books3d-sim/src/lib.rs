@@ -38,7 +38,7 @@ pub use leaf::{CurlUniforms, LiveLeaf, NODES};
 pub use look::{ease_out_cubic, Look};
 pub use params::Params;
 pub use read::{ReadView, HOLD_MS, SLOP};
-pub use shelf::{hint_offset, step_cost, Row, DRAG_STEP, STEP_MIN_MS, SWIPE_STEP, WHEEL_STEP};
+pub use shelf::{hint_offset, step_cost, wheel_ease, Row, Shelved, FACE_WIDTH, GAP, POP, ROW_Z, STEP_MIN_MS};
 pub use spin::{shortest, Spin, DRAG_SLOP};
 use std::f32::consts::{FRAC_PI_2, PI};
 pub use zine::{Rules as ZineRules, Zine, ZINE};
