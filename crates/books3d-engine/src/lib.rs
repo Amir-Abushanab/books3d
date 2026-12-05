@@ -39,10 +39,10 @@ pub struct Design {
     pub cover: [f32; 3],
     pub paper: [f32; 3],
     pub ink: [f32; 3],
-    /// The endpaper leaves' stock. The boards' insides (the pastedowns) are the paper, printed with
-    /// the accent's mark and a few lines of colophon in the ink.
+    /// The endpapers' stock, printed all over with a small mark in a little of the ink: pasted inside
+    /// the boards and the first and last leaves.
     pub endpaper: [f32; 3],
-    /// The mark printed on the boards' insides.
+    /// The foil on the boards (and a zine's cover print).
     pub accent: [f32; 3],
     /// A right-to-left book: bound on the right, turning from left to right. It is drawn mirrored
     /// (the hosts hand it pages and covers drawn mirrored, so they read the right way round); the
@@ -89,12 +89,12 @@ impl Default for Design {
             page: 1,
             open: true,
             zine: false,
-            thickness: 2.6,
+            thickness: 3.374,
             dark: false,
             cover: hex(0x2b_3352),
-            paper: hex(0xf8_f4ea),
+            paper: hex(0xff_ffff),
             ink: hex(0x2a_2824),
-            endpaper: hex(0x26_3050),
+            endpaper: hex(0xff_ffff),
             accent: hex(0xb8_9450),
             rtl: false,
         }

@@ -352,9 +352,7 @@ fn page_art(bi: u32, id: f32, uv: vec2<f32>, fw: f32, blur: f32) -> vec3<f32> {
         return mix(b.cover.rgb, b.accent.rgb, t);
     }
     if (id < 0.0) {
-        // An endpaper leaf: plain coloured stock with a faint mottle.
-        let m = value_noise(uv * vec2<f32>(60.0, 90.0));
-        return b.endpaper.rgb * (0.96 + 0.05 * m);
+        return endpaper(bi, uv, vec2<f32>(max(fw, blur) / PAGE_W, max(fw, blur) / PAGE_H));
     }
     if (b.content.y > 0.5) {
         // A book with pages of its own: paper, printed by its texture (`ink`).
@@ -460,21 +458,19 @@ fn value_noise(p: vec2<f32>) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-// The boards' inside (the pastedowns): the book's paper, as a press prints it, with a small device
-// in the accent at its middle and a few lines of colophon in the ink toward the foot. The endpaper
-// leaves over them are the coloured stock. `fw` is the uv footprint.
-fn pastedown(bi: u32, uv: vec2<f32>, fw: vec2<f32>) -> vec3<f32> {
+// The endpapers: the stock, printed all over with a small lozenge, 25 across a page and 15 up it in
+// half-dropped rows, in a twelfth of the ink; the same sheet is pasted down inside the boards and
+// faces the first and last pages. `fw` is the uv footprint; finer than a pixel, the print fades to
+// its mean tone.
+fn endpaper(bi: u32, uv: vec2<f32>, fw: vec2<f32>) -> vec3<f32> {
     let b = books[bi];
-    let p = uv * vec2<f32>(PAGE_W, PAGE_H);
-    let w = max(fw.x * PAGE_W, fw.y * PAGE_H) * 0.7 + 1e-4;
-    let q = p - vec2<f32>(0.5 * PAGE_W, 0.56 * PAGE_H);
-    var m = 1.0 - smoothstep(0.06 - w, 0.06 + w, abs(length(q) - 0.55));
-    m = max(m, 1.0 - smoothstep(0.3 - w, 0.3 + w, abs(q.x) + abs(q.y)));
-    let cx = 0.5 * PAGE_W;
-    var t = box_cov(p, vec2<f32>(cx - 1.5, 2.3), vec2<f32>(cx + 1.5, 2.45), w);
-    t = max(t, box_cov(p, vec2<f32>(cx - 2.1, 1.95), vec2<f32>(cx + 2.1, 2.08), w));
-    t = max(t, box_cov(p, vec2<f32>(cx - 1.2, 1.6), vec2<f32>(cx + 1.2, 1.73), w));
-    return mix(mix(b.paper.rgb, b.accent.rgb, m * 0.85), b.ink.rgb, t * 0.7);
+    let g = uv * vec2<f32>(25.0, 15.0);
+    let row = floor(g.y);
+    let q = fract(g + vec2<f32>(0.5 * row, 0.0)) - 0.5;
+    let f = max(fw.x * 25.0, fw.y * 15.0) * 0.7 + 1e-4;
+    let d = abs(q.x) / 0.18 + abs(q.y) / 0.1;
+    let m = mix(1.0 - smoothstep(1.0 - f * 8.0, 1.0 + f * 8.0, d), 0.036, smoothstep(0.06, 0.2, f));
+    return mix(b.endpaper.rgb, b.ink.rgb, 0.08 * m);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -863,7 +859,7 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
     var spec = vec3<f32>(1.0);
     var cloth = 1.0;
     if (paper_like) {
-        albedo = srgb_to_linear(pastedown(bi, uv, fwv));
+        albedo = srgb_to_linear(endpaper(bi, uv, fwv));
         shininess = 30.0 / 4.25;
         strength = 0.0;
         spec = vec3<f32>(0.02);

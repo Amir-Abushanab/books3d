@@ -186,9 +186,9 @@ export interface Design {
   cover: string;
   paper: string;
   ink: string;
-  /** The endpaper leaves' stock (the boards' insides are the paper, printed with the accent's mark). */
+  /** The endpapers' stock, printed all over with a small mark in a little of the ink: pasted inside the boards and the first and last leaves. */
   endpaper: string;
-  /** The mark printed on the boards' insides. */
+  /** The foil on the boards (and a zine's cover print). */
   accent: string;
 }
 
@@ -197,12 +197,12 @@ export const DEFAULT_DESIGN: Design = {
   page: 1,
   open: true,
   zine: false,
-  thickness: 2.6,
+  thickness: 3.374,
   dark: false,
   cover: "#2b3352",
-  paper: "#f8f4ea",
+  paper: "#ffffff",
   ink: "#2a2824",
-  endpaper: "#263050",
+  endpaper: "#ffffff",
   accent: "#b89450",
 };
 
