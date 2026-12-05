@@ -14,6 +14,8 @@ use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 const SAMPLES: u32 = 4;
+/// The live leaves' polygon-offset slope factor (their units come per leaf, in the vertex shader).
+const LEAF_SLOPE: f32 = -1.5;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 /// The leaf mesh: 48 × 73 segments (49 × 74 vertices) per face.
@@ -75,6 +77,7 @@ const BOOKS_SIZE: u64 = (MAX_BOOKS * size_of::<BookData>()) as u64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pipe {
     Face,
+    ChunkFace,
     Edge,
     Board,
 }
@@ -128,6 +131,7 @@ struct Targets {
 struct Pipelines {
     leaf: wgpu::RenderPipeline,
     face: wgpu::RenderPipeline,
+    chunk_face: wgpu::RenderPipeline,
     edge: wgpu::RenderPipeline,
     board: wgpu::RenderPipeline,
     wall: wgpu::RenderPipeline,
@@ -353,12 +357,13 @@ impl Renderer {
             bind_group_layouts: &[Some(&shadow_layout), Some(&slot_layout)],
             immediate_size: 0,
         });
-        let depth = |write: bool| wgpu::DepthStencilState {
+        // `slope`: the polygon offset's slope factor (its units go on in the vertex shader).
+        let depth = |write: bool, slope: f32| wgpu::DepthStencilState {
             format: DEPTH,
             depth_write_enabled: Some(write),
             depth_compare: Some(wgpu::CompareFunction::LessEqual),
             stencil: Default::default(),
-            bias: Default::default(),
+            bias: wgpu::DepthBiasState { constant: 0, slope_scale: slope, clamp: 0.0 },
         };
         let opaque = [Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })];
         // Straight alpha over a premultiplied canvas, as a transparent material is composited.
@@ -380,6 +385,7 @@ impl Renderer {
                     layout: wgpu::VertexBufferLayout<'static>,
                     cull: Option<wgpu::Face>,
                     write: bool,
+                    slope: f32,
                     targets: &[Option<wgpu::ColorTargetState>]| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -387,7 +393,7 @@ impl Renderer {
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some(vs), buffers: &[Some(layout)], compilation_options: Default::default() },
                 fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some(fs), targets, compilation_options: Default::default() }),
                 primitive: wgpu::PrimitiveState { cull_mode: cull, ..Default::default() },
-                depth_stencil: Some(depth(write)),
+                depth_stencil: Some(depth(write, slope)),
                 multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
                 multiview_mask: None,
                 cache: None,
@@ -413,11 +419,12 @@ impl Renderer {
             })
         };
         let pipelines = Pipelines {
-            leaf: main("leaves", "vs_leaf", "fs_page", GRID_LAYOUT, Some(wgpu::Face::Back), true, &opaque),
-            face: main("block faces", "vs_page_face", "fs_page", MESH_LAYOUT, None, true, &opaque),
-            edge: main("block edges", "vs_mesh", "fs_edge", MESH_LAYOUT, None, true, &opaque),
-            board: main("boards", "vs_mesh", "fs_cover", MESH_LAYOUT, None, true, &opaque),
-            wall: main("wall", "vs_wall", "fs_wall", MESH_LAYOUT, None, false, &blended),
+            leaf: main("leaves", "vs_leaf", "fs_page", GRID_LAYOUT, Some(wgpu::Face::Back), true, LEAF_SLOPE, &opaque),
+            face: main("block faces", "vs_page_face", "fs_page", MESH_LAYOUT, None, true, mesh::BLOCK_SLOPE, &opaque),
+            chunk_face: main("chunk faces", "vs_page_face", "fs_page", MESH_LAYOUT, None, true, mesh::CHUNK_SLOPE, &opaque),
+            edge: main("block edges", "vs_mesh", "fs_edge", MESH_LAYOUT, None, true, 0.0, &opaque),
+            board: main("boards", "vs_mesh", "fs_cover", MESH_LAYOUT, None, true, 0.0, &opaque),
+            wall: main("wall", "vs_wall", "fs_wall", MESH_LAYOUT, None, false, 0.0, &blended),
             leaf_shadow: shadow("leaf shadow", "vs_leaf_shadow", GRID_LAYOUT),
             mesh_shadow: shadow("mesh shadow", "vs_mesh_shadow", MESH_LAYOUT),
         };
@@ -760,6 +767,7 @@ impl Renderer {
                 }
                 pass.set_pipeline(match d.pipe {
                     Pipe::Face => &p.face,
+                    Pipe::ChunkFace => &p.chunk_face,
                     Pipe::Edge => &p.edge,
                     Pipe::Board => &p.board,
                 });

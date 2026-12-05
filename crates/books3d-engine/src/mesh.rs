@@ -71,13 +71,16 @@ fn pack_layers(shown: f32, under: f32) -> f32 {
 /// The page faces of both blocks and of a chunk turning over, for the page shader: the face toward
 /// the reader (or, closed, toward the other half) and the one underneath, with their layers in the
 /// page store (`layer_of` a page id). The chunk is drawn in front of the stacks it leaves (a
-/// stronger depth bias: factor −1.5, −160 units).
-pub(crate) fn block_faces(book: &Book, layer_of: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) {
+/// stronger depth bias: factor −1.5, −160 units, against the blocks' 1, 4). Its faces come last;
+/// returns how many vertices they are, as the slope factor is its own pipeline's.
+pub(crate) fn block_faces(book: &Book, layer_of: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> u32 {
     let h = PAGE_HEIGHT;
     let leaves = book.leaf_count();
     let zine = book.is_zine();
+    let mut chunk = 0;
     for side in 0..3 {
-        let depth = if side == 2 { [-1.5, -160.0] } else { [1.0, 4.0] };
+        let units = if side == 2 { CHUNK_UNITS } else { BLOCK_UNITS };
+        let start = out.len();
         let b = book.block(side);
         if b.hi <= b.lo {
             continue;
@@ -96,16 +99,27 @@ pub(crate) fn block_faces(book: &Book, layer_of: &dyn Fn(f32) -> f32, out: &mut 
                 let n = left_normal(tangent(prof, k)) * s;
                 let y = if up { 0.5 * h } else { -0.5 * h };
                 let mut v = vtx(at(prof[k], y), 0.0, n, bleed, Vec2::new(k as f32 / (BLOCK_NODES - 1) as f32, if up { 1.0 } else { 0.0 }), page);
-                v.a2[2] = depth[0];
-                v.a2[3] = depth[1];
+                v.a2[3] = units;
                 v
             };
             for k in 0..BLOCK_NODES - 1 {
                 quad(out, v(k, false), v(k + 1, false), v(k, true), v(k + 1, true));
             }
         }
+        if side == 2 {
+            chunk = (out.len() - start) as u32;
+        }
     }
+    chunk
 }
+
+/// The blocks' page faces' polygon offset: the slope factor (the face pipeline's depth bias) and
+/// units (in the vertex shader).
+pub(crate) const BLOCK_SLOPE: f32 = 1.0;
+const BLOCK_UNITS: f32 = 4.0;
+/// A turning chunk's, drawn in front of the stacks it leaves.
+pub(crate) const CHUNK_SLOPE: f32 = -1.5;
+const CHUNK_UNITS: f32 = -160.0;
 
 /// The blocks' edges (fore-edge, spine side, head and foot), for the paper-edge material. uv samples
 /// the edge texture: x across the sheets, y along the edge.
@@ -252,21 +266,22 @@ pub(crate) fn boards(book: &Book, out: &mut Vec<Vertex>) {
     }
 }
 
-/// A book's whole mesh: page faces, edges, then boards; returns how many of each.
-pub(crate) fn book_mesh(book: &Book, layer: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> [u32; 3] {
+/// A book's whole mesh: the blocks' page faces, a turning chunk's, edges, then boards; returns how
+/// many of each.
+pub(crate) fn book_mesh(book: &Book, layer: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> [u32; 4] {
     let start = out.len();
-    block_faces(book, layer, out);
-    let faces = out.len() - start;
+    let chunk = block_faces(book, layer, out);
+    let faces = (out.len() - start) as u32;
     block_edges(book, out);
-    let edges = out.len() - start - faces;
+    let edges = (out.len() - start) as u32 - faces;
     boards(book, out);
-    let boards = out.len() - start - faces - edges;
-    [faces as u32, edges as u32, boards as u32]
+    let boards = (out.len() - start) as u32 - faces - edges;
+    [faces - chunk, chunk, edges, boards]
 }
 
 /// Appends a book's mesh to a frame's buffer as book `index` (each vertex names its book in a0.w as
 /// kind + 8 × book), and its draws.
-pub(crate) fn append(out: &mut Vec<Vertex>, mesh: &[Vertex], counts: [u32; 3], index: usize, fixed: bool, draws: &mut Vec<Draw>) {
+pub(crate) fn append(out: &mut Vec<Vertex>, mesh: &[Vertex], counts: [u32; 4], index: usize, fixed: bool, draws: &mut Vec<Draw>) {
     let base = out.len() as u32;
     let tag = 8.0 * index as f32;
     out.extend(mesh.iter().map(|v| {
@@ -275,7 +290,7 @@ pub(crate) fn append(out: &mut Vec<Vertex>, mesh: &[Vertex], counts: [u32; 3], i
         v
     }));
     let mut start = base;
-    for (count, pipe) in counts.into_iter().zip([Pipe::Face, Pipe::Edge, Pipe::Board]) {
+    for (count, pipe) in counts.into_iter().zip([Pipe::Face, Pipe::ChunkFace, Pipe::Edge, Pipe::Board]) {
         draws.push(Draw { fixed, pipe, start, end: start + count });
         start += count;
     }

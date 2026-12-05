@@ -581,6 +581,10 @@ fn vs_leaf(@location(0) a: vec4<f32>) -> PageOut {
     let world = (bk.model * vec4<f32>(local, 1.0)).xyz;
     var out: PageOut;
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
+    // Polygon offset: the units here (the slope factor is the pipeline's depth bias). Writing the
+    // depth from the fragment shader instead turns off the GPU's early depth test and hidden-surface
+    // removal, which on Safari's WebGPU cost a Retina frame ~30 ms.
+    out.clip.z += leaf.info.w * DEPTH_UNIT * out.clip.w;
     out.world = world;
     out.normal = normalize((bk.rot * vec4<f32>(df.normal, 0.0)).xyz);
     let back = face < 0.0;
@@ -588,7 +592,7 @@ fn vs_leaf(@location(0) a: vec4<f32>) -> PageOut {
     out.uv = vec2<f32>(mix(a.x, 1.0 - a.x, flip), 1.0 - a.y);
     let p = leaf.info.z;
     out.page = select(vec4<f32>(leaf.info.x, leaf.info.y, 0.0, p), vec4<f32>(leaf.info.y, leaf.info.x, 1.0, 1.0 - p), back);
-    out.misc = vec4<f32>(select(leaf.info2.x, leaf.info2.y, back), -1.5, leaf.info.w, leaf.info2.z);
+    out.misc = vec4<f32>(select(leaf.info2.x, leaf.info2.y, back), 0.0, 0.0, leaf.info2.z);
     out.layers = select(leaf.layers.xy, leaf.layers.yx, back);
     return out;
 }
@@ -602,7 +606,7 @@ fn vs_leaf_shadow(@location(0) a: vec4<f32>) -> @builtin(position) vec4<f32> {
 }
 
 // The blocks' page faces: positions from the CPU (page frame), the same page shading.
-// a0: position; a1: normal, bleed scale; a2: plane uv (x from the spine), depth-bias factor and
+// a0: position; a1: normal, bleed scale; a2: plane uv (x from the spine), unused, depth-bias
 // units; a3: front id, back id, flip, and the two pages' layers packed as (front + 1) + 4096 (back + 1).
 @vertex
 fn vs_page_face(@location(0) a0: vec4<f32>, @location(1) a1: vec4<f32>, @location(2) a2: vec4<f32>, @location(3) a3: vec4<f32>) -> PageOut {
@@ -610,29 +614,23 @@ fn vs_page_face(@location(0) a0: vec4<f32>, @location(1) a1: vec4<f32>, @locatio
     let world = (books[bi].model * vec4<f32>(a0.xyz, 1.0)).xyz;
     var out: PageOut;
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
+    // Polygon offset: the units travel with the vertex; the slope factor is the pipeline's.
+    out.clip.z += a2.w * DEPTH_UNIT * out.clip.w;
     out.world = world;
     out.normal = normalize((books[bi].rot * vec4<f32>(a1.xyz, 0.0)).xyz);
     out.uv = vec2<f32>(mix(a2.x, 1.0 - a2.x, a3.z), 1.0 - a2.y);
     out.page = vec4<f32>(a3.xyz, 0.0);
-    // Polygon offset: the factor and units travel with the vertex.
-    out.misc = vec4<f32>(a1.w, a2.z, a2.w, f32(bi));
+    out.misc = vec4<f32>(a1.w, 0.0, 0.0, f32(bi));
     let back = floor(a3.w / 4096.0);
     out.layers = vec2<f32>(a3.w - 4096.0 * back, back) - 1.0;
     return out;
 }
 
-struct FragDepthOut {
-    @location(0) color: vec4<f32>,
-    @builtin(frag_depth) depth: f32,
-};
-
 @fragment
-fn fs_page(in: PageOut) -> FragDepthOut {
+fn fs_page(in: PageOut) -> @location(0) vec4<f32> {
     // Everything that takes derivatives first (they need uniform control flow).
     let page_uv = vec2<f32>(in.uv.x, 1.0 - in.uv.y);
     let fw = max(fwidth(page_uv.x) * PAGE_W, fwidth(page_uv.y) * PAGE_H);
-    let dzx = dpdx(in.clip.z);
-    let dzy = dpdy(in.clip.z);
     let bump_uv = page_uv * 0.75;
     let duvx = dpdx(bump_uv);
     let duvy = dpdy(bump_uv);
@@ -716,12 +714,7 @@ fn fs_page(in: PageOut) -> FragDepthOut {
     let e = max(fore, max(topm, bot));
     c = mix(c, c * mix(1.4, 0.7, abs(dot(n, v))), e);
 
-    var o: FragDepthOut;
-    o.color = vec4<f32>(raw_out(c), 1.0);
-    // Polygon offset: factor × slope + units × the depth step.
-    let slope = max(abs(dzx), abs(dzy));
-    o.depth = clamp(in.clip.z + in.misc.y * slope + in.misc.z * DEPTH_UNIT, 0.0, 1.0);
-    return o;
+    return vec4<f32>(raw_out(c), 1.0);
 }
 
 // ---------------------------------------------------------------------------------------------

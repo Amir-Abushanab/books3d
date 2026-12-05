@@ -291,7 +291,7 @@ struct Slot {
     model: Mat4,
     rot: Mat4,
     /// Its mesh while at rest, built once.
-    mesh: Option<(Vec<Vertex>, [u32; 3])>,
+    mesh: Option<(Vec<Vertex>, [u32; 4])>,
     /// Whether it has pages of its own (else the placeholder art), each content page's layer in the
     /// page store (−1: blank paper until it is up), and its cover's layer in the cover store.
     content: bool,
