@@ -142,17 +142,20 @@ pub(crate) fn block_edges(book: &Book, out: &mut Vec<Vertex>) {
             }
         };
         let thick = (b.layers[0][0] - b.layers[2][0]).length();
+        // Edge AO: the distance from the face on the board, from the spine, from the foot and the head.
         let ao = |layer: usize, k: usize, y: f32, cap: bool| {
             let along = w * k as f32 / (BLOCK_NODES - 1) as f32;
             let (foot, head) = if cap { (h, h) } else { (y + 0.5 * h, 0.5 * h - y) };
-            [layer as f32 * 0.5 * thick, along, foot, head]
+            [(2 - layer) as f32 * 0.5 * thick, along, foot, head]
         };
+        // How shut the block's board is (1 shut … 0 open past 0.12 rad): it shades the edges beside it.
+        let occ = if side < 2 { 1.0 - books3d_sim::smoothstep01(book.board_angles()[side] / 0.12) } else { 0.0 };
         // Head and foot: the cross-section between the layers.
         for (y, ny) in [(0.5 * h, 1.0), (-0.5 * h, -1.0)] {
             let n = Vec3::new(0.0, ny, 0.0);
             let v = |layer: usize, k: usize| {
                 let u = k as f32 / (BLOCK_NODES - 1) as f32;
-                vtx(at(b.layers[layer][k], y), 0.0, n, 0.0, Vec2::new(tex_x(layer), u), ao(layer, k, y, true))
+                vtx(at(b.layers[layer][k], y), 0.0, n, occ, Vec2::new(tex_x(layer), u), ao(layer, k, y, true))
             };
             for layer in 0..2 {
                 for k in 0..BLOCK_NODES - 1 {
@@ -166,7 +169,7 @@ pub(crate) fn block_edges(book: &Book, out: &mut Vec<Vertex>) {
             let n = Vec3::new(t.x, 0.0, t.y);
             let v = |layer: usize, up: bool| {
                 let y = if up { 0.5 * h } else { -0.5 * h };
-                vtx(at(b.layers[layer][k], y), 0.0, n, 0.0, Vec2::new(tex_x(layer), if up { 1.0 } else { 0.0 }), ao(layer, k, y, false))
+                vtx(at(b.layers[layer][k], y), 0.0, n, occ, Vec2::new(tex_x(layer), if up { 1.0 } else { 0.0 }), ao(layer, k, y, false))
             };
             for layer in 0..2 {
                 quad(out, v(layer, false), v(layer + 1, false), v(layer, true), v(layer + 1, true));

@@ -725,7 +725,8 @@ struct MeshOut {
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
-    @location(3) @interpolate(flat) kind: vec2<f32>,
+    // The kind, the book, and (the blocks' edges) how shut the board beside them is.
+    @location(3) @interpolate(flat) kind: vec3<f32>,
     @location(4) extra: vec4<f32>,
 };
 
@@ -738,8 +739,7 @@ fn vs_mesh(@location(0) a0: vec4<f32>, @location(1) a1: vec4<f32>, @location(2) 
     out.world = world;
     out.normal = normalize((books[bi].rot * vec4<f32>(a1.xyz, 0.0)).xyz);
     out.uv = a2.xy;
-    // The kind, and the book.
-    out.kind = vec2<f32>(mesh_kind(a0.w), f32(bi));
+    out.kind = vec3<f32>(mesh_kind(a0.w), f32(bi), a1.w);
     out.extra = a3;
     return out;
 }
@@ -779,9 +779,10 @@ fn fs_edge(in: MeshOut) -> @location(0) vec4<f32> {
     let v = normalize(g.eye.xyz - in.world);
     var albedo = srgb_to_linear(vec3<f32>(0.851, 0.835, 0.804)) * texel.rgb;
     let ao_band = in.extra;
+    let band_x = pow(1.0 - smoothstep(0.0, 0.56, ao_band.x), 2.0);
     let band_y = pow(1.0 - smoothstep(0.0, 1.0, ao_band.y), 2.0);
     let band_z = pow(1.0 - smoothstep(0.0, 0.32, min(ao_band.z, ao_band.w)), 2.0);
-    let ao = (1.0 - 0.21 * band_y) * (1.0 - 0.12 * band_z);
+    let ao = (1.0 - 0.33 * in.kind.z * band_x) * (1.0 - 0.21 * band_y) * (1.0 - 0.12 * band_z);
     albedo *= ao * mix(vec3<f32>(1.0), g.hue.rgb, clamp(2.0 * (1.0 - ao), 0.0, 0.6));
     let vis = shadow_pcf(shadow_coord(in.world, n), g.shadow.z, 5, ign(in.clip.xy));
     var c = g.ambient.rgb * albedo / PI;
