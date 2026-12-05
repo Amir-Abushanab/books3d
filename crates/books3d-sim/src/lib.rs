@@ -79,6 +79,9 @@ const REVEAL_MS: f32 = 420.0;
 const LAND_ZONE: f32 = 0.3 * PI;
 const LAND_SPEED: f32 = 0.006;
 const LAND_GATHER: f32 = 0.0006;
+/// A leaf counts as landed (for a host's sound) as it comes within this of its stack: where its shape
+/// has all but stopped changing.
+const LAND_CUE: f32 = 0.3;
 
 /// Where a pointer is over the open book: which half (left of the spine on screen), U from the spine
 /// (0) to the fore-edge (1) and V from the foot (0) to the head (1), and the leaf under it if it is
@@ -212,6 +215,9 @@ pub struct Book {
     probed_at: f64,
     covers: [Cover; 2],
     moving: bool,
+    /// Leaves that have come down onto a stack, and how fast the last one came (radians a second).
+    landings: u32,
+    landing_speed: f32,
 }
 
 impl Book {
@@ -269,6 +275,8 @@ impl Book {
             probed_at: f64::NEG_INFINITY,
             covers: [empty_cover.clone(), empty_cover],
             moving: false,
+            landings: 0,
+            landing_speed: 0.0,
         };
         let w = book.window();
         let first = book.window_first();
@@ -464,6 +472,12 @@ impl Book {
     /// Whether anything is still moving (the host keeps drawing frames while it is).
     pub fn moving(&self) -> bool {
         self.moving
+    }
+
+    /// How many times leaves have come down onto a stack (counted as they reach its last few degrees,
+    /// several in one frame once), and how fast the last came, radians a second: for a host's sound.
+    pub fn landings(&self) -> (u32, f32) {
+        (self.landings, self.landing_speed)
     }
 
     /// Whether a press holds a leaf (or brakes the leaves in the air).
@@ -924,6 +938,7 @@ impl Book {
             .filter(|l| !l.dragging && l.brake_start.is_none() && matches!(l.snap, Some(s) if s != FRAC_PI_2 && (l.angle - s).abs() > 0.15))
             .count();
         let mut turns = 0i32;
+        let mut landed: Option<f32> = None;
         for i in 0..w {
             let ii = i as isize;
             let leaf_index = self.leaves[i].leaf;
@@ -1035,6 +1050,10 @@ impl Book {
                             }
                         }
                         clamp_angle(l);
+                        let after = (snap - l.angle).abs();
+                        if snap != FRAC_PI_2 && d >= LAND_CUE && after < LAND_CUE {
+                            landed = Some(landed.unwrap_or(0.0).max((d - after) / fdt.max(1e-4) * 60.0));
+                        }
                         if d < 0.005 && l.omega.abs() < 5e-4 {
                             l.angle = snap;
                             l.omega = 0.0;
@@ -1076,6 +1095,10 @@ impl Book {
                 lower.angle = (upper.angle - gap).max(0.0);
                 lower.omega = lower.omega.min(upper.omega);
             }
+        }
+        if let Some(speed) = landed {
+            self.landings = self.landings.wrapping_add(1);
+            self.landing_speed = speed;
         }
         // E.
         self.page_changed = false;

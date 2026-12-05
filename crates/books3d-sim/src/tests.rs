@@ -1274,3 +1274,27 @@ fn a_page_under_a_resting_pointer_stops_drawing() {
     let l = b.live().iter().find(|l| l.leaf == 4).expect("live");
     assert!(l.curl_uniforms.amount > 0.5 && l.cursor_lift > 0.5, "the page under the pointer stays curled and lifted");
 }
+
+#[test]
+fn a_turn_lands_once_for_the_sound() {
+    // Each turned leaf is counted once as it comes down onto its stack, with the speed it came at;
+    // a jump's leaves turning together aren't counted (they riffle instead).
+    let mut b = Book::new(18, 4, 1.0, Params::default());
+    let mut t = 0.0;
+    let mut run = |b: &mut Book, frames: usize| {
+        for _ in 0..frames {
+            t += 1000.0 / 60.0;
+            b.step(1.0 / 60.0, t);
+        }
+    };
+    run(&mut b, 120);
+    let (before, _) = b.landings();
+    assert!(b.flip(1));
+    run(&mut b, 180);
+    let (after, speed) = b.landings();
+    assert_eq!(after, before + 1);
+    assert!(speed > 0.05 && speed < 5.0, "{speed}");
+    assert!(b.go_to(12));
+    run(&mut b, 180);
+    assert_eq!(b.landings().0, after);
+}

@@ -1152,6 +1152,18 @@ impl Stage {
         moving || book_moving || self.lights_moving || self.press.is_some() || spinning || reading || !self.touches.is_empty()
     }
 
+    /// What a host's sound follows in the book in hand, after `advance`: the fastest visible leaf's
+    /// turn (radians a second), how many times leaves have landed on a stack and how fast the last
+    /// came, the leaves turning together (0: none) and how far over they are (0…1), and the boards'
+    /// swing (0 closed … 1 open).
+    pub fn cues(&self) -> [f32; 6] {
+        let b = self.book();
+        let speed = b.live().iter().filter(|l| l.visible()).fold(0.0f32, |m, l| m.max(l.omega.abs())) * 60.0;
+        let (landings, landing) = b.landings();
+        let (count, over) = b.chunk().map_or((0.0, 0.0), |c| (c.count() as f32, c.progress));
+        [speed, landings as f32, landing, count, over, b.cover_progress()]
+    }
+
     /// Seconds from `t` until the stage starts moving on its own while idle (a book left upside down
     /// rights itself after a pause), so a host can sleep until then.
     pub fn wakes_in(&self, t: f64) -> Option<f64> {

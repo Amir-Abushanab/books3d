@@ -214,6 +214,12 @@ impl BookView {
         self.stage.advance(t)
     }
 
+    /// What the page's sound follows, after `advance` (see `Stage::cues`): leaf speed, landings and the
+    /// last one's speed, leaves turning together and how far over, the boards' swing.
+    pub fn cues(&self) -> Vec<f32> {
+        self.stage.cues().to_vec()
+    }
+
     /// Seconds from `t` until the idle book starts moving on its own (or a negative number if it
     /// won't), so the page can sleep until then.
     pub fn wakes_in(&self, t: f64) -> f64 {

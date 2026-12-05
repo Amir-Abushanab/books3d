@@ -24,6 +24,8 @@ book.close();
 
 The book takes WebGPU when the browser has a usable adapter, and otherwise falls back to WebGL 2. The canvas is transparent: the page behind it is the background. It draws only while something moves (a book left upside down sleeps until it is due to right itself). `design.zine: true` makes a zine (at most 32 leaves): paper covers, no boards, every leaf live; tapping a cover closes it. A closed book (`design.open: false`) opens with a click, Enter or `open()`, and closes with Escape or `close()`, keeping its place (`design.page` is where it first opens). It turns pages by drag, click, arrow keys or `next()` / `prev()`, and jumps with `goTo(page)`, Home and End. With reduced motion turned on, opening and turning land at once instead of swinging over. On a phone (a coarse pointer under 700 px wide, or `readMode: true`) the open book reads one page at a time: swipe between the two pages, pinch to zoom, and hold a page or swipe on past the edge to turn it.
 
+Sound is off unless asked for: `sound: true` (on `createBook` or `createShelf`, or later `setSound(true)`) gives the book a voice made in the browser with Web Audio, no recordings: a soft paper rustle while a leaf moves (louder and brighter the faster it turns), a light settle as it lands on its stack, a riffle as leaves turning together go over (a tick a leaf), and a muted thump as the front board lands open or the boards shut. Browsers only let audio start from a gesture, so it starts at the first press or key after it is turned on; it is suspended while the page is hidden, and kept quiet.
+
 A shelf of books on one canvas:
 
 ```ts

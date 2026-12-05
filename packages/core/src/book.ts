@@ -23,6 +23,8 @@ export interface BookOptions extends BookContent {
   maxDpr?: number;
   /** Read mode for phones: open, one page at a time, panned and pinched by touch; hold or swipe past the edge to turn. `auto` (the default) on a coarse pointer under 700 px wide. */
   readMode?: boolean | "auto";
+  /** Paper and board sounds, made in the browser (off by default): a rustle as a leaf turns, a settle as it lands, a riffle as leaves go over together, a thump as the boards shut or open. They start at the first press or key after being turned on. */
+  sound?: boolean;
   /** Called when the open page changes (leaves on the left). */
   onPage?: (page: number) => void;
   /** Called when the book starts to open (`true`) or close. */
@@ -49,6 +51,8 @@ export interface Book {
   setParams(p: Partial<Params>): void;
   /** Read mode on or off. */
   setReadMode(on: boolean): void;
+  /** Sound on or off. */
+  setSound(on: boolean): void;
   setDesign(d: Partial<Design>): void;
   /** New content. With `pages`, the book takes as many leaves as they need. */
   setContent(c: BookContent): void;
@@ -75,6 +79,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     backend: options.backend,
     maxDpr: options.maxDpr,
     readMode: options.readMode,
+    sound: options.sound,
     onPage: options.onPage,
     onOpen: options.onOpen,
   });
@@ -125,6 +130,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
       m.setContent(0, content, design.ink);
     },
     setReadMode: (on) => m.setReadMode(on),
+    setSound: (on) => m.setSound(on),
     destroy: () => m.destroy(),
   };
   return book;

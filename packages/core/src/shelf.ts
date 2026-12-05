@@ -18,6 +18,8 @@ export interface ShelfOptions {
   maxDpr?: number;
   /** Read mode for phones: open, one page at a time, panned and pinched by touch; hold or swipe past the edge to turn. `auto` (the default) on a coarse pointer under 700 px wide. */
   readMode?: boolean | "auto";
+  /** Paper and board sounds, made in the browser (off by default): a rustle as a leaf turns, a settle as it lands, a riffle as leaves go over together, a thump as the boards shut or open. They start at the first press or key after being turned on. */
+  sound?: boolean;
   /** Nudge the row once at the start, to show it moves. */
   hint?: boolean;
   /** Called when another book is picked. */
@@ -50,6 +52,8 @@ export interface Shelf {
   setParams(p: Partial<Params>): void;
   /** Read mode on or off. */
   setReadMode(on: boolean): void;
+  /** Sound on or off. */
+  setSound(on: boolean): void;
   destroy(): void;
 }
 
@@ -75,6 +79,7 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
     backend: options.backend,
     maxDpr: options.maxDpr,
     readMode: options.readMode,
+    sound: options.sound,
     onPage: options.onPage,
     onOpen: options.onOpen,
     onSelect: options.onSelect,
@@ -114,6 +119,7 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
       act(() => m.view.set_params(paramsArray(params)));
     },
     setReadMode: (on) => m.setReadMode(on),
+    setSound: (on) => m.setSound(on),
     destroy: () => m.destroy(),
   };
   return shelf;

@@ -17,7 +17,7 @@ import { Pane } from "tweakpane";
 import { AUTHOR, STYLE, TEXT, TITLE } from "./demo.ts";
 
 const STORE = "books3d-studio-3";
-type Saved = { params: Params; design: Design; demo: boolean };
+type Saved = { params: Params; design: Design; demo: boolean; sound: boolean };
 const saved = ((): Partial<Saved> => {
   try {
     return JSON.parse(localStorage.getItem(STORE) ?? "{}") as Partial<Saved>;
@@ -29,9 +29,11 @@ const params: Params = { ...DEFAULT_PARAMS, ...saved.params };
 const design: Design = { ...DEFAULT_DESIGN, ...saved.design };
 // The demo book's text (or, off, the placeholder pages the engine draws).
 const content = { demo: saved.demo ?? true };
+// Paper and board sounds (off until turned on in the panel).
+const audio = { sound: saved.sound ?? false };
 const save = () => {
   try {
-    localStorage.setItem(STORE, JSON.stringify({ params, design, demo: content.demo }));
+    localStorage.setItem(STORE, JSON.stringify({ params, design, demo: content.demo, sound: audio.sound }));
   } catch {
     // Private windows: the studio still works, it just forgets.
   }
@@ -98,6 +100,7 @@ const target: Book | Shelf = asShelf
       params,
       backend,
       readMode,
+      sound: audio.sound,
       hint: true,
       onPage: () => showPage(),
       onOpen: (o) => showOpen(o),
@@ -112,6 +115,7 @@ const target: Book | Shelf = asShelf
       params,
       backend,
       readMode,
+      sound: audio.sound,
       onPage: () => showPage(),
       onOpen: (o) => showOpen(o),
     });
@@ -138,6 +142,10 @@ view.href = (() => {
 })();
 
 const pane = new Pane({ title: `Book Studio (${book.backend})`, expanded: !query.has("nopanel") });
+pane.addBinding(audio, "sound").on("change", () => {
+  book.setSound(audio.sound);
+  save();
+});
 const folders: [string, (keyof Params)[]][] = [
   ["Leaf", ["stiffness", "damping", "tipFold", "timeScale"]],
   [

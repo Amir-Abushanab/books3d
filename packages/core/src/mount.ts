@@ -2,6 +2,7 @@ import type { BookView } from "../wasm/pkg/books3d_web.js";
 import { Announcer, focusRing, label, Mirror, type Books, type ReadState } from "./a11y.ts";
 import type { Content } from "./content.ts";
 import { designFlag } from "./model.ts";
+import { Sound } from "./sound.ts";
 import { letterCovers, PageTextures } from "./textures.ts";
 
 export type Backend = "webgpu" | "webgl";
@@ -103,6 +104,8 @@ export interface MountOptions {
   maxDpr?: number;
   /** Read mode for phones (`auto`: a coarse pointer on a screen under 700 px wide). */
   readMode?: boolean | "auto";
+  /** Paper and board sounds (off by default). */
+  sound?: boolean;
   onPage?: (page: number) => void;
   onOpen?: (open: boolean) => void;
   onSelect?: (index: number) => void;
@@ -122,6 +125,8 @@ export interface Mounted {
   sync(): void;
   /** Read mode on or off. */
   setReadMode(on: boolean): void;
+  /** Sound on or off. */
+  setSound(on: boolean): void;
   /** Loads a part of the engine (retried once); resolves at once when it is loaded. */
   need(part: Part): Promise<void>;
   /** Book `i`'s content, or its ink colour, changed. */
@@ -211,6 +216,8 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   view.set_read_mode(readMode);
   let destroyed = false;
   const now = () => performance.now() / 1000;
+  const sound = new Sound();
+  sound.set(o.sound === true);
 
   if (backend === "webgl") {
     // The engine's own texture uploads at start leave WebGL's unpack row length and image height set
@@ -305,6 +312,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     frame = 0;
     if (destroyed) return;
     const moving = view.advance(now());
+    if (sound.enabled) sound.frame(view.cues());
     if (!view.render()) {
       console.error(`books3d: ${view.failure() ?? "the GPU failed"}`);
       return;
@@ -429,6 +437,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       if (on && !loaded.has("read")) need("read").then(apply, (e: unknown) => console.error(`books3d: ${(e as Error)?.message ?? e}`));
       else apply();
     },
+    setSound: (on) => sound.set(on),
     need,
     setContent(i, content, ink) {
       contents[i] = content;
@@ -444,6 +453,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       clearTimeout(sleeper);
       clearTimeout(speaker);
       pages.destroy();
+      sound.destroy();
       mirror.destroy(canvas);
       delete canvas.dataset.books3d;
       resize.disconnect();
