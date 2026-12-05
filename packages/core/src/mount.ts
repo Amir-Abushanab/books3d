@@ -3,6 +3,7 @@ import { Announcer, focusRing, label, Mirror, type Books, type ReadState } from 
 import type { Content } from "./content.ts";
 import { designFlag } from "./model.ts";
 import { Sound } from "./sound.ts";
+import { TextLayer } from "./text-layer.ts";
 import { letterCovers, PageTextures } from "./textures.ts";
 
 export type Backend = "webgpu" | "webgl";
@@ -257,6 +258,8 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   };
   const state = (): ReadState => ({ selected, open: isOpen, split: page });
   const mirror = new Mirror(canvas, o.shelf);
+  // The spread's text over the pages, to select and find (at rest).
+  const text = new TextLayer(canvas);
   const announcer = new Announcer(state());
   let speaker: ReturnType<typeof setTimeout> | undefined;
   // The label and the page text follow the book once it settles, with the announcement, so a chunk
@@ -318,8 +321,11 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       return;
     }
     sync();
-    if (moving || held.size > 0) frame = requestAnimationFrame(tick);
-    else {
+    if (moving || held.size > 0) {
+      text.hide();
+      frame = requestAnimationFrame(tick);
+    } else {
+      text.show(view, contents[selected], page, books.leaves(selected), isOpen);
       // At rest: a settled turn is announced now.
       speak();
       // Idle: sleep, unless the engine will start moving on its own (a book left upside down rights itself).
@@ -362,8 +368,9 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     view.pointer(e.type === "pointercancel" ? KIND_CANCEL : KIND_UP, x, y, e.timeStamp / 1000, touch(e), e.pointerId);
     wake();
   };
-  const onLeave = () => {
-    if (held.size > 0) return;
+  const onLeave = (e: PointerEvent) => {
+    // Onto the text over the pages (Alt held): still over the book.
+    if (held.size > 0 || e.relatedTarget === text.host) return;
     view.pointer(KIND_LEAVE, 0, 0, now(), false, 0);
     wake();
   };
@@ -454,6 +461,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       clearTimeout(speaker);
       pages.destroy();
       sound.destroy();
+      text.destroy();
       mirror.destroy(canvas);
       delete canvas.dataset.books3d;
       resize.disconnect();

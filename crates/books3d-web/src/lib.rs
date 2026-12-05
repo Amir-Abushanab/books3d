@@ -220,6 +220,12 @@ impl BookView {
         self.stage.cues().to_vec()
     }
 
+    /// Points on the open spread's left or right page on the canvas (CSS pixels), at `points`, (x, y)
+    /// fractions of its image from its top left; empty when that page isn't drawn as a live leaf now.
+    pub fn page_points(&self, left: bool, points: &[f32]) -> Vec<f32> {
+        self.stage.page_points(left, points)
+    }
+
     /// Seconds from `t` until the idle book starts moving on its own (or a negative number if it
     /// won't), so the page can sleep until then.
     pub fn wakes_in(&self, t: f64) -> f64 {

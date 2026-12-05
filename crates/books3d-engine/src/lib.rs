@@ -844,6 +844,66 @@ impl Stage {
         self.screen_of(self.active, p)
     }
 
+    /// Points on a page of the open spread on the canvas (CSS pixels, x and y one after the other): the
+    /// left page (the back of the leaf before the reading position) or the right (the front of the one
+    /// at it), at `pts`, (x, y) fractions of its image from its top left. Empty when that page isn't a
+    /// live leaf drawn now. Placed as the vertex shader places the leaf: its chain, the curl, its face.
+    pub fn page_points(&self, left: bool, pts: &[f32]) -> Vec<f32> {
+        let b = self.book();
+        let Some(l) = b.split().checked_sub(usize::from(left)).and_then(|n| b.live().iter().find(|l| l.leaf == n && l.visible())) else {
+            return Vec::new();
+        };
+        if !b.leaves_shown() {
+            return Vec::new();
+        }
+        let face = if left { -1.0 } else { 1.0 };
+        let (w, h) = (PAGE_WIDTH, PAGE_HEIGHT);
+        let seg = w / (NODES - 1) as f32;
+        let n = &l.nodes;
+        let tangent = |i: usize| (n[(i + 1).min(NODES - 1)] - n[i.saturating_sub(1)]).normalize_or(Vec2::X);
+        let c = l.curl_uniforms;
+        let dir = Vec2::new(c.angle.cos(), c.angle.sin());
+        let mut out = Vec::with_capacity(pts.len());
+        for p in pts.as_chunks::<2>().0 {
+            let u = if left { 1.0 - p[0] } else { p[0] };
+            let (x, y) = (u * w, (0.5 - p[1]) * h);
+            // The curl: the page rolled about the pivot line, beyond it (as `deform` in book.wgsl).
+            let xi = (Vec2::new(x, y) - Vec2::new(c.pivot_u * w, (c.pivot_v - 0.5) * h)).dot(dir);
+            let (mut along, mut lift) = (0.0, 0.0);
+            if c.amount > 1e-5 && xi > 0.0 {
+                let span = c.span.max(1e-3);
+                let step = span / 64.0;
+                let mut roll = Vec2::ZERO;
+                let mut i = 0.0;
+                while i < xi / step && i < 128.0 {
+                    let sc = ((i + 0.5) * step / span).clamp(0.0, 1.0);
+                    let a = (c.amount * sc.powf(c.power)).min(PI);
+                    roll += Vec2::new(a.cos(), a.sin()) * step * (1.0 + c.stretch * sc) * (xi / step - i).clamp(0.0, 1.0);
+                    i += 1.0;
+                }
+                along = roll.x - xi;
+                lift = roll.y.max(0.0);
+            }
+            // The chain under the rolled point: a cubic Hermite through the nodes.
+            let x_land = x + along * dir.x;
+            let uc = (x_land / w).clamp(0.0, 1.0);
+            let k = uc * (NODES - 1) as f32;
+            let i0 = (k as usize).min(NODES - 2);
+            let t = k - i0 as f32;
+            let (m0, m1) = (tangent(i0) * seg, tangent(i0 + 1) * seg);
+            let (t2, t3) = (t * t, t * t * t);
+            let pos = (2.0 * t3 - 3.0 * t2 + 1.0) * n[i0] + (t3 - 2.0 * t2 + t) * m0 + (-2.0 * t3 + 3.0 * t2) * n[i0 + 1] + (t3 - t2) * m1;
+            let d = (6.0 * t2 - 6.0 * t) * n[i0] + (3.0 * t2 - 4.0 * t + 1.0) * m0 + (-6.0 * t2 + 6.0 * t) * n[i0 + 1] + (3.0 * t2 - 2.0 * t) * m1;
+            let tl = d.normalize_or(Vec2::X);
+            let tl = Vec3::new(tl.x, 0.0, tl.y);
+            let nout = tl.cross(Vec3::Y).normalize() * c.lift_sign;
+            let q = Vec3::new(pos.x, y + along * dir.y, pos.y) + tl * (x_land - uc * w) + lift * nout + Vec3::Z * (books3d_sim::FACE_OFFSET * face);
+            let s = self.screen(q);
+            out.extend([s.x, s.y]);
+        }
+        out
+    }
+
     /// Whether a point on the canvas is over closed book `i` (its box, on screen).
     fn over_closed(&self, i: usize, at: Vec2) -> bool {
         let x = [-SPINE_BULGE - BOARD, PAGE_WIDTH + BOARD_OVERHANG];
