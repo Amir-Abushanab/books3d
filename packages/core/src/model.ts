@@ -223,8 +223,8 @@ export function designFlag(designs: Float32Array, offset: number, flag: "open" |
   return (designs[offset + (flag === "open" ? 19 : 20)] ?? 0) > 0.5;
 }
 
-/** `Design` in the engine's layout (`books3d_engine::Design::from_slice`). */
-export function designArray(d: Partial<Design>): Float32Array {
+/** `Design` in the engine's layout (`books3d_engine::Design::from_slice`), for a book that reads right to left if `rtl`. */
+export function designArray(d: Partial<Design>, rtl = false): Float32Array {
   const full = { ...DEFAULT_DESIGN, ...d };
   return Float32Array.from([
     full.leaves,
@@ -238,5 +238,6 @@ export function designArray(d: Partial<Design>): Float32Array {
     ...rgb(full.accent),
     full.open ? 1 : 0,
     full.zine ? 1 : 0,
+    rtl ? 1 : 0,
   ]);
 }

@@ -68,7 +68,8 @@ struct Book {
     // x: the page bounce's strength (0 for raw paper), y: show-through scale.
     look: vec4<f32>,
     // x: the cover's layer in the cover store (−1: the made-up foil), y: 1 when the book has pages of
-    // its own (blank paper where no page texture is up, instead of the placeholder art).
+    // its own (blank paper where no page texture is up, instead of the placeholder art), z: 1 when it
+    // is drawn mirrored (right to left).
     content: vec4<f32>,
 };
 
@@ -573,11 +574,13 @@ struct PageOut {
 
 @vertex
 fn vs_leaf(@location(0) a: vec4<f32>) -> PageOut {
-    let face = a.z;
+    let bk = books[min(u32(leaf.info2.z), MAX_BOOKS - 1u)];
+    // Mirrored, each face's triangles wind the other way on screen: the face culled as a back is the
+    // one seen from behind, so the grid's front draws the back page and the other way round.
+    let face = select(a.z, -a.z, bk.content.z > 0.5);
     let df = deform(a.x, a.y, face);
     var local = df.pos;
     local.z += FACE_OFFSET * face;
-    let bk = books[min(u32(leaf.info2.z), MAX_BOOKS - 1u)];
     let world = (bk.model * vec4<f32>(local, 1.0)).xyz;
     var out: PageOut;
     out.clip = g.view_proj * vec4<f32>(world, 1.0);

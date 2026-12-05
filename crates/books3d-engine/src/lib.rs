@@ -14,7 +14,7 @@ mod read;
 mod textures;
 
 use books3d_sim::{Book, Hit, Hover, Params, ReadView, BLOCK_NODES, BOARD, BOARD_GAP, BOARD_OVERHANG, COVER_NODES, NODES, PAGE_HEIGHT, PAGE_WIDTH};
-use glam::{Mat4, Quat, Vec2, Vec3, Vec4Swizzles};
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4, Vec4Swizzles};
 pub use gpu::Renderer;
 use mesh::Vertex;
 pub use parts::{load, loaded, LoadError, Part};
@@ -44,13 +44,17 @@ pub struct Design {
     pub endpaper: [f32; 3],
     /// The mark printed on the boards' insides.
     pub accent: [f32; 3],
+    /// A right-to-left book: bound on the right, turning from left to right. It is drawn mirrored
+    /// (the hosts hand it pages and covers drawn mirrored, so they read the right way round); the
+    /// physics and the pointer stay in the left-to-right book's frame.
+    pub rtl: bool,
 }
 
 impl Design {
     /// The fields in a fixed order, for hosts that pass numbers: leaves, page, thickness, dark (0 or
-    /// 1), then the cover, paper, ink, endpaper and accent colours (sRGB, 0…1), then open and zine
-    /// (0 or 1). `@books3d/core` writes the same.
-    pub const FIELDS: usize = 21;
+    /// 1), then the cover, paper, ink, endpaper and accent colours (sRGB, 0…1), then open, zine and
+    /// rtl (0 or 1). `@books3d/core` writes the same.
+    pub const FIELDS: usize = 22;
 
     /// Reads that layout; missing or non-finite values keep the defaults.
     pub fn from_slice(v: &[f32]) -> Self {
@@ -72,6 +76,7 @@ impl Design {
             ink: rgb(10, d.ink),
             endpaper: rgb(13, d.endpaper),
             accent: rgb(16, d.accent),
+            rtl: at(21, 0.0) > 0.5,
         }
     }
 }
@@ -91,6 +96,7 @@ impl Default for Design {
             ink: hex(0x2a_2824),
             endpaper: hex(0x26_3050),
             accent: hex(0xb8_9450),
+            rtl: false,
         }
     }
 }
@@ -290,6 +296,9 @@ struct Slot {
     pull_vel: f32,
     model: Mat4,
     rot: Mat4,
+    /// A right-to-left book is drawn mirrored across the plane x = this (world): in its place on the
+    /// shelf, through the eye once in hand, where its image is the screen's mirror of `model`'s.
+    mirror: f32,
     /// Its mesh while at rest, built once.
     mesh: Option<(Vec<Vertex>, [u32; 4])>,
     /// Whether it has pages of its own (else the placeholder art), each content page's layer in the
@@ -302,7 +311,19 @@ struct Slot {
 impl Slot {
     fn new(design: Design, params: Params, reduced: bool, pull: f32) -> Self {
         let book = Stage::make_book(&design, design.page, params, reduced);
-        Self { book, design, pull, pull_vel: 0.0, model: Mat4::IDENTITY, rot: Mat4::IDENTITY, mesh: None, content: false, layers: Vec::new(), cover: -1 }
+        Self {
+            book,
+            design,
+            pull,
+            pull_vel: 0.0,
+            model: Mat4::IDENTITY,
+            rot: Mat4::IDENTITY,
+            mirror: 0.0,
+            mesh: None,
+            content: false,
+            layers: Vec::new(),
+            cover: -1,
+        }
     }
 
     /// The layer a page id is drawn from (−1: none).
@@ -310,6 +331,9 @@ impl Slot {
         mesh::content_page(id).and_then(|p| self.layers.get(p)).map_or(-1.0, |l| *l as f32)
     }
 }
+
+/// The world mirrored in x.
+const MIRROR: Mat4 = Mat4::from_cols(Vec4::NEG_X, Vec4::Y, Vec4::Z, Vec4::W);
 
 /// A pose to blend: position, rotation, scale.
 #[derive(Clone, Copy)]
@@ -338,6 +362,8 @@ pub struct Stage {
     css: Vec2,
     aspect: f32,
     view_proj: Mat4,
+    /// What the GPU draws with: `view_proj`, or for a right-to-left book in hand its read-mode pan mirrored.
+    draw_proj: Mat4,
     /// The pointer over the canvas (CSS pixels), if any, and its last position for the lights.
     pointer: Option<Vec2>,
     light_pointer: Vec2,
@@ -432,6 +458,7 @@ impl Stage {
             css: Vec2::new(1.0, 1.0),
             aspect: 1.0,
             view_proj: Mat4::IDENTITY,
+            draw_proj: Mat4::IDENTITY,
             pointer: None,
             light_pointer: Vec2::ZERO,
             spot_pos,
@@ -733,7 +760,16 @@ impl Stage {
     fn place(&mut self) {
         let proj = glam::camera::rh::proj::directx::perspective(FOV_Y, self.aspect, 1.0, 1000.0);
         let view = glam::camera::rh::view::look_at_mat4(EYE, PIVOT, Vec3::Y);
-        self.view_proj = self.read_zoom() * proj * view;
+        let zoom = self.read_zoom();
+        self.view_proj = zoom * proj * view;
+        // A right-to-left book in hand is drawn as the screen's mirror of the left-to-right one the
+        // physics and the pointer see: read mode's pan is mirrored with it.
+        let rtl = self.slots[self.active].design.rtl;
+        self.draw_proj = if rtl {
+            Mat4::from_cols(zoom.x_axis, zoom.y_axis, zoom.z_axis, zoom.w_axis * Vec4::new(-1.0, 1.0, 1.0, 1.0)) * proj * view
+        } else {
+            self.view_proj
+        };
         let base = Vec3::new(0.0, CENTRE_Y, BOOK_Z);
         let near = base + Vec3::new(0.0, 0.0, CLOSED_NEAR);
         let open = Pose { pos: base + OPEN_OFFSET, rot: Quat::from_rotation_x(-OPEN_TILT), scale: MODEL_SCALE * OPEN_ZOOM };
@@ -745,6 +781,8 @@ impl Stage {
         // neighbour leaves anyway, as far as the view's edge.
         let (part_left, part_right) = if self.row.is_some() {
             let (left, right) = self.hand_on_row(near);
+            // Drawn mirrored through the eye, a right-to-left book covers the mirror of that.
+            let (left, right) = if rtl { (2.0 * EYE.x - right, 2.0 * EYE.x - left) } else { (left, right) };
             let half = 0.5 * (pitch - ROW_GAP);
             let out = books3d_sim::smoothstep01(self.slots[active].pull);
             // On a narrow view (a phone held upright) the book in hand covers most of it: there the
@@ -775,6 +813,7 @@ impl Stage {
             let pull = books3d_sim::smoothstep01(slot.pull);
             let closed = shelved.mix(detail, pull);
             let t = if i == active { t_active } else { 0.0 };
+            slot.mirror = shelved.pos.x + (EYE.x - shelved.pos.x) * pull.max(t);
             let pose = closed.mix(open, t);
             // Closed, a book turns about its middle; open, about the spine.
             let centre = Vec3::new(-0.5 * (PAGE_WIDTH + BOARD_OVERHANG - SPINE_BULGE) * (1.0 - t), 0.0, 0.0);
@@ -848,6 +887,8 @@ impl Stage {
     /// left page (the back of the leaf before the reading position) or the right (the front of the one
     /// at it), at `pts`, (x, y) fractions of its image from its top left. Empty when that page isn't a
     /// live leaf drawn now. Placed as the vertex shader places the leaf: its chain, the curl, its face.
+    /// A right-to-left book's are its left-to-right frame's (as the pointer is): the host mirrors
+    /// them, across the image and across the canvas.
     pub fn page_points(&self, left: bool, pts: &[f32]) -> Vec<f32> {
         let b = self.book();
         let Some(l) = b.split().checked_sub(usize::from(left)).and_then(|n| b.live().iter().find(|l| l.leaf == n && l.visible())) else {
@@ -1008,15 +1049,27 @@ impl Stage {
         self.pointer_down_id(x, y, t, touch, 0)
     }
 
+    /// Where the pointer is for the book in hand: a right-to-left one is drawn as the screen's
+    /// mirror of the book its physics turns, so the pointer is mirrored into that one's frame.
+    fn hand_x(&self, x: f32) -> f32 {
+        if self.slots[self.active].design.rtl {
+            self.css.x - x
+        } else {
+            x
+        }
+    }
+
     /// A press, naming its pointer `id`: read mode follows two fingers at once.
     pub fn pointer_down_id(&mut self, x: f32, y: f32, t: f64, touch: bool, id: u32) -> bool {
+        let raw = Vec2::new(x, y);
+        let x = self.hand_x(x);
         let at = Vec2::new(x, y);
         if let Some(r) = self.reader {
             if let Some(took) = r.down(self, at, t, touch, id) {
                 return took;
             }
         }
-        self.pointer = Some(at);
+        self.pointer = Some(raw);
         if !self.is_open() {
             if self.book().cover_progress() <= 0.0 && self.over_closed(self.active, at) {
                 self.press = Some(Press::Book { at, t, max_move: 0.0 });
@@ -1027,10 +1080,10 @@ impl Stage {
                 return true;
             }
             if self.can_browse() {
-                let over = self.row_book_at(at);
+                let over = self.row_book_at(raw);
                 if let Some(row) = &mut self.row {
-                    row.press(x, y, t * 1000.0, touch);
-                    self.press = Some(Press::Row { at, max_move: 0.0, over });
+                    row.press(raw.x, y, t * 1000.0, touch);
+                    self.press = Some(Press::Row { at: raw, max_move: 0.0, over });
                     return true;
                 }
             }
@@ -1048,13 +1101,15 @@ impl Stage {
 
     /// The pointer `id` moved.
     pub fn pointer_move_id(&mut self, x: f32, y: f32, t: f64, id: u32) {
+        let raw = Vec2::new(x, y);
+        let x = self.hand_x(x);
         let at = Vec2::new(x, y);
         if let Some(r) = self.reader {
             if r.moved(self, at, t, id) {
                 return;
             }
         }
-        self.pointer = Some(at);
+        self.pointer = Some(raw);
         match &mut self.press {
             Some(Press::Book { at: a, max_move, .. }) => {
                 *max_move = max_move.max((at - *a).length());
@@ -1064,9 +1119,9 @@ impl Stage {
                 return;
             }
             Some(Press::Row { at: a, max_move, .. }) => {
-                *max_move = max_move.max((at - *a).length());
+                *max_move = max_move.max((raw - *a).length());
                 if let Some(row) = &mut self.row {
-                    row.drag(x, y, t * 1000.0);
+                    row.drag(raw.x, y, t * 1000.0);
                 }
                 self.sync_selection();
                 return;
@@ -1131,7 +1186,7 @@ impl Stage {
             None => {}
         }
         self.book_mut().pointer_up(t * 1000.0, cancel);
-        if let Some(at) = self.pointer {
+        if let Some(at) = self.pointer.map(|p| Vec2::new(self.hand_x(p.x), p.y)) {
             if self.reading() {
                 let ndc = self.ndc(at);
                 let hit = self.hit(at, false);
@@ -1291,7 +1346,7 @@ impl Stage {
         let wall_radius = p.radius * (1.0 + 1.69 * (1.0 + 2.25 * dist) * 0.06).max(0.25);
         let wall_alpha = 0.855 * (1.0 - 0.875 * dist) * (1.0 - 0.5 * self.book().cover_progress());
         gpu::Globals {
-            view_proj: gpu::cols(self.view_proj),
+            view_proj: gpu::cols(self.draw_proj),
             light_view_proj: gpu::cols(light_proj * light_view),
             eye: gpu::v4(EYE, (self.time % 1000.0) as f32),
             ambient: gpu::v4(p.ambient, 0.0),
@@ -1379,8 +1434,9 @@ impl Stage {
         let books: Vec<gpu::BookData> = self.slots[drawn.clone()]
             .iter()
             .map(|s| gpu::BookData {
-                model: gpu::cols(s.model),
-                rot: gpu::cols(s.rot),
+                // Right to left: mirrored across x = `mirror`.
+                model: gpu::cols(if s.design.rtl { Mat4::from_translation(Vec3::X * 2.0 * s.mirror) * MIRROR * s.model } else { s.model }),
+                rot: gpu::cols(if s.design.rtl { MIRROR * s.rot } else { s.rot }),
                 paper: rgb(s.design.paper),
                 ink: rgb(s.design.ink),
                 cover: rgb(s.design.cover),
@@ -1388,7 +1444,7 @@ impl Stage {
                 accent: rgb(s.design.accent),
                 // A zine's pages take their colour raw.
                 look: [1.0, 1.0, if s.design.zine { 1.0 } else { 0.0 }, 0.0],
-                content: [s.cover as f32, if s.content { 1.0 } else { 0.0 }, 0.0, 0.0],
+                content: [s.cover as f32, if s.content { 1.0 } else { 0.0 }, if s.design.rtl { 1.0 } else { 0.0 }, 0.0],
             })
             .collect();
         // The books at rest: their meshes, built once, go up only when the set changes.

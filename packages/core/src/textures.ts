@@ -195,7 +195,8 @@ export class PageTextures {
         }
         await afterFrame(this.host.busy());
         if (this.destroyed || gen !== this.gen) continue;
-        drawLevels(image, this.levels, "#fff", 0, 1);
+        // A right-to-left book is drawn mirrored: its pages go in mirrored, to read the right way round.
+        drawLevels(image, this.levels, "#fff", 0, 1, this.content?.dir === "rtl");
         if (this.pixels) this.write(layer, 0);
         await afterFrame(this.host.busy());
         if (this.destroyed || gen !== this.gen) continue;
@@ -247,7 +248,7 @@ export function letterCovers(view: BookView, contents: readonly Content[]): void
     const levels = levelCanvases(COVER_SIZE, COVER_SIZE);
     view.make_store(true, COVER_SIZE, COVER_SIZE, titled.length, levels.length);
     titled.forEach((i, layer) => {
-      drawCover(canvas, contents[i].title, contents[i].author, view.spine_aspect(i));
+      drawCover(canvas, contents[i].title, contents[i].author, view.spine_aspect(i), contents[i].dir === "rtl");
       drawLevels(canvas, levels, "#000");
       levels.forEach((c, level) => view.upload(true, layer, level, c));
     });

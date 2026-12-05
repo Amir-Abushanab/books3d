@@ -111,6 +111,8 @@ export class TextLayer {
   /** The images that have asked for that, once each for the content shown. */
   private relaid = new Set<string>();
   private css = "";
+  /** The canvas's width (CSS px). */
+  private width = 0;
   private visible = false;
   private destroyed = false;
 
@@ -164,12 +166,16 @@ export class TextLayer {
     ).filter(([, n]) => n != null && pages[n - 1]?.trim()) as [boolean, number][];
     if (!shown.length) return this.hide();
     this.place();
-    const key = `${content.lang}\u0000${content.pageSize}\u0000${content.pageStyle}\u0000${content.title}\u0000${content.author}\u0000${shown.map(([, n]) => `${n}\u0000${pages[n - 1]}`).join("\u0000")}`;
+    const key = `${content.lang}\u0000${content.dir}\u0000${content.pageSize}\u0000${content.pageStyle}\u0000${content.title}\u0000${content.author}\u0000${shown.map(([, n]) => `${n}\u0000${pages[n - 1]}`).join("\u0000")}`;
     if (key !== this.key || this.dirty) this.build(content, box, shown, key);
     let any = false;
+    // A right-to-left book is drawn mirrored, its page images mirrored with it; the engine places
+    // points in the left-to-right book it turns, so they go in mirrored across the page and come out
+    // mirrored across the canvas. Its versos (on the right) have their gutter on the left.
+    const rtl = content.dir === "rtl";
     for (const s of this.sheets) {
       // The page: the best fit over a grid across its type block.
-      const x0 = s.left ? box.outer : box.inner;
+      const x0 = s.left !== rtl ? box.outer : box.inner;
       const from: number[] = [];
       for (let j = 0; j < GRID; j++) {
         for (let i = 0; i < GRID; i++) from.push(x0 + (i / (GRID - 1)) * box.blockWidth, box.top + (j / (GRID - 1)) * box.blockHeight);
@@ -180,7 +186,8 @@ export class TextLayer {
         if (!w.block) from.push(w.x, w.y, w.x + w.w, w.y, w.x + w.w, w.y + w.h, w.x, w.y + w.h);
         else for (let j = 0; j < fy; j++) for (let i = 0; i < fx; i++) from.push(w.x + (w.w * i) / (fx - 1), w.y + (w.h * j) / (fy - 1));
       }
-      const to = view.page_points(s.left, new Float32Array(from.map((v, k) => v / (k % 2 ? box.height : box.width))));
+      const to = view.page_points(s.left, new Float32Array(from.map((v, k) => (k % 2 ? v / box.height : rtl ? 1 - v / box.width : v / box.width))));
+      if (rtl) for (let k = 0; k < to.length; k += 2) to[k] = this.width - to[k];
       const grid = 2 * GRID * GRID;
       const g = to.length === from.length ? fitAffine(from.slice(0, grid), to.subarray(0, grid)) : null;
       s.el.hidden = !g;
@@ -230,7 +237,7 @@ export class TextLayer {
       const el = document.createElement("div");
       el.className = "b3-sheet";
       // Trusted author content, as given (see BookContent), as in the page image.
-      el.innerHTML = pageMarkup(content.pages?.[n - 1] ?? "", n, content.title, content.author, content.lang);
+      el.innerHTML = pageMarkup(content.pages?.[n - 1] ?? "", n, content.title, content.author, content.lang, content.dir);
       for (const img of el.querySelectorAll("img")) this.watch(img, key);
       this.root.append(el);
       const words = boxWords(el);
@@ -267,6 +274,7 @@ export class TextLayer {
     const z = getComputedStyle(this.canvas).zIndex;
     h.zIndex = z === "auto" ? "" : z;
     const c = this.canvas.getBoundingClientRect();
+    this.width = c.width;
     h.width = `${c.width}px`;
     h.height = `${c.height}px`;
     h.left = "0px";

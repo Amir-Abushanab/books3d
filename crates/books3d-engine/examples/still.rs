@@ -1,7 +1,7 @@
 //! Renders the open book to a PNG without a window:
 //!
 //! ```sh
-//! cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|opening|closing|peek|spin|shelf] [seconds] [dark] [page=N] [zine]
+//! cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|opening|closing|peek|spin|shelf] [seconds] [dark] [page=N] [zine] [rtl]
 //! ```
 //!
 //! `rest`: the pointer resting over the right page. `drag`: the pointer pressed on the right page and
@@ -10,7 +10,8 @@
 //! far into it. `jump`: forty leaves turning over together, that far in. `closed`: the closed book; `peek`: with the pointer over it. `opening`, `closing`:
 //! that far into opening the closed book, or closing the open one. `spin`: the closed book flung
 //! sideways, that long after letting go. `shelf`: nine books, one in hand; with `seconds`, that long
-//! after stepping to the next. 1200 × 800, composited over the
+//! after stepping to the next. `rtl`: a right-to-left book (on the shelf, every other one, the one in
+//! hand among them), drawn mirrored. 1200 × 800, composited over the
 //! page background.
 
 use books3d_engine::{Design, Stage};
@@ -32,10 +33,11 @@ fn main() {
     let closed = matches!(mode, "closed" | "opening" | "peek" | "spin");
     // `zine`: a twelve-leaf zine instead of the book.
     let zine = args.iter().any(|a| a == "zine");
+    let rtl = args.iter().any(|a| a == "rtl");
     let design = if zine {
-        Design { dark, page, open: !closed, zine, leaves: 12, thickness: 0.35, ..Design::default() }
+        Design { dark, page, open: !closed, zine, rtl, leaves: 12, thickness: 0.35, ..Design::default() }
     } else {
-        Design { dark, page, open: !closed, ..Design::default() }
+        Design { dark, page, open: !closed, rtl, ..Design::default() }
     };
     // `shelf`: nine books in a row, the fifth in hand; `seconds` after a step along it.
     let mut stage = if mode == "shelf" {
@@ -44,7 +46,15 @@ fn main() {
         let designs = covers
             .iter()
             .enumerate()
-            .map(|(i, c)| Design { cover: hex(*c), thickness: 1.6 + (i % 4) as f32 * 0.55, leaves: 80 + 30 * (i % 3), dark, open: false, ..Design::default() })
+            .map(|(i, c)| Design {
+                cover: hex(*c),
+                thickness: 1.6 + (i % 4) as f32 * 0.55,
+                leaves: 80 + 30 * (i % 3),
+                dark,
+                open: false,
+                rtl: rtl && i % 2 == 0,
+                ..Design::default()
+            })
             .collect();
         pollster::block_on(Stage::new_shelf(&device, &queue, format, designs, Params::default(), 4)).expect("shelf")
     } else {
@@ -61,11 +71,13 @@ fn main() {
         }
     };
     stage.advance(t);
+    // A right-to-left book takes the mirror of the left-to-right one's pointer, so its still is that one's mirror image.
+    let mx = |x: f32| if rtl { w as f32 - x } else { x };
     let (x0, y0) = (900.0, 480.0);
     if mode == "peek" {
-        stage.pointer_move(600.0, 400.0, t);
+        stage.pointer_move(mx(600.0), 400.0, t);
     } else if !closed {
-        stage.pointer_move(x0, y0, t);
+        stage.pointer_move(mx(x0), y0, t);
     }
     run(&mut stage, &mut t, 2.0);
     match mode {
@@ -91,21 +103,21 @@ fn main() {
         "spin" => {
             // A sideways fling across the closed book, drawn `seconds` after letting go.
             let (sx, sy) = (560.0, 420.0);
-            stage.pointer_down(sx, sy, t, false);
+            stage.pointer_down(mx(sx), sy, t, false);
             for k in 1..=12 {
                 t += 0.016;
-                stage.pointer_move(sx + 22.0 * k as f32, sy, t);
+                stage.pointer_move(mx(sx + 22.0 * k as f32), sy, t);
                 stage.advance(t);
             }
             stage.pointer_up(t, false);
             run(&mut stage, &mut t, at);
         }
         "drag" | "release" => {
-            stage.pointer_down(x0, y0, t, false);
+            stage.pointer_down(mx(x0), y0, t, false);
             let steps = ((if mode == "release" { 0.3 } else { at }) / 0.016).round() as usize;
             for k in 1..=steps {
                 t += 0.016;
-                stage.pointer_move(x0 - 12.0 * k as f32, y0, t);
+                stage.pointer_move(mx(x0 - 12.0 * k as f32), y0, t);
                 stage.advance(t);
             }
             if mode == "release" {

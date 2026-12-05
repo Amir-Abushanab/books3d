@@ -148,7 +148,7 @@ export class PageRaster {
     if (!html.trim()) return null;
     const { title, author } = this.content;
     const template = document.createElement("template");
-    template.innerHTML = `<div><style></style>${pageMarkup(html, n, title, author, this.content.lang)}</div>`;
+    template.innerHTML = `<div><style></style>${pageMarkup(html, n, title, author, this.content.lang, this.content.dir)}</div>`;
     const root = template.content.firstElementChild;
     if (!root) return null;
     const style = root.querySelector("style");
@@ -196,9 +196,10 @@ export function levelCanvases(width: number, height: number, cpu = false): HTMLC
  * Draws `image` into the first canvas over `background`, then each smaller level from the one before:
  * levels `from` to `to` (all of them by default). Halving with the plain bilinear filter ("low") is
  * an exact 2×2 box filter, the mip filter, in Chromium, WebKit and Firefox alike, and the quickest
- * ("high" costs up to three times as long, and in WebKit strays from the box).
+ * ("high" costs up to three times as long, and in WebKit strays from the box). `mirror` draws it
+ * mirrored across, for a right-to-left book, which the engine draws mirrored.
  */
-export function drawLevels(image: CanvasImageSource, levels: HTMLCanvasElement[], background: string, from = 0, to = levels.length): void {
+export function drawLevels(image: CanvasImageSource, levels: HTMLCanvasElement[], background: string, from = 0, to = levels.length, mirror = false): void {
   for (let l = from; l < to; l++) {
     const c = levels[l];
     const g = c.getContext("2d");
@@ -208,7 +209,9 @@ export function drawLevels(image: CanvasImageSource, levels: HTMLCanvasElement[]
     if (l === 0) {
       g.fillStyle = background;
       g.fillRect(0, 0, c.width, c.height);
+      if (mirror) g.setTransform(-1, 0, 0, 1, c.width, 0);
       g.drawImage(image, 0, 0, c.width, c.height);
+      g.setTransform(1, 0, 0, 1, 0, 0);
     } else {
       g.drawImage(levels[l - 1], 0, 0, c.width, c.height);
     }
@@ -256,9 +259,12 @@ function fit(
  * A cover's foil mask (white on black, in red): on the left the front board, the title in spaced
  * capitals in its upper third over a rule and the author toward the foot; on the right the spine,
  * the title running down it from the head (letters' tops toward the front board) and the author at
- * the foot. `spineAspect` is the spine's width over its height, so the letters aren't stretched.
+ * the foot. `spineAspect` is the spine's width over its height, so the letters aren't stretched. A
+ * right-to-left book's (`rtl`) is drawn with each region mirrored across, as the engine draws the
+ * book mirrored, and its letters unspaced (spacing breaks the joins of a cursive script); on the
+ * spine its letters' tops come out toward the back board, so the spine reads as a left-to-right one's.
  */
-export function drawCover(c: HTMLCanvasElement, title: string, author: string, spineAspect: number): void {
+export function drawCover(c: HTMLCanvasElement, title: string, author: string, spineAspect: number, rtl = false): void {
   const g = c.getContext("2d");
   if (!g) return;
   const S = COVER_SIZE;
@@ -269,8 +275,11 @@ export function drawCover(c: HTMLCanvasElement, title: string, author: string, s
   g.textAlign = "center";
   g.textBaseline = "alphabetic";
   const spaced = (px: number, weight = "600") => `${weight} ${px}px ${SERIF}`;
-  if ("letterSpacing" in g) g.letterSpacing = "0.08em";
+  if ("letterSpacing" in g) g.letterSpacing = rtl ? "0px" : "0.08em";
+  g.direction = rtl ? "rtl" : "inherit";
   // The front board.
+  g.save();
+  if (rtl) g.setTransform(-1, 0, 0, 1, FRONT, 0);
   const t = fit(g, title.toUpperCase(), S * 0.075, FRONT * 0.72, 4, (px) => spaced(px));
   const lead = t.px * 1.25;
   let y = S * 0.25;
@@ -287,10 +296,12 @@ export function drawCover(c: HTMLCanvasElement, title: string, author: string, s
     const a = fit(g, author.toUpperCase(), S * 0.032, FRONT * 0.72, 2, (px) => spaced(px, "500"));
     a.lines.forEach((line, i) => g.fillText(line, FRONT / 2, S * 0.82 + i * a.px * 1.3));
   }
+  g.restore();
   // The spine, drawn in its own proportions and squeezed into its region.
   const across = Math.max(8, spineAspect * S);
   g.save();
   g.translate(SPINE_X, 0);
+  if (rtl) g.transform(-1, 0, 0, 1, SPINE_W, 0);
   g.scale(SPINE_W / across, 1);
   g.translate(across / 2, 0);
   g.rotate(Math.PI / 2);

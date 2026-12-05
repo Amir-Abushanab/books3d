@@ -25,9 +25,11 @@ describe("model", () => {
     expect(rgb("#000000")).toEqual([0, 0, 0]);
     expect(rgb("#808080")[0]).toBeCloseTo(128 / 255, 5);
   });
-  it("writes a design in the engine's 21 fields", () => {
-    expect(designArray({})).toHaveLength(21);
+  it("writes a design in the engine's 22 fields", () => {
+    expect(designArray({})).toHaveLength(22);
     expect(designArray({ zine: true })[20]).toBe(1);
+    expect(designArray({}, true)[21]).toBe(1);
+    expect(designArray({})[21]).toBe(0);
     expect(designArray({ dark: true })[3]).toBe(1);
     expect(designArray({ open: false })[19]).toBe(0);
     expect(designArray({ page: 7 })[1]).toBe(7);

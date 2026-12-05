@@ -387,8 +387,11 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     else if (isOpen && e.key === "Escape") view.set_open(false);
     else if (!isOpen && o.shelf && (e.key === "ArrowRight" || e.key === "ArrowLeft")) used = view.step(e.key === "ArrowRight" ? 1 : -1);
     else if (isOpen && (e.key === "Home" || e.key === "End")) view.go_to(e.key === "Home" ? 0 : view.leaves() - 1);
-    else if (e.key === "ArrowRight" || e.key === "PageDown") used = view.flip(1);
-    else if (e.key === "ArrowLeft" || e.key === "PageUp") used = view.flip(-1);
+    else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      // A right-to-left book turns forward to the left.
+      const forward = (e.key === "ArrowLeft") === (contents[selected]?.dir === "rtl");
+      used = view.flip(forward ? 1 : -1);
+    } else if (e.key === "PageDown" || e.key === "PageUp") used = view.flip(e.key === "PageDown" ? 1 : -1);
     else used = false;
     if (used) {
       e.preventDefault();

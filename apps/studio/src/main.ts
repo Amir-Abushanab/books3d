@@ -15,6 +15,7 @@ import {
 } from "@books3d/core";
 import { Pane } from "tweakpane";
 import { AUTHOR, STYLE, TEXT, TITLE } from "./demo.ts";
+import { RTL_AUTHOR, RTL_STYLE, RTL_TEXT, RTL_TITLE } from "./demo-rtl.ts";
 
 const STORE = "books3d-studio-3";
 type Saved = { params: Params; design: Design; demo: boolean; sound: boolean };
@@ -50,7 +51,17 @@ theme();
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 // The demo text, split into pages once its fonts are in (system serifs: at once).
 await document.fonts.ready;
-const demo: BookContent = { title: TITLE, author: AUTHOR, pages: paginate(TEXT, { style: STYLE }), pageStyle: STYLE };
+// `?rtl`: a right-to-left sample book in Arabic instead (and, on the shelf, two right-to-left books among the others).
+const rtl = query.has("rtl");
+const rtlBook: BookContent = {
+  title: RTL_TITLE,
+  author: RTL_AUTHOR,
+  lang: "ar",
+  dir: "rtl",
+  pages: paginate(RTL_TEXT, { style: RTL_STYLE, lang: "ar", dir: "rtl" }),
+  pageStyle: RTL_STYLE,
+};
+const demo: BookContent = rtl ? rtlBook : { title: TITLE, author: AUTHOR, pages: paginate(TEXT, { style: STYLE }), pageStyle: STYLE };
 const shown = (): BookContent => (content.demo ? demo : {});
 // Pages given, the book takes as many leaves as they need; the panel's count is for the placeholder.
 const designFor = (): Partial<Design> => (content.demo ? { ...design, leaves: undefined } : design);
@@ -83,8 +94,23 @@ const shelfBooks: ShelfBook[] = (
   open: false,
   title,
   author,
-  ...(i === 4 ? { pages: demo.pages, pageStyle: STYLE, leaves: undefined } : {}),
+  ...(i === 4 ? { pages: paginate(TEXT, { style: STYLE }), pageStyle: STYLE, leaves: undefined } : {}),
 }));
+if (rtl) {
+  shelfBooks.splice(5, 0, { ...design, cover: "#1f4a4a", accent: "#e0c07a", thickness: 1.6, open: false, ...rtlBook, leaves: undefined });
+  shelfBooks.splice(8, 0, {
+    ...design,
+    cover: "#4a2f2a",
+    accent: "#e8d2a0",
+    thickness: 2.2,
+    leaves: 96,
+    open: false,
+    title: "ספר הדוגמאות",
+    author: "כותב",
+    lang: "he",
+    dir: "rtl",
+  });
+}
 let selectedNow = 4;
 // The page counter: leaves on the left, of how many.
 const showPage = () => {
@@ -121,8 +147,10 @@ const target: Book | Shelf = asShelf
     });
 const book = target;
 showPage();
-$("prev").addEventListener("click", () => book.flip(-1));
-$("next").addEventListener("click", () => book.flip(1));
+// The buttons turn the way they point: a right-to-left book reads on to the left.
+const rtlNow = () => (asShelf ? shelfBooks[selectedNow]?.dir : shown().dir) === "rtl";
+$("prev").addEventListener("click", () => book.flip(rtlNow() ? 1 : -1));
+$("next").addEventListener("click", () => book.flip(rtlNow() ? -1 : 1));
 const goto = $<HTMLInputElement>("goto");
 goto.addEventListener("change", () => book.goTo(Number(goto.value)));
 const toggle = $<HTMLButtonElement>("toggle");

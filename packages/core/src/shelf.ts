@@ -68,7 +68,7 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
   const designs = books.map((b, i) => ({ ...contentDesign(contents[i], designOf(b)), open: false }));
   let params: Params = { ...DEFAULT_PARAMS, ...options.params };
   const all = new Float32Array(designs.length * designArray({}).length);
-  designs.forEach((d, i) => all.set(designArray(d), i * designArray({}).length));
+  designs.forEach((d, i) => all.set(designArray(d, contents[i].dir === "rtl"), i * designArray({}).length));
   const m = await mount(canvas, {
     designs: all,
     contents,
@@ -127,6 +127,6 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
 
 /** A shelf book's design fields (its content fields left out). */
 function designOf(b: ShelfBook): Partial<Design> {
-  const { title: _t, author: _a, pages: _p, pageStyle: _s, pageSize: _z, fonts: _f, ...design } = b;
+  const { title: _t, author: _a, pages: _p, pageStyle: _s, pageSize: _z, fonts: _f, lang: _l, dir: _d, ...design } = b;
   return design;
 }

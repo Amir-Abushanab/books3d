@@ -70,7 +70,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
   let design = contentDesign(content, options.design);
   let params: Params = { ...DEFAULT_PARAMS, ...options.params };
   const m = await mount(canvas, {
-    designs: designArray(design),
+    designs: designArray(design, content.dir === "rtl"),
     contents: [content],
     inks: [design.ink],
     params: paramsArray(params),
@@ -116,7 +116,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
       const next = design;
       const apply = () => {
         if (design !== next) return; // a later design is on its way
-        act(() => m.view.set_design(designArray(next)));
+        act(() => m.view.set_design(designArray(next, content.dir === "rtl")));
         if (next.ink !== ink) m.setContent(0, content, next.ink);
       };
       // A zine waits for its part of the engine; a closed book starts loading its hand.
@@ -125,8 +125,10 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
       else apply();
     },
     setContent(c) {
+      const dir = content.dir;
       content = resolveContent(c);
       if (content.pages) book.setDesign({ leaves: leavesFor(content.pages.length) });
+      else if (content.dir !== dir) book.setDesign({});
       m.setContent(0, content, design.ink);
     },
     setReadMode: (on) => m.setReadMode(on),

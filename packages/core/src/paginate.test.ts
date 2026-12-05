@@ -95,6 +95,14 @@ describe("paginate", () => {
     expect(pages[3]).toContain(">II</h2>");
   });
 
+  it("takes the right-hand page for a verso in a right-to-left book", () => {
+    const html = `<p>one</p><h2 style="break-before: right">I</h2><p>two</p><h2 style="break-before: left">II</h2><p>three</p>`;
+    // Page 1 (a recto, on the left) "one"; "I" on the right-hand page, the verso 2; "II" on the left, the recto 3.
+    const pages = paginate(html, { dir: "rtl" });
+    expect(pages[1]).toContain(">I</h2>");
+    expect(pages[2]).toContain(">II</h2>");
+  });
+
   it("wraps loose text in paragraphs and leaves nothing behind in the document", () => {
     const before = document.body.childElementCount;
     expect(paginate("Just some words")).toEqual(["<p>Just some words</p>"]);

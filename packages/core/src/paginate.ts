@@ -16,6 +16,8 @@ export interface PaginateOptions {
   style?: string;
   /** The text's language, which its words are hyphenated in (the book's `lang`; default the document's, else English). */
   lang?: string;
+  /** The book's direction (its `dir`; default `ltr`). In a right-to-left book the right-hand pages are the versos, so `break-before: right` starts a verso. */
+  dir?: "ltr" | "rtl";
 }
 
 /** Room left at the foot when measuring, so a page drawn as an image never loses its last line. */
@@ -103,6 +105,8 @@ function layout(html: string, options: PaginateOptions, sizes: Sizes): string[] 
   const pageEl = document.createElement("div");
   pageEl.className = "b3-page b3-recto";
   pageEl.lang = options.lang ?? defaultLang();
+  const rtl = options.dir === "rtl";
+  if (rtl) pageEl.dir = "rtl";
   const body = document.createElement("div");
   body.className = "b3-body";
   pageEl.append(body);
@@ -152,8 +156,8 @@ function layout(html: string, options: PaginateOptions, sizes: Sizes): string[] 
       if (body.childElementCount === 1) {
         // Starting a page: on the side the block asks for, with a blank page between if needed.
         const n = pages.length + 1;
-        const wantRecto = brk === "right" || brk === "recto";
-        const wantVerso = brk === "left" || brk === "verso";
+        const wantRecto = brk === (rtl ? "left" : "right") || brk === "recto";
+        const wantVerso = brk === (rtl ? "right" : "left") || brk === "verso";
         if ((wantRecto && !isRecto(n)) || (wantVerso && isRecto(n))) {
           pages.push("");
           // The blank page is a verso or recto in its turn; this page is now the other side.

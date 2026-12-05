@@ -163,7 +163,7 @@ export class Mirror {
         if (n != null && html.trim()) pages.push([n, html]);
       }
     }
-    const key = `${c.lang}\u0000${c.title}\u0000${c.author}\u0000${pages.map(([n, h]) => `${n}\u0000${h}`).join("\u0000")}`;
+    const key = `${c.lang}\u0000${c.dir}\u0000${c.title}\u0000${c.author}\u0000${pages.map(([n, h]) => `${n}\u0000${h}`).join("\u0000")}`;
     if (key === this.shown) return;
     this.shown = key;
     const parts: Node[] = [];
@@ -186,6 +186,8 @@ export class Mirror {
     }
     this.article.replaceChildren(...parts);
     this.article.lang = c.lang;
+    this.article.dir = c.dir;
+    this.status.dir = c.dir;
     if (c.title) this.article.setAttribute("aria-label", c.title);
     else this.article.removeAttribute("aria-label");
   }

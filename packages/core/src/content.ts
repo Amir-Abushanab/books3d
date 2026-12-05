@@ -39,6 +39,13 @@ export interface BookContent {
   fonts?: PageFont[];
   /** The language of the text (a BCP 47 tag), which its words are hyphenated in: the document's (`<html lang>`) by default, else English. Pass the same to `paginate()`. */
   lang?: string;
+  /**
+   * The direction the book reads in (default `ltr`). A right-to-left book (Arabic, Hebrew, Persian,
+   * Urdu…) is bound on the right and turns from left to right: page 1 is on the left of its spread,
+   * the margins, running heads and folios are mirrored, its text is set `dir="rtl"`, and ArrowLeft
+   * turns forward. Pass the same to `paginate()`.
+   */
+  dir?: "ltr" | "rtl";
 }
 
 /** A book's content, ready to draw. */
@@ -51,6 +58,7 @@ export interface Content {
   pageSize: number;
   fonts: PageFont[];
   lang: string;
+  dir: "ltr" | "rtl";
 }
 
 export function textHtml(text: string): string {
@@ -77,6 +85,7 @@ export function resolveContent(c: BookContent): Content {
     pageSize: c.pageSize ?? DEFAULT_PAGE_WIDTH,
     fonts: c.fonts ?? [],
     lang: c.lang ?? defaultLang(),
+    dir: c.dir === "rtl" ? "rtl" : "ltr",
   };
 }
 
