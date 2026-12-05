@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { pageBox } from "./page.ts";
+import { pageBox, pageCss, pageMarkup } from "./page.ts";
 import { paginate } from "./paginate.ts";
 
 // happy-dom doesn't lay anything out: a stand-in layout puts each block of the type block under the
@@ -89,5 +89,24 @@ describe("paginate", () => {
   it("puts a block too big for any page on a page of its own", () => {
     const pages = paginate(`<p>a</p><div>${"x".repeat(CHARS * LINES * 2)}</div><p>b</p>`);
     expect(pages).toHaveLength(3);
+  });
+});
+
+describe("hyphenation", () => {
+  it("measures in the book's language, as the page images are drawn", () => {
+    const seen: string[] = [];
+    const real = getComputedStyle;
+    globalThis.getComputedStyle = ((el: Element) => {
+      seen.push(el.closest(".b3-page")?.getAttribute("lang") ?? "");
+      return real(el);
+    }) as typeof getComputedStyle;
+    try {
+      paginate("<p>one</p>", { lang: "de" });
+    } finally {
+      globalThis.getComputedStyle = real;
+    }
+    expect(seen).toContain("de");
+    expect(pageMarkup("<p>x</p>", 1, "", "", "fr")).toContain('lang="fr"');
+    expect(pageCss(pageBox(), "#000")).toMatch(/\.b3-body \{ -webkit-hyphens: auto; hyphens: auto; \}/);
   });
 });

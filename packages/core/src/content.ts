@@ -4,7 +4,7 @@
  * or plain text.
  */
 
-import { DEFAULT_PAGE_WIDTH, escapeHtml } from "./page.ts";
+import { DEFAULT_PAGE_WIDTH, defaultLang, escapeHtml } from "./page.ts";
 
 /** One page: HTML (trusted author markup), `{ text }` for plain text, or nothing for a blank page. */
 export type PageContent = string | { html: string } | { text: string } | null | undefined;
@@ -37,6 +37,8 @@ export interface BookContent {
   /** The width pages are laid out at, in CSS pixels (default 528); the height follows the page's proportions. Pass the same to `paginate()`. */
   pageSize?: number;
   fonts?: PageFont[];
+  /** The language of the text (a BCP 47 tag), which its words are hyphenated in: the document's (`<html lang>`) by default, else English. Pass the same to `paginate()`. */
+  lang?: string;
 }
 
 /** A book's content, ready to draw. */
@@ -48,6 +50,7 @@ export interface Content {
   pageStyle: string;
   pageSize: number;
   fonts: PageFont[];
+  lang: string;
 }
 
 export function textHtml(text: string): string {
@@ -73,6 +76,7 @@ export function resolveContent(c: BookContent): Content {
     pageStyle: c.pageStyle ?? "",
     pageSize: c.pageSize ?? DEFAULT_PAGE_WIDTH,
     fonts: c.fonts ?? [],
+    lang: c.lang ?? defaultLang(),
   };
 }
 

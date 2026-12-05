@@ -69,7 +69,8 @@ export function pageCss(box: PageBox, ink: string, style = ""): string {
 .b3-recto .b3-folio { right: ${outer}px; }
 .b3-verso .b3-folio { left: ${outer}px; }
 .b3-body > :first-child { margin-top: 0; }
-.b3-body p { margin: 0; text-indent: 1.4em; hyphens: manual; }
+.b3-body { -webkit-hyphens: auto; hyphens: auto; }
+.b3-body p { margin: 0; text-indent: 1.4em; }
 .b3-body h1 + p, .b3-body h2 + p, .b3-body h3 + p, .b3-body hr + p, .b3-body p.b3-cont { text-indent: 0; }
 .b3-body h1, .b3-body h2, .b3-body h3 { font-weight: normal; text-align: center; line-height: 1.25; margin: 0 0 ${lead}px; }
 .b3-body h1 { font-size: 1.6em; margin-top: ${lead * 2}px; }
@@ -80,6 +81,11 @@ export function pageCss(box: PageBox, ink: string, style = ""): string {
 .b3-body hr { border: 0; text-align: center; margin: ${lead / 2}px 0; }
 .b3-body hr::after { content: "*  *  *"; letter-spacing: 0.5em; }
 ${style}`;
+}
+
+/** The language pages are hyphenated in when the book doesn't say: the document's, else English. */
+export function defaultLang(): string {
+  return (typeof document !== "undefined" && document.documentElement.lang) || "en";
 }
 
 /** A page's number side: odd pages are rectos (on the right). */
@@ -94,12 +100,13 @@ function opensWithHeading(html: string): boolean {
 
 /**
  * A page as markup: the running head (on versos the author or title, on rectos the title), the
- * content in the type block, and the folio (the page number) at the foot, toward the fore-edge.
+ * content in the type block, and the folio (the page number) at the foot, toward the fore-edge. `lang`
+ * is what its text is hyphenated as.
  */
-export function pageMarkup(html: string, n: number, title = "", author = ""): string {
+export function pageMarkup(html: string, n: number, title = "", author = "", lang = defaultLang()): string {
   const recto = isRecto(n);
   const head = opensWithHeading(html) ? "" : recto ? title : author || title;
-  return `<div class="b3-page ${recto ? "b3-recto" : "b3-verso"}"><div class="b3-head">${escapeHtml(head)}</div><div class="b3-body">${html}</div><div class="b3-folio">${n}</div></div>`;
+  return `<div class="b3-page ${recto ? "b3-recto" : "b3-verso"}" lang="${escapeHtml(lang)}"><div class="b3-head">${escapeHtml(head)}</div><div class="b3-body">${html}</div><div class="b3-folio">${n}</div></div>`;
 }
 
 export function escapeHtml(s: string): string {

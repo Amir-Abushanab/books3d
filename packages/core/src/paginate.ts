@@ -6,13 +6,15 @@
  * (on that side, with a blank page between if needed).
  */
 
-import { DEFAULT_PAGE_WIDTH, isRecto, pageBox, pageCss } from "./page.ts";
+import { DEFAULT_PAGE_WIDTH, defaultLang, isRecto, pageBox, pageCss } from "./page.ts";
 
 export interface PaginateOptions {
   /** The width pages are laid out at, in CSS pixels (the book's `pageSize`; default 528). */
   pageSize?: number;
   /** CSS added to the page stylesheet (the book's `pageStyle`). */
   style?: string;
+  /** The text's language, which its words are hyphenated in (the book's `lang`; default the document's, else English). */
+  lang?: string;
 }
 
 /** Room left at the foot when measuring, so a page drawn as an image never loses its last line. */
@@ -35,6 +37,7 @@ export function paginate(html: string, options: PaginateOptions = {}): string[] 
   style.textContent = pageCss(box, "#000", options.style);
   const pageEl = document.createElement("div");
   pageEl.className = "b3-page b3-recto";
+  pageEl.lang = options.lang ?? defaultLang();
   const body = document.createElement("div");
   body.className = "b3-body";
   pageEl.append(body);

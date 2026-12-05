@@ -148,7 +148,7 @@ export class TextLayer {
     ).filter(([, n]) => n != null && pages[n - 1]?.trim()) as [boolean, number][];
     if (!shown.length) return this.hide();
     this.place();
-    const key = `${content.pageSize}\u0000${content.pageStyle}\u0000${content.title}\u0000${content.author}\u0000${shown.map(([, n]) => `${n}\u0000${pages[n - 1]}`).join("\u0000")}`;
+    const key = `${content.lang}\u0000${content.pageSize}\u0000${content.pageStyle}\u0000${content.title}\u0000${content.author}\u0000${shown.map(([, n]) => `${n}\u0000${pages[n - 1]}`).join("\u0000")}`;
     if (key !== this.key) this.build(content, box, shown, key);
     let any = false;
     for (const s of this.sheets) {
@@ -210,7 +210,7 @@ export class TextLayer {
       const el = document.createElement("div");
       el.className = "b3-sheet";
       // Trusted author content, as given (see BookContent), as in the page image.
-      el.innerHTML = pageMarkup(content.pages?.[n - 1] ?? "", n, content.title, content.author);
+      el.innerHTML = pageMarkup(content.pages?.[n - 1] ?? "", n, content.title, content.author, content.lang);
       this.root.append(el);
       const words = boxWords(el);
       el.classList.toggle("b3-boxed", words.length > 0);

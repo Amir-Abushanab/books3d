@@ -89,7 +89,7 @@ export class PageRaster {
     if (!html.trim()) return null;
     const { title, author } = this.content;
     const template = document.createElement("template");
-    template.innerHTML = `<div><style></style>${pageMarkup(html, n, title, author)}</div>`;
+    template.innerHTML = `<div><style></style>${pageMarkup(html, n, title, author, this.content.lang)}</div>`;
     const root = template.content.firstElementChild;
     if (!root) return null;
     const style = root.querySelector("style");
