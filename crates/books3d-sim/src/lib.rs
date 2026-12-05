@@ -72,6 +72,13 @@ const REVEAL_AT: f32 = 0.25;
 /// The reveal: leaf by leaf, 90 ms apart, each over 420 ms.
 const REVEAL_STAGGER_MS: f32 = 90.0;
 const REVEAL_MS: f32 = 420.0;
+/// The landing: inside the heavily damped last 54° a leaf keeps at least this speed toward its side
+/// (radians per 60 Hz frame), gathered at `LAND_GATHER` a frame, and lands on it. The spring alone
+/// leaves it creeping the last few degrees for seconds, where its shape has stopped changing (the
+/// pose's `smoothstep(0.03, 0.9, …)` holds it flat there), so the host would keep drawing for nothing.
+const LAND_ZONE: f32 = 0.3 * PI;
+const LAND_SPEED: f32 = 0.006;
+const LAND_GATHER: f32 = 0.0006;
 
 /// Where a pointer is over the open book: which half (left of the spine on screen), U from the spine
 /// (0) to the fore-edge (1) and V from the foot (0) to the head (1), and the leaf under it if it is
@@ -1008,12 +1015,24 @@ impl Book {
                             let accel = 0.008 * s * d.min(FRAC_PI_2).sin() * fdt * torque;
                             let near = 1.0 - (d / (0.3 * PI)).min(1.0);
                             let loss = (0.4 * damping + 0.55 * near * near + brake_damp).min(0.98);
+                            let gathered = (l.omega * s).max(0.0);
                             l.omega += accel;
                             l.omega *= (1.0 - loss).powf(fdt);
                             if b.is_some_and(|b| b >= 1.0) {
                                 l.omega = 0.0;
                             }
+                            let landing = b.is_none() && snap != FRAC_PI_2 && d > 0.0 && d < LAND_ZONE;
+                            if landing {
+                                let floor = (gathered + LAND_GATHER * fdt).min(LAND_SPEED);
+                                if l.omega * s < floor {
+                                    l.omega = s * floor;
+                                }
+                            }
                             l.angle += l.omega * fdt;
+                            if landing && (snap - l.angle) * s <= 0.0 {
+                                l.angle = snap;
+                                l.omega = 0.0;
+                            }
                         }
                         clamp_angle(l);
                         if d < 0.005 && l.omega.abs() < 5e-4 {

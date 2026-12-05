@@ -1159,25 +1159,45 @@ fn tapping_a_zines_cover_while_it_settles_still_closes_it() {
 
 #[test]
 fn a_turned_book_comes_to_rest() {
-    // The leaf turned over creeps the last degree onto the left stack for seconds, its tip fold
-    // easing after it, too slowly to see: the book stops asking for frames.
-    let mut b = Book::new(18, 1, 1.0, Params::default());
-    let mut t = 0.0;
-    let mut run = |b: &mut Book, frames: usize| {
-        let mut last = None;
-        for i in 0..frames {
-            t += 1000.0 / 60.0;
-            b.step(1.0 / 60.0, t);
-            if b.moving() {
-                last = Some(i);
+    // A turned leaf lands on its stack in about a second; the heavily damped spring alone would leave it
+    // creeping the last few degrees for seconds more (where its shape no longer changes), and the book
+    // asking for frames all that while. Forward and back, at 30, 60 and 144 Hz: the book stops within
+    // 2.2 s of the turn, the leaf lands exactly on its side, and nothing on it jumps as it does.
+    for hz in [30.0, 60.0, 144.0] {
+        for dir in [1, -1] {
+            let mut b = Book::new(18, 4, 1.0, Params::default());
+            let mut t = 0.0;
+            let dt = 1.0 / hz;
+            for _ in 0..(2.0 * hz) as usize {
+                t += 1000.0 * f64::from(dt);
+                b.step(dt, t);
             }
+            assert!(!b.moving());
+            assert!(b.flip(dir));
+            let leaf = if dir > 0 { 4 } else { 3 };
+            let side = if dir > 0 { PI } else { 0.0 };
+            let nodes = |b: &Book| b.live().iter().find(|l| l.leaf == leaf).expect("live").nodes;
+            let mut prev = nodes(&b);
+            let mut last = 0.0;
+            let mut landing_step = f32::MAX;
+            for i in 0..(6.0 * hz) as usize {
+                t += 1000.0 * f64::from(dt);
+                b.step(dt, t);
+                let l = b.live().iter().find(|l| l.leaf == leaf).expect("live");
+                let now = nodes(&b);
+                let step = now.iter().zip(prev).map(|(p, q)| (*p - q).length()).fold(0.0f32, f32::max);
+                prev = now;
+                if l.angle == side && landing_step == f32::MAX {
+                    landing_step = step;
+                }
+                if b.moving() {
+                    last = (i + 1) as f32 * dt;
+                }
+            }
+            assert!(last > 0.5 && last < 2.2, "{hz} Hz, dir {dir}: still drawing {last} s after the turn");
+            assert!(landing_step < 1e-3, "{hz} Hz, dir {dir}: the leaf jumped {landing_step} as it landed");
+            let l = b.live().iter().find(|l| l.leaf == leaf).expect("live");
+            assert_eq!((l.angle, l.omega), (side, 0.0));
         }
-        last
-    };
-    run(&mut b, 120);
-    assert!(!b.moving());
-    assert!(b.flip(1));
-    let last = run(&mut b, 600).expect("the turn moves");
-    // The leaf itself settles in under six seconds; the fold used to keep frames coming for good.
-    assert!(last < 360, "still moving {last} frames after the turn");
+    }
 }
