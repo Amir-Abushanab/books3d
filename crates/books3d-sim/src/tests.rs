@@ -1249,3 +1249,28 @@ fn letting_go_of_a_page_keeps_its_curl() {
     assert!(!b.moving());
     assert_eq!(b.split(), 5);
 }
+
+#[test]
+fn a_page_under_a_resting_pointer_stops_drawing() {
+    // The pointer comes to rest over a page: the page curls up a little and rises, then the book stops
+    // asking for frames (the curl and the lift used to count as moving for as long as they were up).
+    let mut b = Book::new(18, 4, 1.0, Params::default());
+    let mut t = 0.0;
+    let mut run = |b: &mut Book, frames: usize| {
+        let mut last = None;
+        for i in 0..frames {
+            t += 1000.0 / 60.0;
+            b.step(1.0 / 60.0, t);
+            if b.moving() {
+                last = Some(i);
+            }
+        }
+        last
+    };
+    run(&mut b, 120);
+    b.set_hover(Some(Hover { ndc: Vec2::new(0.45, 0.1), hit: Some(Hit { left: false, u: 0.6, v: 0.55, edge: None }) }));
+    let last = run(&mut b, 600).expect("the hover moves the page");
+    assert!(last < 120, "still drawing {last} frames after the pointer came to rest");
+    let l = b.live().iter().find(|l| l.leaf == 4).expect("live");
+    assert!(l.curl_uniforms.amount > 0.5 && l.cursor_lift > 0.5, "the page under the pointer stays curled and lifted");
+}

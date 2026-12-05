@@ -41,6 +41,8 @@ pub(crate) struct Curl {
     was_dragged: bool,
     /// The roll the hand last gave the leaf, blended into what follows once it lets go.
     held: Option<Held>,
+    /// Whether any of it is still on its way to where it is heading.
+    moving: bool,
 }
 
 /// How long a released leaf takes to hand its curl from the hand to the flight, seconds.
@@ -90,6 +92,7 @@ pub struct LiveLeaf {
     flop_armed: bool,
     flop_release: Option<FlopRelease>,
     pub(crate) cursor_lift: f32,
+    pub(crate) cursor_lift_target: f32,
     pub(crate) cursor_lift_offset: f32,
     pub(crate) hide_frames: u32,
     /// Inside a chunk turning over: the chunk draws it.
@@ -120,6 +123,7 @@ impl LiveLeaf {
             flop_armed: false,
             flop_release: None,
             cursor_lift: 0.0,
+            cursor_lift_target: 0.0,
             cursor_lift_offset: 0.0,
             hide_frames: 0,
             chunked: false,
@@ -233,6 +237,13 @@ impl LiveLeaf {
             c.curl = 0.0;
             c.angle = 0.0;
         }
+        let curl_target = if self.dragging || c.glide {
+            drag_a
+        } else if hovered {
+            hover_a
+        } else {
+            0.0
+        };
         if self.dragging {
             c.curl = ease_pf(c.curl, drag_a, 0.04, fdt);
         } else if hovered {
@@ -244,6 +255,11 @@ impl LiveLeaf {
             if c.curl.abs() < 0.01 {
                 c.curl = 0.0;
             }
+        }
+        // Within a hundredth of a radian of its roll it is there, as on its way out (a page under a
+        // pointer at rest then stops asking for frames).
+        if (c.curl - curl_target).abs() < 0.01 {
+            c.curl = curl_target;
         }
         let tilt_max = params.fold_tilt_deg.to_radians();
         // Flying on its own the fold tilts with the pointer's height; let go of, it keeps the twist of
@@ -259,6 +275,9 @@ impl LiveLeaf {
             (self.grab_v - 0.5) * 2.0 * tilt_max
         };
         c.angle = ease_pf(c.angle, target, if self.dragging { 0.15 } else { 0.3 }, fdt);
+        if (c.angle - target).abs() < 1e-4 {
+            c.angle = target;
+        }
         let ra = self.render_angle;
         let toward = if self.snap == Some(PI) || (self.snap.is_none() && a < FRAC_PI_2) { ra / PI } else { (PI - ra) / PI };
         let fade = (1.0 - smoothstep(0.6, 0.9, toward)) * 0.84;
@@ -281,6 +300,7 @@ impl LiveLeaf {
         let (mut applied, mut angle, mut span) = (c.applied, c.angle, (params.span * (1.0 + 1.2 * inner)).max(0.001));
         // The hand-off: from the roll the hand last gave the leaf to the flight's own, over 0.3 s, so
         // letting go never drops (or snaps up) the curl, its twist or its span.
+        c.moving = c.curl != curl_target || c.angle != target || c.applied_vel != 0.0 || c.held.is_some();
         if self.dragging {
             c.held = Some(Held { applied, angle, span, k: 0.0 });
         } else if let Some(h) = &mut c.held {
@@ -309,11 +329,9 @@ impl LiveLeaf {
     /// Whether any eased value on this leaf is still on its way.
     pub(crate) fn easing(&self) -> bool {
         (self.render_angle - self.angle).abs() > 1e-3
-            || self.curl.curl != 0.0
-            || self.curl.applied > 1e-4
-            || self.curl.held.is_some()
+            || self.curl.moving
             || self.drag_flop != 0.0
-            || self.cursor_lift > 1e-4
+            || self.cursor_lift != self.cursor_lift_target
             || self.hide_frames > 0
     }
 }

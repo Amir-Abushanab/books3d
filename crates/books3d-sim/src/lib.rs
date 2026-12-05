@@ -1153,9 +1153,11 @@ impl Book {
             let under = hit.is_some_and(|h| (h.left && left) || (!h.left && l.leaf == split));
             let target = if under { open * (1.0 - l.angle.sin().abs()) } else { 0.0 };
             l.cursor_lift = lerp_exp(l.cursor_lift, target, 9.0, dt);
-            if l.cursor_lift < 1e-5 && target == 0.0 {
-                l.cursor_lift = 0.0;
+            // A thousandth of the lift is a hundred-thousandth of a page: there.
+            if (l.cursor_lift - target).abs() < 1e-3 {
+                l.cursor_lift = target;
             }
+            l.cursor_lift_target = target;
             l.cursor_lift_offset = if left { -1.0 } else { 1.0 } * CURSOR_LIFT * l.cursor_lift;
         }
     }
