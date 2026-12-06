@@ -183,6 +183,10 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     size();
     ({ mod: engine, view } = await retried(create));
   }
+  // The MSAA colour and depth targets are memoryless where the browser can make them so (WebGPU's
+  // transient attachments): Apple's and phones' GPUs then keep them in tile memory. A browser without
+  // the usage keeps plain targets, as an unknown usage bit would fail every frame.
+  if (backend === "webgpu") view.set_transient("TRANSIENT_ATTACHMENT" in ((globalThis as { GPUTextureUsage?: object }).GPUTextureUsage ?? {}));
   view.resize(canvas.width, canvas.height, css.width, css.height);
   // Creating the view loaded the parts its books need; read mode's loads here.
   const loaded = new Set<Part>(parts.filter((p) => p !== "read"));

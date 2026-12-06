@@ -344,6 +344,13 @@ impl BookView {
         );
     }
 
+    /// Makes the MSAA colour and depth targets transient (memoryless where the GPU can), from the next
+    /// ones made: only where the browser has `GPUTextureUsage.TRANSIENT_ATTACHMENT`, as an unknown
+    /// usage bit fails every frame. Before the first frame.
+    pub fn set_transient(&mut self, on: bool) {
+        self.stage.set_transient(on);
+    }
+
     /// Draws content page `page` (from 0) of book `book` from layer `layer` of the page store, or
     /// (−1) as blank paper.
     pub fn set_page_layer(&mut self, book: u32, page: u32, layer: i32) {

@@ -143,6 +143,9 @@ struct Pipelines {
 
 pub struct Renderer {
     format: wgpu::TextureFormat,
+    /// The MSAA colour and depth targets are transient (memoryless where the GPU can: they are cleared
+    /// and discarded within the one pass), which the host turns on where the browser has it.
+    pub(crate) transient: bool,
     pipelines: Pipelines,
     globals: wgpu::Buffer,
     main_group: wgpu::BindGroup,
@@ -549,6 +552,7 @@ impl Renderer {
             spot_globals,
             spot_group,
             targets: None,
+            transient: false,
         }
     }
 
@@ -653,7 +657,11 @@ impl Renderer {
                         sample_count: SAMPLES,
                         dimension: wgpu::TextureDimension::D2,
                         format,
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                        usage: if self.transient {
+                            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT
+                        } else {
+                            wgpu::TextureUsages::RENDER_ATTACHMENT
+                        },
                         view_formats: &[],
                     })
                     .create_view(&Default::default())

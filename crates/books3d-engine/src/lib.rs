@@ -673,6 +673,12 @@ impl Stage {
         }
     }
 
+    /// Makes the MSAA colour and depth targets transient (`TRANSIENT_ATTACHMENT`), from the next ones
+    /// made: only where the browser has that usage.
+    pub fn set_transient(&mut self, on: bool) {
+        self.renderer.transient = on;
+    }
+
     /// With reduced motion, turns land at once instead of swinging over.
     pub fn set_reduced_motion(&mut self, on: bool) {
         self.reduced_motion = on;
