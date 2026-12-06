@@ -279,6 +279,12 @@ struct Light {
     color: vec3<f32>,
 };
 
+// The sun_light as paper takes it, grey: the dark theme's sun_light is a cool mint fill, which turned white paper
+// (its faces in a board's shadow, the blocks' edges and the endpapers) mint.
+fn paper_sun() -> Light {
+    return Light(g.sun_dir.xyz, vec3<f32>(luma(g.sun_color.rgb)));
+}
+
 fn spot_light(world: vec3<f32>) -> Light {
     let l = normalize(g.spot_pos.xyz - world);
     let cone = smoothstep(g.spot_dir.w, g.spot_color.w, dot(l, g.spot_dir.xyz));
@@ -681,7 +687,7 @@ fn fs_page(in: PageOut) -> @location(0) vec4<f32> {
     let tint = page_shadow_tint(in.world, n_geo, in.clip.xy);
     var c = g.ambient.rgb * albedo / PI;
     c += blinn_phong(n, v, Light(g.key_dir.xyz, g.key_color.rgb * tint), albedo, spec, shin, refl, 0.0);
-    c += blinn_phong(n, v, Light(g.sun_dir.xyz, g.sun_color.rgb), albedo, spec, shin, refl, 0.0);
+    c += blinn_phong(n, v, paper_sun(), albedo, spec, shin, refl, 0.0);
     c += blinn_phong(n, v, shadowed_spot(in.world, n_geo, in.clip.xy), albedo, spec, shin, refl, 0.0);
 
     // 7. Light bounced into the gutter.
@@ -786,7 +792,7 @@ fn fs_edge(in: MeshOut) -> @location(0) vec4<f32> {
     let vis = shadow_pcf(shadow_coord(in.world, n), g.shadow.z, 5, ign(in.clip.xy));
     var c = g.ambient.rgb * albedo / PI;
     c += standard_light(n, v, Light(g.key_dir.xyz, g.key_color.rgb * vis), albedo, 0.85);
-    c += standard_light(n, v, Light(g.sun_dir.xyz, g.sun_color.rgb), albedo, 0.85);
+    c += standard_light(n, v, paper_sun(), albedo, 0.85);
     c += standard_light(n, v, shadowed_spot(in.world, n, in.clip.xy), albedo, 0.85);
     return vec4<f32>(standard_out(c), 1.0);
 }
@@ -968,7 +974,11 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
     // bare cloth, and how much the foil glints.
     let key_seen = shadow_pcf(shadow_coord(in.world, n_geo), g.shadow.z, 5, ign(in.clip.xy));
     var col = g.ambient.rgb * albedo / PI;
-    let lights = array<Light, 3>(Light(g.key_dir.xyz, g.key_color.rgb * key_seen), Light(g.sun_dir.xyz, g.sun_color.rgb), shadowed_spot(in.world, n_geo, in.clip.xy));
+    var sun_light = Light(g.sun_dir.xyz, g.sun_color.rgb);
+    if (paper_like) {
+        sun_light = paper_sun();
+    }
+    let lights = array<Light, 3>(Light(g.key_dir.xyz, g.key_color.rgb * key_seen), sun_light, shadowed_spot(in.world, n_geo, in.clip.xy));
     var glint = 0.0;
     for (var i = 0; i < 3; i++) {
         let l = lights[i];

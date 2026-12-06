@@ -1371,7 +1371,8 @@ impl Stage {
             shadow: [p.bias * (p.far - p.near) / range, p.normal_bias, p.radius, SHADOW_MAP as f32],
             shadow2: [page_radius, wall_radius, wall_alpha, 1.0],
             tint_mid: [0.5, 0.452_857, 0.335, 0.0],
-            tint_dark: [0.255, 0.3, 0.278_143, 0.0],
+            // Deep shadow on paper: a warm grey as light as the reference's (which leans green).
+            tint_dark: [0.31, 0.285, 0.255, 0.0],
             hue: gpu::v4(hue, if self.renderer.srgb_target() { 1.0 } else { 0.0 }),
             page: [PAGE_WIDTH, PAGE_HEIGHT, -back, 0.0],
             bounce: [0.6, 0.52, 0.69, 0.39],
