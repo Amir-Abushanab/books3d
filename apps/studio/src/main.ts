@@ -14,6 +14,7 @@ import {
   type ShelfBook,
 } from "@books3d/core";
 import { Pane } from "tweakpane";
+import { coverFor } from "./covers.ts";
 import { AUTHOR, FRONT, OPENS_AT, STYLE, TEXT, TITLE } from "./demo.ts";
 import { RTL_AUTHOR, RTL_STYLE, RTL_TEXT, RTL_TITLE } from "./demo-rtl.ts";
 
@@ -63,7 +64,7 @@ const rtlBook: BookContent = {
 };
 // The demo book: its front matter, then the text laid out in pages (both start on a right-hand page).
 const demoPages = [...FRONT, ...paginate(TEXT, { style: STYLE })];
-const demo: BookContent = rtl ? rtlBook : { title: TITLE, author: AUTHOR, pages: demoPages, pageStyle: STYLE };
+const demo: BookContent = rtl ? rtlBook : { title: TITLE, author: AUTHOR, pages: demoPages, pageStyle: STYLE, coverArt: coverFor(TITLE, AUTHOR, 11) };
 const shown = (): BookContent => (content.demo ? demo : {});
 // Pages given, the book takes as many leaves as they need; the panel's count is for the placeholder.
 // The demo book opens at its title page, after its front matter.
@@ -73,30 +74,31 @@ const pageOut = $<HTMLOutputElement>("page");
 const readMode = query.has("read") ? true : "auto";
 // `?shelf` shows a shelf of sample books instead of the one being designed.
 const asShelf = query.has("shelf");
-// Classics in the public domain; the one in hand to start with has the demo's pages.
+// Classics in the public domain, each with a cover of its own in one series (covers.ts); the one in
+// hand to start with has the demo's pages.
 const shelfBooks: ShelfBook[] = (
   [
     ["#3a4a5c", "#e4cf9a", 2.4, 110, "Jane Eyre", "Charlotte Brontë"],
     ["#4f3b2a", "#e8c98a", 2.0, 90, "Wuthering Heights", "Emily Brontë"],
-    ["#a8b0a0", "#2a2a2a", 3.3, 150, "Great Expectations", "Charles Dickens"],
-    ["#2b3352", "#b89450", 2.9, 120, "Moby-Dick", "Herman Melville"],
+    ["#a8b0a0", "#c4c8cc", 3.3, 150, "Great Expectations", "Charles Dickens"],
+    ["#2b3352", "#c9ced6", 2.9, 120, "Moby-Dick", "Herman Melville"],
     ["#6b2d2a", "#e2c27a", 2.2, 80, "Pride and Prejudice", "Jane Austen"],
-    ["#e1c66a", "#2c2a26", 3.55, 160, "The Count of Monte Cristo", "Alexandre Dumas"],
+    ["#e1c66a", "#d8b25c", 3.55, 160, "The Count of Monte Cristo", "Alexandre Dumas"],
     ["#2f4a3a", "#d8c690", 3.4, 150, "Middlemarch", "George Eliot"],
     ["#c9a96e", "#3a2a1a", 2.5, 100, "Frankenstein", "Mary Shelley"],
-    ["#456f8f", "#f0e2b8", 3.1, 140, "Anna Karenina", "Leo Tolstoy"],
+    ["#456f8f", "#d4d8de", 3.1, 140, "Anna Karenina", "Leo Tolstoy"],
     ["#9a4a3a", "#f2dcae", 2.3, 96, "Treasure Island", "Robert Louis Stevenson"],
     ["#1d1d22", "#c8a25a", 3.0, 160, TITLE, AUTHOR],
     ["#8a5a3c", "#f1dfb0", 1.95, 70, "Walden", "Henry David Thoreau"],
     ["#3d5a7a", "#e8d9a8", 3.0, 130, "The Odyssey", "Homer"],
-    ["#d8d2c4", "#7a2a2a", 2.3, 90, "Dracula", "Bram Stoker"],
+    ["#d8d2c4", "#8e1a20", 2.3, 90, "Dracula", "Bram Stoker"],
     ["#5a2f4f", "#e6c98a", 2.7, 110, "Little Women", "Louisa May Alcott"],
     ["#24403f", "#d6b36a", 3.2, 140, "Bleak House", "Charles Dickens"],
     ["#7a6a3a", "#1d1c1a", 1.92, 84, "The Time Machine", "H. G. Wells"],
     ["#b8573a", "#f4e4c0", 3.5, 160, "Don Quixote", "Miguel de Cervantes"],
     ["#5d6b4a", "#efe0b0", 2.6, 104, "Emma", "Jane Austen"],
-    ["#30303a", "#cfa860", 2.1, 88, "The Scarlet Letter", "Nathaniel Hawthorne"],
-    ["#7d8fa0", "#22303a", 2.2, 92, "Persuasion", "Jane Austen"],
+    ["#30303a", "#a51d24", 2.1, 88, "The Scarlet Letter", "Nathaniel Hawthorne"],
+    ["#7d8fa0", "#b8c0c8", 2.2, 92, "Persuasion", "Jane Austen"],
   ] as const
 ).map(([cover, accent, thickness, leaves, title, author], i) => ({
   ...design,
@@ -109,6 +111,7 @@ const shelfBooks: ShelfBook[] = (
   page: OPENS_AT,
   title,
   author,
+  coverArt: coverFor(title, author, i + 1),
   ...(i === 10 ? { pages: demoPages, pageStyle: STYLE, leaves: undefined } : {}),
 }));
 if (rtl) {
