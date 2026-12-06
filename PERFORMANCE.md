@@ -72,6 +72,49 @@ What changed, none of it changing a desktop still:
   phone with the CPU slowed four times where it was 1,762 ms (covers 233 ms against 762 ms, and 4
   slow frames in the opening nudge where there were 14); the rest is drawn in the second after.
 
+## Scrolling the shelf
+
+Measured in Book Studio in Chromium on a 120 Hz screen at DPR 2, scrolling the row end to end and
+back (a sideways wheel, the arrow keys, and drags), well after load:
+
+| Median frame (p95) | WebGPU 1280 × 800 | WebGPU 1728 × 1000 | WebGL 1280 × 800 | WebGL 1728 × 1000 |
+| --- | --- | --- | --- | --- |
+| Before, wheel | 32 ms (42) | 37 ms (44) | 44 ms (54) | not measured |
+| Before, drag | 67 ms (116) | 100 ms (184) | not measured | not measured |
+| Before, keys | 21 ms (75) | 33 ms (112) | 133 ms (766) | not measured |
+| Now, wheel | 8.3 ms (9.3) | 8.3 ms (9.3) | 16.6 ms (24) | 24 ms (31) |
+| Now, drag | 8.3 ms (9.3) | 8.3 ms (9.4) | 16.2 ms (18) | 21 ms (38) |
+| Now, keys | 8.3 ms (9.4) | 8.3 ms (16.5) | 15.8 ms (31) | 25 ms (53) |
+
+The cause was in the frame loop, not the GPU: a frame whose own work asked for the next one (a new
+book in hand hands its cover layers on, which wakes the loop) then asked again, so the scene was drawn
+twice a frame from then on, and once more for every book that came into hand. It got slower the
+further the row went, so it was worst at the ends (100 ms a frame dragging at 1728 × 1000 against
+71 ms in the middle), and it came in with the cover material: before it, frames were as they are now.
+The ends hold nothing else: with the fix, frames there are the same as in the middle.
+
+Where a frame goes now:
+
+- WebGPU: about 0.6 ms of the main thread (JS and wasm) per frame, and the GPU keeps up at 120 Hz at
+  both sizes, so a frame is the screen's own 8.3 ms.
+- WebGL (1728 × 1000, 3456 × 2000 pixels): GPU-bound at about 24 ms. Of that, the 4× MSAA costs
+  about 7 ms (16 ms at 1×), the cover shading about 7 ms (16.5 ms with covers drawn flat), the shadow
+  passes about 5.5 ms (18 ms without them); at DPR 1.5 a frame is 15 ms and at DPR 1 8.3 ms.
+- WebGL also stops on the main thread when a book comes into hand: its whole cover layer goes up
+  (about 45 ms for 1536 × 1024 with its mips and masks, where WebGPU takes well under a millisecond)
+  and the books at rest go up again (5.9 MB of vertices, about 20 ms). Those are the p95 frames.
+- The first seconds after load scroll as smoothly as later (WebGPU: 1 or 2 frames over 20 ms in the
+  first 3 s, as at any time): the covers drawn later go up between frames.
+
+Not done, as each changes the picture or wasn't worth it yet:
+
+- **WebGL only, cheaper while moving:** 1× MSAA (−7 ms a frame), DPR 1.5 (−9 ms) or flat-shaded
+  covers (−7 ms) while the row moves, restored at rest; each changes the moving picture.
+- **WebGL hitches as a book comes into hand:** keep the books at rest in one buffer that doesn't
+  change with the book in hand (saves the 20 ms upload; an engine change), and draw a book's whole
+  cover layer once it has been in hand a moment rather than at once (saves the 45 ms upload while
+  scrolling, but the face-out board shows its smaller slot art meanwhile).
+
 ## Options not taken
 
 Each would change what is drawn, or is a trade not yet worth making; savings are per canvas as above.
