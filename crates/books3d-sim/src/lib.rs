@@ -67,6 +67,9 @@ pub const BLOCK_NODES: usize = 49;
 const CURSOR_LIFT: f32 = 0.0117;
 /// Each board's root angle with the book open: 28°, so the two swing 2·28° in all between them.
 const OPEN_ROOT: f32 = 28.0 * PI / 180.0;
+/// A book opened at more than this many leaves in shows its endpapers first, and the leaves before its
+/// place turn over together as the pages start to open.
+const OPEN_RIFFLE: usize = 3;
 /// Live leaves are drawn (and take the pointer) from this page progress on.
 const REVEAL_AT: f32 = 0.25;
 /// The reveal: leaf by leaf, 90 ms apart, each over 420 ms.
@@ -221,6 +224,9 @@ pub struct Book {
     /// the fore-edge of a gathered bunch (and when it was last probed).
     chunk: Option<Chunk>,
     goal: Option<usize>,
+    /// Opening at a place more than `OPEN_RIFFLE` leaves in: the place, while the book shows its
+    /// endpapers and waits for the pages to start opening.
+    opening_to: Option<usize>,
     edge_left_at: Option<f64>,
     probed_at: f64,
     covers: [Cover; 2],
@@ -282,6 +288,7 @@ impl Book {
             blocks_mode: Blocks::Live,
             chunk: None,
             goal: None,
+            opening_to: None,
             edge_left_at: None,
             probed_at: f64::NEG_INFINITY,
             covers: [empty_cover.clone(), empty_cover],
@@ -312,10 +319,26 @@ impl Book {
             self.settle_springs();
             self.pose();
         } else if open {
+            // From shut (not a book still closing), a place well in starts at the endpapers.
+            if self.zine.is_none() && self.look.page <= 0.0 && self.split > OPEN_RIFFLE && self.chunk.is_none() {
+                self.opening_to = Some(self.split);
+                self.split = 0;
+                self.requested = None;
+                self.place_window(true);
+                self.snap_all();
+                self.eased = self.reading_target();
+            }
             self.look.open();
         } else {
             self.grip = Grip::Idle;
             self.look.close();
+            // Shut before its leaves went over: it keeps its place.
+            if let Some(to) = self.opening_to.take() {
+                self.split = to;
+                self.place_window(true);
+                self.snap_all();
+                self.eased = self.reading_target();
+            }
         }
         self.moving = true;
     }
@@ -439,7 +462,7 @@ impl Book {
             Phase::Release { target } if target > 0.5 => Some(c.to()),
             _ => None,
         });
-        self.goal.or(self.requested).or(chunk).unwrap_or(self.split)
+        self.goal.or(self.requested).or(chunk).or(self.opening_to).unwrap_or(self.split)
     }
 
     /// One leaf's thickness in the stack.
@@ -534,6 +557,7 @@ impl Book {
     pub fn go_to(&mut self, index: usize) -> bool {
         let index = index.min(self.leaf_count - 1);
         self.moving = true;
+        self.opening_to = None;
         if !self.look.opening() || !self.leaves_shown() {
             if index == self.split {
                 return false;
@@ -567,6 +591,8 @@ impl Book {
     }
 
     fn request_turn(&mut self, dir: i32) -> bool {
+        // A turn asked for while opening turns from where it shows (the endpapers).
+        self.opening_to = None;
         // While a turn waits for a leaf in the air, more turns the same way don't pile up behind it: a
         // held key riffles as fast as the leaves clear the window, and stops when it is let go.
         if self.held_back && self.requested.is_some_and(|r| (r > self.split) == (dir > 0)) {
@@ -803,6 +829,12 @@ impl Book {
             l.hide_frames = l.hide_frames.saturating_sub(1);
         }
         self.brake_timer();
+        // The pages start to open: the leaves before the place turn over together.
+        if self.open > 0.0 && self.look.opening() && self.chunk.is_none() {
+            if let Some(to) = self.opening_to.take() {
+                self.start_chunk(to, false);
+            }
+        }
         self.apply_request();
         self.step_chunk(dt);
         self.place_window(false);
@@ -1363,7 +1395,7 @@ impl Book {
             Blocks::Halves => ((self.half_split(), self.half_split()), self.half_split() as f32),
         };
         // A chunk in flight is a block of its own: the blocks stop short of it.
-        if let Some(c) = self.chunk.as_ref().filter(|_| self.blocks_mode == Blocks::Live) {
+        if let Some(c) = self.chunk.as_ref().filter(|_| self.blocks_mode != Blocks::Halves) {
             cut = (cut.0.min(c.lo), cut.1.max(c.hi));
         }
         // The curves bend about the stack's level at `pivot`.
@@ -1390,7 +1422,7 @@ impl Book {
         }
         // The chunk: one block posed like a single leaf at its angle, lifted at the spine.
         self.blocks[2] = Block { lo: 0, hi: 0, layers: [[Vec2::ZERO; BLOCK_NODES]; 3] };
-        if let Some(c) = self.chunk.as_ref().filter(|_| self.blocks_mode == Blocks::Live) {
+        if let Some(c) = self.chunk.as_ref().filter(|_| self.blocks_mode != Blocks::Halves) {
             let k = smoothstep(0.03, 0.9, c.angle() / PI);
             let fill = (1.0 - k) * pushed + k * (1.0 - pushed);
             let live_curl = (-(1.0 - k) * pushed + k * (1.0 - pushed)) * open2;

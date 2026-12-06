@@ -14,7 +14,7 @@ import {
   type ShelfBook,
 } from "@books3d/core";
 import { Pane } from "tweakpane";
-import { AUTHOR, STYLE, TEXT, TITLE } from "./demo.ts";
+import { AUTHOR, FRONT, OPENS_AT, STYLE, TEXT, TITLE } from "./demo.ts";
 import { RTL_AUTHOR, RTL_STYLE, RTL_TEXT, RTL_TITLE } from "./demo-rtl.ts";
 
 const STORE = "books3d-studio-3";
@@ -61,10 +61,13 @@ const rtlBook: BookContent = {
   pages: paginate(RTL_TEXT, { style: RTL_STYLE, lang: "ar", dir: "rtl" }),
   pageStyle: RTL_STYLE,
 };
-const demo: BookContent = rtl ? rtlBook : { title: TITLE, author: AUTHOR, pages: paginate(TEXT, { style: STYLE }), pageStyle: STYLE };
+// The demo book: its front matter, then the text laid out in pages (both start on a right-hand page).
+const demoPages = [...FRONT, ...paginate(TEXT, { style: STYLE })];
+const demo: BookContent = rtl ? rtlBook : { title: TITLE, author: AUTHOR, pages: demoPages, pageStyle: STYLE };
 const shown = (): BookContent => (content.demo ? demo : {});
 // Pages given, the book takes as many leaves as they need; the panel's count is for the placeholder.
-const designFor = (): Partial<Design> => (content.demo ? { ...design, leaves: undefined } : design);
+// The demo book opens at its title page, after its front matter.
+const designFor = (): Partial<Design> => (content.demo ? { ...design, leaves: undefined, ...(rtl || design.zine ? {} : { page: OPENS_AT }) } : design);
 const pageOut = $<HTMLOutputElement>("page");
 // `?read` forces the phone's read mode (otherwise it is on for a coarse pointer on a narrow screen).
 const readMode = query.has("read") ? true : "auto";
@@ -102,9 +105,11 @@ const shelfBooks: ShelfBook[] = (
   thickness,
   leaves,
   open: false,
+  // Each opens a few leaves in, as the demo book opens at its title page.
+  page: OPENS_AT,
   title,
   author,
-  ...(i === 10 ? { pages: paginate(TEXT, { style: STYLE }), pageStyle: STYLE, leaves: undefined } : {}),
+  ...(i === 10 ? { pages: demoPages, pageStyle: STYLE, leaves: undefined } : {}),
 }));
 if (rtl) {
   shelfBooks.splice(13, 0, { ...design, cover: "#1f4a4a", accent: "#e0c07a", thickness: 2.0, open: false, ...rtlBook, leaves: undefined });

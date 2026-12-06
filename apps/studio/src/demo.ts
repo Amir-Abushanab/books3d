@@ -6,6 +6,23 @@
 export const TITLE = "Alice’s Adventures in Wonderland";
 export const AUTHOR = "Lewis Carroll";
 
+/**
+ * The front matter before the title page, a page each: a blank leaf, the half-title, and an epigraph
+ * from the first chapter, each on a right-hand page. A book opens at its title page (`OPENS_AT`, a
+ * spread four leaves in), so its endpapers show first and these leaves turn over together.
+ */
+export const FRONT = [
+  "",
+  "",
+  `<p class="front half">Alice’s Adventures in Wonderland</p>`,
+  "",
+  `<p class="front epigraph">“And what is the use of a book,” thought Alice, “without pictures or conversations?”</p>`,
+  "",
+];
+
+/** The spread the demo book opens at: the title page on the right. */
+export const OPENS_AT = FRONT.length / 2 + 1;
+
 /** A title page, then the chapters, each starting on a right-hand page. */
 export const TEXT = `<h1 class="title">Alice’s Adventures in Wonderland</h1>
 <p class="by">Lewis Carroll</p>
@@ -161,6 +178,10 @@ export const STYLE = `
 .b3-body h1.title { margin-top: 30%; font-size: 1.9em; line-height: 1.2; }
 .b3-body p.by { text-align: center; text-indent: 0; font-style: italic; margin-top: 1.5em; }
 .b3-page:has(h1.title) .b3-folio { display: none; }
+.b3-page:has(.front) :is(.b3-head, .b3-folio) { display: none; }
+.b3-body p.front { text-indent: 0; text-align: center; }
+.b3-body p.half { margin-top: 30%; font-size: 1.1em; letter-spacing: 0.04em; }
+.b3-body p.epigraph { margin: 40% 8% 0; font-style: italic; }
 .b3-body h2 { break-before: right; margin-top: 22%; margin-bottom: 2.2em; font-size: 1.35em; }
 .b3-body h2 small { display: block; font-size: 0.62em; letter-spacing: 0.18em; text-transform: uppercase; margin-bottom: 0.9em; }
 .b3-body p.verse { text-indent: 0; text-align: left; margin: 0.5em 0 0.5em 1.6em; }

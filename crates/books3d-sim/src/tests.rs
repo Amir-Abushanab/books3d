@@ -539,6 +539,101 @@ fn a_closed_book_opens_then_closes() {
 }
 
 #[test]
+fn opening_well_in_shows_the_endpapers_then_riffles_to_the_place_at_any_frame_rate() {
+    for hz in [30.0f32, 60.0, 144.0] {
+        let mut r = closed(40, 4, hz);
+        r.book.set_open(true);
+        // The endpapers first: nothing on the left, heading for the place.
+        assert_eq!((r.book.split(), r.book.heading()), (0, 4));
+        let dt = 1.0 / hz;
+        let (mut t, mut began, mut landed) = (0.0f32, None, None);
+        let (mut last_split, mut last_progress, mut last_boards) = (0.0f32, 0.0f32, r.book.board_angles());
+        let mut fastest = 0.0f32;
+        while t < 4.0 {
+            r.frame();
+            t += dt;
+            match r.book.chunk() {
+                Some(c) => {
+                    if began.is_none() {
+                        began = Some(t);
+                        // As the pages start to open, once the boards are halfway (980 ms, t²).
+                        assert!(r.book.cover_progress() >= 0.5 && r.book.page_progress() > 0.0);
+                        assert!(r.book.page_progress() < 0.05, "{hz} Hz: began at page progress {}", r.book.page_progress());
+                        // (It starts at 3%, where its pose still lies flat.)
+                        last_progress = c.progress;
+                    }
+                    assert_eq!((c.lo, c.hi, c.forward), (0, 4, true));
+                    // Drawn while the live leaves are still hidden, as a block of its own.
+                    assert_eq!(r.book.block(2).hi - r.book.block(2).lo, 4);
+                    assert!(r.book.block(0).hi == 0 && r.book.block(1).lo >= 4);
+                    assert!(c.progress >= last_progress);
+                    // (It lands from 90%, where its pose has already arrived.)
+                    if c.progress < 1.0 {
+                        fastest = fastest.max((c.progress - last_progress) / dt);
+                    }
+                    last_progress = c.progress;
+                }
+                None if began.is_none() => assert_eq!(r.book.split(), 0, "{hz} Hz: the endpapers until the pages open"),
+                None => {}
+            }
+            // The reading position only goes forward, a fraction of a leaf at a time, and the boards
+            // follow it without a jump.
+            let s = r.book.split_f();
+            assert!(s >= last_split - 1e-6 && s - last_split <= 4.0 * 2.5 * dt.max(1.0 / 60.0), "{hz} Hz: {last_split} to {s}");
+            last_split = s;
+            let boards = r.book.board_angles();
+            for (a, b) in boards.iter().zip(last_boards) {
+                assert!((a - b).abs() < 0.35 * dt.max(1.0 / 60.0) * 60.0, "{hz} Hz: a board jumped {} to {}", b, a);
+            }
+            last_boards = boards;
+            if landed.is_none() && r.book.split() == 4 {
+                landed = Some(t);
+            }
+            if landed.is_some() && !r.book.moving() {
+                break;
+            }
+        }
+        let (began, landed) = (began.expect("the leaves turn over together"), landed.expect("it lands"));
+        // Begun about 693 ms in (the boards half way), landed 120 ms + 700 + 45·log2(4) ms later.
+        assert!((began - 0.693).abs() <= 2.0 * dt, "{hz} Hz: began at {began} s");
+        let expect = began + (120.0 + duration_ms(4)) / 1000.0;
+        assert!((landed - expect).abs() <= 1.5 * dt, "{hz} Hz: landed at {landed} s, not {expect}");
+        assert!(fastest < 2.0, "{hz} Hz: the bunch went {fastest} of a half turn a second");
+        assert!(!r.book.moving() && r.book.chunk().is_none());
+        assert_eq!(r.book.split(), 4);
+        for l in r.book.live() {
+            assert!(l.visible() && (l.angle - if l.leaf < 4 { PI } else { 0.0 }).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn opening_near_the_front_or_shutting_early_keeps_the_place() {
+    // Three leaves in or fewer: no riffle, it opens where it is.
+    let mut r = closed(40, 3, 60.0);
+    r.book.set_open(true);
+    assert_eq!(r.book.split(), 3);
+    r.settle(5.0);
+    assert_eq!(r.book.split(), 3);
+    // Shut while the endpapers still show: back at its place, nothing turning.
+    let mut r = closed(40, 12, 60.0);
+    r.book.set_open(true);
+    r.seconds(0.4);
+    assert_eq!(r.book.split(), 0);
+    r.book.set_open(false);
+    assert_eq!((r.book.split(), r.book.heading()), (12, 12));
+    r.settle(5.0);
+    assert!(r.book.chunk().is_none() && !r.book.moving());
+    assert_eq!(r.book.split(), 12);
+    // Opened again, it riffles there; a jump asked for meanwhile goes where it says instead.
+    r.book.set_open(true);
+    r.seconds(0.3);
+    assert!(r.book.go_to(20));
+    r.settle(5.0);
+    assert_eq!(r.book.split(), 20);
+}
+
+#[test]
 fn reopening_mid_book_shares_the_swing_between_the_boards() {
     let mut r = closed(120, 60, 60.0);
     r.book.set_open(true);
