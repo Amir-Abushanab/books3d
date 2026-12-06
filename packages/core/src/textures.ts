@@ -118,6 +118,8 @@ export class PageTextures {
     this.placed.clear();
     this.holds.fill(0);
     this.blank.clear();
+    // What the last book wanted: a page queue still drawing would otherwise go on asking a book with no pages for them.
+    this.wanted = [];
     this.gen++;
   }
 
@@ -170,7 +172,7 @@ export class PageTextures {
 
   /** The next page to draw, and the layer it goes in (free, or the one least recently wanted that isn't wanted now). */
   private next(): { n: number; layer: number } | null {
-    const n = this.wanted.find((p) => !this.placed.has(p) && !this.holds.includes(p));
+    const n = this.wanted.find((p) => !this.placed.has(p) && !this.holds.includes(p) && !this.blank.has(p));
     if (n == null) return null;
     let layer = this.holds.indexOf(0);
     if (layer < 0) {
