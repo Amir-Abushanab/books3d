@@ -247,7 +247,9 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   const covers = new CoverStore(
     {
       view,
-      height: () => canvas.height,
+      // A touch screen's covers are drawn for its CSS pixels: a phone's face-out board is as tall as a
+      // desktop's in device pixels, which would need the large store (four times the memory).
+      height: () => (matchMedia("(pointer: coarse)").matches ? css.height : canvas.height),
       busy: () => frame !== 0,
       wake,
     },

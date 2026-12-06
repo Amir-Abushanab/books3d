@@ -408,7 +408,7 @@ function levelCount(height: number): number {
 
 export interface CoverHost {
   readonly view: BookView;
-  /** The canvas's height in device pixels, when the store is made. */
+  /** The height the covers are drawn for (the canvas's, in device pixels; on a touch screen, in CSS pixels), when the store is made. */
   height(): number;
   /** Whether frames are running, and asking for one. */
   busy(): boolean;
@@ -450,7 +450,9 @@ export class CoverStore {
   private holds: number[] = [];
   private running = false;
   private destroyed = false;
+  /** The canvases books are painted on, and the slots' (made as drawing starts, let go when it is done). */
   private scratch: Painted | null = null;
+  private slotCanvases = new Map<number, CanvasRenderingContext2D>();
 
   constructor(
     private readonly host: CoverHost,
@@ -469,6 +471,7 @@ export class CoverStore {
     this.layers = art + Math.ceil(art / 4);
     this.holds = Array.from({ length: this.hiCount }, () => -1);
     this.scratch = null;
+    this.slotCanvases.clear();
     this.host.view.make_store(true, 1.5 * this.H, this.H, this.layers, levelCount(this.H));
     this.books.forEach((_, i) => this.map(i));
     this.plan();
@@ -578,6 +581,9 @@ export class CoverStore {
         // A cover that failed keeps the board's colour (and isn't tried again until it changes).
         if (ok) this.map(i);
       }
+      // Everything is drawn: the canvases (16 MB at the large store) go until something changes.
+      this.scratch = null;
+      this.slotCanvases.clear();
     } finally {
       this.running = false;
     }
@@ -593,7 +599,7 @@ export class CoverStore {
     const layout = coverLayout(H, this.host.view.spine_aspect(i), b.look);
     await paint(p, b.content.cover ?? null, b.content, layout, b.look);
     if (whole) {
-      this.write(b.layer, 0, W, H, p, (g, src, k) => g.drawImage(src, 0, 0, W * k, H * k));
+      this.write(b.layer, 0, W, H, p, null);
       return true;
     }
     // The slot: the spine as it is, the front board, the back board and the swatch at a third.
@@ -616,7 +622,8 @@ export class CoverStore {
 
   /**
    * Writes a region `w` × `h` at x `x` of art layer `layer` (and its masks at half size into the
-   * mask layer's quarter for it), drawn by `place` from the painted canvases at scale `k`.
+   * mask layer's quarter for it), drawn by `place` from the painted canvases at scale `k` (or, for
+   * a whole layer, read from them as they are).
    */
   private write(
     layer: number,
@@ -624,25 +631,28 @@ export class CoverStore {
     w: number,
     h: number,
     p: Painted,
-    place: (g: CanvasRenderingContext2D, src: HTMLCanvasElement, k: number) => void,
+    place: ((g: CanvasRenderingContext2D, src: HTMLCanvasElement, k: number) => void) | null,
   ): void {
     const view = this.host.view;
     const levels = levelCount(this.H);
-    const region = (src: HTMLCanvasElement, k: number) => {
-      const g = canvas(w * k, h * k);
-      place(g, src, k);
+    const region = (src: CanvasRenderingContext2D, k: number) => {
+      if (!place) return src.getImageData(0, 0, w * k, h * k).data;
+      let g = this.slotCanvases.get(k);
+      if (!g) this.slotCanvases.set(k, (g = canvas(w * k, h * k)));
+      g.clearRect(0, 0, w * k, h * k);
+      place(g, src.canvas, k);
       return g.getImageData(0, 0, w * k, h * k).data;
     };
     // The art, its alpha the foil.
-    const art = region(p.art.canvas, 1);
-    const foil = region(p.foil.canvas, 1);
+    const art = region(p.art, 1);
+    const foil = region(p.foil, 1);
     for (let o = 0; o < art.length; o += 4) art[o + 3] = foil[o];
     const artLevels = [art];
     for (let l = 1; l < levels; l++) artLevels.push(halve(artLevels[l - 1], w >> (l - 1), h >> (l - 1)));
     artLevels.forEach((d, l) => view.upload_pixels(true, layer, l, x >> l, 0, w >> l, h >> l, new Uint8Array(d.buffer)));
     // The masks at half size: red the gloss, green the emboss (foil pressed in a little).
-    const gloss = region(p.gloss.canvas, 0.5);
-    const emboss = region(p.emboss.canvas, 0.5);
+    const gloss = region(p.gloss, 0.5);
+    const emboss = region(p.emboss, 0.5);
     const f = artLevels[1];
     for (let o = 0; o < gloss.length; o += 4) {
       gloss[o + 1] = emboss[o] - 0.3 * f[o + 3];

@@ -613,11 +613,9 @@ impl Renderer {
     /// with `cover`, a new cover store (title masks). What the old one held is gone.
     pub(crate) fn make_store(&mut self, device: &wgpu::Device, cover: bool, width: u32, height: u32, layers: u32, levels: u32) {
         let store = Store::new(device, width, height, layers, levels, if cover { COVER_FORMAT } else { PAGE_FORMAT });
-        if cover {
-            self.covers = store;
-        } else {
-            self.pages = store;
-        }
+        // On the web wgpu leaves a dropped texture to the browser's garbage collector, which keeps it
+        // (Chromium held 6.4 GB of dropped 268 MB textures in a test): the old store is freed now.
+        std::mem::replace(if cover { &mut self.covers } else { &mut self.pages }, store).texture.destroy();
         self.rebind(device);
     }
 
@@ -637,6 +635,12 @@ impl Renderer {
 
     fn targets(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         if self.targets.as_ref().is_none_or(|t| t.size != (width, height)) {
+            // The old targets are freed now (as an old store is), not when the browser collects them:
+            // a window dragged to a new size would otherwise hold every size's targets meanwhile.
+            if let Some(t) = &self.targets {
+                t.colour.texture().destroy();
+                t.depth.texture().destroy();
+            }
             let make = |format, label| {
                 device
                     .create_texture(&wgpu::TextureDescriptor {

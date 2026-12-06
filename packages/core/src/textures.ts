@@ -5,7 +5,8 @@
  * jump is heading), least recently wanted out first. Pages are drawn one at a time, the decode off
  * the main thread and the drawing and copying in the gaps after two frames (the page itself in one,
  * its smaller levels and the copies in the next), so turning never waits on them; until a page is
- * up it is blank paper, never the page that layer held before.
+ * up it is blank paper, never the page that layer held before. The store is made when the book in
+ * hand first opens (shut, it shows none of its pages) and freed when another book is taken.
  *
  * The copy: the browser copies each level's canvas into the texture, GPU to GPU where it can
  * (Chromium's WebGPU: a tenth of a millisecond). Where that copy instead waits on the GPU (WebGL 2
@@ -104,6 +105,8 @@ export class PageTextures {
   setBook(book: number, content: Content, ink: string): void {
     if (book === this.book && content === this.content && ink === this.ink) return;
     this.forget();
+    // Another book in hand (only ever shut): the store goes until it opens.
+    if (book !== this.book) this.release();
     this.book = book;
     this.content = content;
     this.ink = ink;
@@ -122,6 +125,15 @@ export class PageTextures {
     this.gen++;
   }
 
+  /** Frees the store and its level canvases (the engine unmaps every page). */
+  private release(): void {
+    if (!this.size.width) return;
+    this.host.view.make_store(false, 1, 1, 2, 1);
+    this.size = { width: 0, height: 0 };
+    this.levels = [];
+    this.gen++;
+  }
+
   /** A page image's size for the canvas now: half as wide again as the open book's page on screen, in device pixels. */
   private wantedWidth(): number {
     const { width, height } = this.host.canvas;
@@ -129,7 +141,7 @@ export class PageTextures {
     return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.ceil(px / 64) * 64));
   }
 
-  /** Makes the store the first time pages are wanted, and again, larger, when the canvas has grown a lot. */
+  /** Makes the store the first time pages are wanted (the book opens), and again, larger, when the canvas has grown a lot. */
   private ensureStore(): void {
     const width = this.wantedWidth();
     if (this.size.width && width <= this.size.width * 1.3) return;
@@ -146,6 +158,9 @@ export class PageTextures {
   update(): void {
     const pages = this.content?.pages;
     if (this.destroyed || !pages || this.book < 0) return;
+    // A shut book shows none of its pages (the endpapers are drawn without them): nothing is drawn,
+    // nor the store made, until it opens.
+    if (!this.size.width && !this.host.view.is_open()) return;
     this.ensureStore();
     const view = this.host.view;
     const split = view.opened();
