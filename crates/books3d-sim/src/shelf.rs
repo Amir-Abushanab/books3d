@@ -42,6 +42,12 @@ const QUEUE: i32 = 3;
 /// single book's, eased at 4/s.
 const TILT: [f32; 2] = [0.16 * 0.25, -0.1 * 0.25];
 const TILT_RATE: f32 = 4.0;
+/// Opening, the selected book first comes forward out of the row (z −43.75 to −39.5) over 0.65 s,
+/// eased in and out; shut, it stays forward 1.88 s before it steps back (a book that never got as far
+/// as opening, or that is no longer selected, steps back at once).
+const LEAD: f32 = 4.25;
+const LEAD_S: f32 = 0.65;
+const LEAD_HOLD_S: f32 = 1.88;
 
 /// What the `k`-th book of one wheel gesture costs, in pixels, at ladder level `level`: 115 px at
 /// first, rising to 1200 px a book by the second, then easing to 600.
@@ -72,6 +78,15 @@ pub fn hint_offset(ms: f64) -> f32 {
         let u = (t - 0.32) / 0.68;
         let e = if u < 0.5 { 4.0 * u * u * u } else { 1.0 - (-2.0 * u + 2.0).powi(3) / 2.0 };
         HINT_REACH * (1.0 - e)
+    }
+}
+
+/// Quadratic in, then out.
+fn ease_in_out_quad(t: f32) -> f32 {
+    if t < 0.5 {
+        2.0 * t * t
+    } else {
+        1.0 - 2.0 * (1.0 - t) * (1.0 - t)
     }
 }
 
@@ -149,6 +164,14 @@ pub struct Row {
     tail_at: f64,
     hint_at: Option<f64>,
     hint_dir: i32,
+    /// While the selected book is open its ends don't hold the row: the book stands in the middle of
+    /// the view. And whether the row is easing there (or back) with no spring.
+    free: bool,
+    recentre: bool,
+    /// How far each book has come forward to open (a linear clock, 0 … 1), and the time since the
+    /// selected one shut (s).
+    leads: Vec<f32>,
+    shut: f32,
     /// The view at the row's plane: half its width and its middle (world), and CSS pixels a world unit.
     half: f32,
     centre: f32,
@@ -192,6 +215,10 @@ impl Row {
             tail_at: f64::NEG_INFINITY,
             hint_at: None,
             hint_dir: 1,
+            free: false,
+            recentre: false,
+            leads: vec![0.0; count],
+            shut: 0.0,
             half: 0.0,
             centre: 0.0,
             px: 1.0,
@@ -254,7 +281,7 @@ impl Row {
         }
         let to = self.selected;
         let m = self.centre - self.slot_x[to] + pull;
-        if self.half <= 0.0 {
+        if self.half <= 0.0 || self.free {
             return (m, false);
         }
         let part = 0.5 * (FACE_WIDTH - self.widths[to]).max(0.0);
@@ -327,6 +354,22 @@ impl Row {
         self.queue = 0;
         self.start_glide();
         true
+    }
+
+    /// The selected book opening (`true`) or shut: the row eases (0.26 s, no spring) to put it in the
+    /// middle of the view, or back to where its ends hold it.
+    pub fn free(&mut self, on: bool) {
+        if self.free != on {
+            self.free = on;
+            self.recentre = true;
+            self.glide = None;
+            self.shut = if self.lead() < 1.0 { LEAD_HOLD_S } else { 0.0 };
+        }
+    }
+
+    /// How far the selected book has come forward to open (1: it has, and its boards may swing).
+    pub fn lead(&self) -> f32 {
+        self.leads.get(self.selected).copied().unwrap_or(1.0)
     }
 
     /// The pointer over book `i` (or none): a spine other than the selected one comes forward.
@@ -534,6 +577,7 @@ impl Row {
     /// to 0.6 s more for the distance as a share of the row's length on screen, sooner if it is already
     /// heading there fast.
     fn start_glide(&mut self) {
+        self.recentre = false;
         let target = self.target().0;
         let e0 = self.offset - target;
         if e0.abs() * self.px <= 0.5 {
@@ -602,7 +646,7 @@ impl Row {
                 self.vel = g.e0 * d0 + g.m0 * d1;
                 self.glide = (s < 1.0).then_some(g);
             }
-        } else if held {
+        } else if held && !self.recentre {
             // Held by an end of the row: a spring (ω 2/0.26, damping ratio 0.62) in 1/120 s substeps.
             let omega = 2.0 / 0.26;
             let n = (dt * 120.0).ceil().max(1.0);
@@ -618,8 +662,19 @@ impl Row {
         if self.glide.is_none() && (self.offset - target).abs() < 1e-3 && self.vel.abs() < 1e-3 {
             self.offset = target;
             self.vel = 0.0;
+            self.recentre = false;
         }
         let turning = self.turn(dt, pull, target, handled);
+        // The book opening comes forward; a shut one steps back.
+        self.shut += dt;
+        let mut leading = false;
+        for (i, l) in self.leads.iter_mut().enumerate() {
+            let up = self.free && i == self.selected;
+            if up || i != self.selected || self.shut >= LEAD_HOLD_S {
+                *l = clamp01(*l + if up { dt } else { -dt } / LEAD_S);
+            }
+            leading |= *l > 0.0 && !up || *l < 1.0 && up;
+        }
         // A hovered spine comes forward; the books tilt after the mouse.
         let k = 1.0 - (-POP_RATE * dt).exp();
         let mut popping = false;
@@ -649,6 +704,7 @@ impl Row {
             || self.queue != 0
             || self.offset != target
             || turning
+            || leading
             || popping
             || tilting
     }
@@ -704,7 +760,11 @@ impl Row {
             let shift = before - (total - before - own);
             before += own;
             let y = self.yaws[i];
-            out.push(Shelved { x: self.slot_x[i] + shift + self.offset, z: ROW_Z + FACE_Z * y - BACK_Z * (1.0 - y) + POP * self.pops[i], turn: y.powf(1.6) });
+            out.push(Shelved {
+                x: self.slot_x[i] + shift + self.offset,
+                z: ROW_Z + FACE_Z * y - BACK_Z * (1.0 - y) + POP * self.pops[i] + LEAD * ease_in_out_quad(self.leads[i]),
+                turn: y.powf(1.6),
+            });
         }
     }
 }

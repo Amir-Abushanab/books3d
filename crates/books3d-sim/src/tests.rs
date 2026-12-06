@@ -1683,3 +1683,170 @@ fn the_book_turns_with_the_leaf_in_flight_and_the_resting_pages_stay_put() {
         }
     }
 }
+
+/// A shelf with its book in hand, stepped as the stage steps them: the row (its ends let go while the
+/// book is open) and then the book, whose boards wait for it to come forward out of the row.
+struct ShelfRun {
+    row: Row,
+    book: Book,
+    now: f64,
+    hz: f32,
+}
+
+impl ShelfRun {
+    fn new(sel: usize, hz: f32) -> Self {
+        let mut book = closed(40, 0, hz).book;
+        book.set_open(false);
+        Self { row: shelf(21, sel), book, now: 1000.0, hz }
+    }
+
+    fn frame(&mut self) {
+        let dt = 1.0 / self.hz;
+        self.now += f64::from(1000.0 * dt);
+        self.row.free(self.book.is_open());
+        self.row.update(dt, self.now);
+        self.book.hold_open(self.row.lead() < 1.0);
+        self.book.step(dt, self.now);
+    }
+
+    /// The book in hand as the stage places it: from its place in the row (x, z) to the open book's
+    /// (the view's middle, z −25.75) by the boards' swing.
+    fn pose(&self) -> (f32, f32) {
+        let b = placed(&self.row)[self.row.selected];
+        let t = self.book.cover_progress();
+        (b.x + (0.11 - b.x) * t, b.z + (-25.75 - b.z) * t)
+    }
+}
+
+#[test]
+fn opening_from_the_shelf_comes_forward_then_opens_and_closing_steps_back_without_a_jump() {
+    for hz in [30.0f32, 60.0, 144.0] {
+        for sel in [10, 0, 20] {
+            let mut r = ShelfRun::new(sel, hz);
+            for _ in 0..(hz as usize) {
+                r.frame();
+            }
+            let face = placed(&r.row)[sel];
+            let off_centre = (face.x - 0.11).abs();
+            assert_eq!(face.z, ROW_Z + 8.0);
+            let ms = 1000.0 / hz;
+            let tol = 2.0 * ms;
+            r.book.set_open(true);
+            let (mut t, mut prev) = (0.0f32, r.pose());
+            let (mut lead_done, mut cover_from, mut cover_done, mut page_done) = (None, None, None, None);
+            while page_done.is_none() && t < 4000.0 {
+                r.frame();
+                t += ms;
+                let p = r.pose();
+                // No jump: never faster than the swing (18 units over 980 ms, t²) plus the lead-in
+                // (4.25 over 650 ms, eased in and out) and the row easing across.
+                let (vx, vz) = ((p.0 - prev.0).abs() / (ms / 1000.0), (p.1 - prev.1).abs() / (ms / 1000.0));
+                assert!(vz < 2.0 * 18.0 / 0.98 + 2.0 * 4.25 / 0.65 + 1.0, "{hz} Hz, book {sel}: z {vz}/s at {t} ms");
+                assert!(vx < 3.0 * off_centre.max(1.0) / 0.26, "{hz} Hz, book {sel}: x {vx}/s at {t} ms");
+                prev = p;
+                if lead_done.is_none() && r.row.lead() >= 1.0 {
+                    lead_done = Some(t);
+                }
+                if cover_from.is_none() && r.book.cover_progress() > 0.0 {
+                    cover_from = Some(t);
+                    // By the time the boards swing the row has put the book in the middle of the view.
+                    let x = placed(&r.row)[sel].x;
+                    assert!((x - 0.11).abs() <= 0.06 * off_centre + 1e-3, "{hz} Hz, book {sel}: at {x} as it opens");
+                    assert!((placed(&r.row)[sel].z - (ROW_Z + 8.0 + 4.25)).abs() < 1e-4);
+                }
+                if cover_done.is_none() && r.book.cover_progress() >= 1.0 {
+                    cover_done = Some(t);
+                }
+                if page_done.is_none() && r.book.page_progress() >= 1.0 {
+                    page_done = Some(t);
+                }
+            }
+            // 650 ms forward, then the boards (980 ms) and the pages (900 ms from halfway).
+            let (lead_done, cover_from, cover_done, page_done) = (lead_done.unwrap(), cover_from.unwrap(), cover_done.unwrap(), page_done.unwrap());
+            assert!((lead_done - 650.0).abs() <= tol, "{hz} Hz: forward at {lead_done}");
+            assert!(cover_from >= lead_done && cover_from - lead_done <= tol, "{hz} Hz: boards from {cover_from}");
+            assert!((cover_done - lead_done - 980.0).abs() <= tol, "{hz} Hz: boards done at {cover_done}");
+            assert!((page_done - lead_done - 980.0 * 0.5f32.sqrt() - 900.0).abs() <= 2.0 * tol, "{hz} Hz: pages done at {page_done}");
+            for _ in 0..(hz as usize) {
+                r.frame();
+            }
+            assert!((r.pose().0 - 0.11).abs() < 1e-3);
+            // Closing: the boards shut and the book is back in the row (still forward) in about half a
+            // second, holds there 1.88 s from the close, then steps back over 650 ms; the row's ends
+            // hold it again.
+            r.book.set_open(false);
+            let (mut t, mut prev) = (0.0f32, r.pose());
+            let (mut shut, mut back_from, mut back) = (None, None, None);
+            while back.is_none() && t < 5000.0 {
+                r.frame();
+                t += ms;
+                let p = r.pose();
+                let (vx, vz) = ((p.0 - prev.0).abs() / (ms / 1000.0), (p.1 - prev.1).abs() / (ms / 1000.0));
+                assert!(vz < 3.0 * 18.0 / 0.98 + 1.0, "{hz} Hz, book {sel}: closing z {vz}/s at {t} ms");
+                assert!(vx < 3.0 * off_centre.max(1.0) / 0.26 + 3.0 * 0.11f32.max(off_centre) / 0.98, "{hz} Hz, book {sel}: closing x {vx}/s at {t} ms");
+                prev = p;
+                if shut.is_none() && r.book.cover_progress() < 0.05 {
+                    shut = Some(t);
+                }
+                if back_from.is_none() && r.row.lead() < 1.0 {
+                    back_from = Some(t);
+                }
+                if back.is_none() && r.row.lead() <= 0.0 {
+                    back = Some(t);
+                }
+            }
+            let (shut, back_from, back) = (shut.unwrap(), back_from.unwrap(), back.unwrap());
+            assert!(shut < 650.0, "{hz} Hz: shut by {shut}");
+            assert!((back_from - 1880.0).abs() <= tol, "{hz} Hz: steps back from {back_from}");
+            assert!((back - 1880.0 - 650.0).abs() <= tol, "{hz} Hz: back at {back}");
+            for _ in 0..(hz as usize) {
+                r.frame();
+            }
+            let p = placed(&r.row)[sel];
+            assert!((p.x - face.x).abs() < 1e-3 && p.z == face.z, "{hz} Hz, book {sel}: back at {p:?}, from {face:?}");
+        }
+    }
+}
+
+#[test]
+fn a_book_shut_before_its_boards_swing_or_put_back_steps_back_at_once() {
+    let mut r = ShelfRun::new(10, 60.0);
+    r.frame();
+    r.book.set_open(true);
+    for _ in 0..20 {
+        r.frame();
+    }
+    let part = r.row.lead();
+    assert!(part > 0.0 && part < 1.0 && r.book.cover_progress() == 0.0);
+    r.book.set_open(false);
+    r.frame();
+    assert!(r.row.lead() < part);
+    for _ in 0..60 {
+        r.frame();
+    }
+    assert_eq!(r.row.lead(), 0.0);
+    // Opened and shut, then the next book picked while it waits: it steps back from then.
+    r.book.set_open(true);
+    for _ in 0..240 {
+        r.frame();
+    }
+    r.book.set_open(false);
+    for _ in 0..60 {
+        r.frame();
+    }
+    assert_eq!(r.row.lead(), 1.0);
+    let z0 = placed(&r.row)[10].z;
+    r.row.select(11, r.now);
+    let mut prev = z0;
+    for _ in 0..60 {
+        r.frame();
+        let z = placed(&r.row)[10].z;
+        // It turns spine-out as it goes (10 units back at a 0.2 s time constant) and steps back with it.
+        assert!(z <= prev + 1e-4 && prev - z < 10.0 / 0.2 / 60.0 + 2.0 * 4.25 / 0.65 / 60.0, "{prev} → {z}");
+        prev = z;
+    }
+    for _ in 0..120 {
+        r.frame();
+    }
+    assert_eq!(placed(&r.row)[10].z, ROW_Z - 2.0);
+}

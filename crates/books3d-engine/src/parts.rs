@@ -81,8 +81,11 @@ pub(crate) trait Shelf {
     fn hover(&mut self, i: Option<usize>);
     fn pointer(&mut self, x: f32, y: f32);
     fn tilt(&self) -> (f32, f32);
-    fn update(&mut self, dt: f32, now: f64) -> bool;
+    /// One frame; `free` while the selected book is open (the row's ends don't hold it).
+    fn update(&mut self, dt: f32, now: f64, free: bool) -> bool;
     fn layout(&self, out: &mut Vec<Shelved>);
+    /// How far the selected book has come forward to open (1: its boards may swing).
+    fn lead(&self) -> f32;
 }
 
 impl Shelf for Row {
@@ -125,11 +128,15 @@ impl Shelf for Row {
     fn tilt(&self) -> (f32, f32) {
         Row::tilt(self)
     }
-    fn update(&mut self, dt: f32, now: f64) -> bool {
+    fn update(&mut self, dt: f32, now: f64, free: bool) -> bool {
+        self.free(free);
         Row::update(self, dt, now)
     }
     fn layout(&self, out: &mut Vec<Shelved>) {
         Row::layout(self, out);
+    }
+    fn lead(&self) -> f32 {
+        Row::lead(self)
     }
 }
 

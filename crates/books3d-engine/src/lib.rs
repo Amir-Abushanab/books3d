@@ -761,7 +761,7 @@ impl Stage {
         };
         let near = Vec3::new(0.0, CENTRE_Y, BOOK_Z + CLOSED_NEAR);
         let open = Pose { pos: OPEN_POS, rot: Quat::from_rotation_x(-self.lean), scale: MODEL_SCALE * OPEN_ZOOM };
-        let t_active = books3d_sim::smoothstep(0.0, 0.7, self.book().cover_progress());
+        let t_active = self.book().cover_progress();
         let (active, spin) = (self.active, self.spin.as_ref().map_or((0.0, 0.0), |h| h.turn()));
         let tilt = match &self.row {
             Some(row) => {
@@ -1200,10 +1200,14 @@ impl Stage {
         self.time = t;
         let now = t * 1000.0;
         let mut moving = false;
+        let open = self.book().is_open();
         if let Some(row) = &mut self.row {
-            moving |= row.update(dt, now);
+            moving |= row.update(dt, now, open);
         }
         self.sync_selection();
+        // On a shelf the boards wait for the book to come forward out of the row.
+        let lead = self.row.as_ref().map_or(1.0, |r| r.lead());
+        self.book_mut().hold_open(lead < 1.0);
         // A closed book on its own turns in the hand and its boards flap; opening, it lets go. On the
         // shelf it stays in the row.
         let shelf = self.row.is_some();

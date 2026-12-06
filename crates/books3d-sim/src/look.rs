@@ -64,12 +64,14 @@ pub struct Look {
     opening: bool,
     cover_tween: Option<Tween>,
     page_tween: Option<Tween>,
+    /// While set, an opening book's boards wait (a shelf's book coming forward out of the row first).
+    pub hold: bool,
 }
 
 impl Look {
     pub fn new(open: bool) -> Self {
         let v = if open { 1.0 } else { 0.0 };
-        Self { cover: v, page: v, opening: open, cover_tween: None, page_tween: None }
+        Self { cover: v, page: v, opening: open, cover_tween: None, page_tween: None, hold: false }
     }
 
     /// Whether the book is opening or open (rather than closing or closed).
@@ -81,8 +83,9 @@ impl Look {
         if self.opening && (self.cover_tween.is_some() || self.cover >= 1.0) {
             return;
         }
+        // The boards start swinging from the next step (unless held).
         self.opening = true;
-        self.cover_tween = (self.cover < 1.0).then(|| Tween::new(self.cover, 1.0, COVER_MS, ease_in_quad));
+        self.cover_tween = None;
         self.page_tween = None;
     }
 
@@ -107,6 +110,9 @@ impl Look {
 
     /// Advances the clocks by `ms` of wall time.
     pub fn step(&mut self, ms: f32) {
+        if self.opening && self.cover_tween.is_none() && self.cover < 1.0 && !self.hold {
+            self.cover_tween = Some(Tween::new(self.cover, 1.0, COVER_MS, ease_in_quad));
+        }
         let ms = if self.opening { ms } else { ms.min(CLOSING_STEP_MS) };
         if let Some(t) = &mut self.cover_tween {
             t.ms += ms;

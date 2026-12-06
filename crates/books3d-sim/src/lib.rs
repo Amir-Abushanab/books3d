@@ -330,6 +330,11 @@ impl Book {
         self.look.cover
     }
 
+    /// While set, an opening book's boards wait to swing (on a shelf, until it has come forward).
+    pub fn hold_open(&mut self, hold: bool) {
+        self.look.hold = hold;
+    }
+
     pub fn page_progress(&self) -> f32 {
         self.open
     }
