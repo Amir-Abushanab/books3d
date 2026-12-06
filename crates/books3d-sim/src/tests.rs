@@ -1945,3 +1945,23 @@ fn a_book_shut_before_its_boards_swing_or_put_back_steps_back_at_once() {
     }
     assert_eq!(placed(&r.row)[10].z, ROW_Z - 2.0);
 }
+
+#[test]
+fn a_wheel_landing_exactly_on_a_step_back_takes_it_once_and_returns() {
+    // Whole-pixel wheel deltas often sum to exactly a step's cost; going left, that left the row
+    // giving the book back and taking it again forever.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut left = shelf(21, 10);
+        left.wheel(-115.0, 1000.0);
+        let mut right = shelf(21, 10);
+        right.wheel(115.0, 1000.0);
+        // Back the other way after landing exactly: the book goes back.
+        let mut back = shelf(21, 10);
+        back.wheel(-115.0, 1000.0);
+        back.wheel(120.0, 1016.0);
+        tx.send((left.selected, right.selected, back.selected)).ok();
+    });
+    let got = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the wheel loop never ends");
+    assert_eq!(got, (9, 11, 10));
+}

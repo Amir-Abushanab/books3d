@@ -421,7 +421,9 @@ impl Row {
         w.acc += dx;
         loop {
             let dir = if w.acc >= 0.0 { 1 } else { -1 };
-            if w.taken != 0 && dir != w.taken.signum() {
+            // Only travel the other way gives a book back: landing exactly on a book going left leaves
+            // nothing over (0, which reads as rightward), and giving it back there took it again forever.
+            if w.taken != 0 && w.acc * (w.taken as f32) < 0.0 {
                 // Back the other way: the last book goes back.
                 let back = w.taken.signum();
                 if self.take(-back, now) {
