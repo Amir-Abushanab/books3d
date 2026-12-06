@@ -15,7 +15,9 @@
  * neighbours a whole layer (the atlas as drawn). The art's alpha holds the foil; the gloss and the
  * emboss go at half size into mask layers after the art (four art layers to one). Everything is drawn
  * on 2D canvases and written as pixels (the alpha is data, which a canvas copy would premultiply),
- * one book at a time in the gaps between frames, the book in hand first.
+ * one book at a time in the gaps between frames, the book in hand first, then the books on screen
+ * outward from it; the books out of view wait for idle time with no frames running, so a shelf's
+ * load (and its opening nudge) isn't spent on covers nobody sees yet.
  */
 
 import type { BookView } from "../wasm/pkg/books3d_web.js";
@@ -410,10 +412,26 @@ export interface CoverHost {
   readonly view: BookView;
   /** The height the covers are drawn for (the canvas's, in device pixels; on a touch screen, in CSS pixels), when the store is made. */
   height(): number;
+  /** The canvas's width over its height (CSS pixels). */
+  aspect(): number;
   /** Whether frames are running, and asking for one. */
   busy(): boolean;
   wake(): void;
 }
+
+/**
+ * The shelf's geometry in units of a book's height (the engine's: its books stand 20.1 world units
+ * tall, the row's plane sees 33.5 tall, the face-out book takes 15.13 across, spines stand 0.94 apart):
+ * the view's half width per unit of aspect, the face-out book's half width, and the gap.
+ */
+const VIEW_HALF = 0.833;
+const FACE_HALF = 0.376;
+const GAP = 0.047;
+/** Books beyond those on screen either side whose covers are drawn with them (a nudge, a glide). */
+const MARGIN = 2;
+
+/** Asks for `f` in idle time (Safari has no requestIdleCallback: a tenth of a second later). */
+const later = (f: () => void) => (typeof requestIdleCallback === "function" ? requestIdleCallback(f) : setTimeout(f, 100));
 
 /** Resolves just after the next frame while frames run (in the idle time where the browser says), else at once. */
 function afterFrame(busy: boolean): Promise<void> {
@@ -449,6 +467,8 @@ export class CoverStore {
   /** Which book each whole layer holds (−1: none). */
   private holds: number[] = [];
   private running = false;
+  /** Ends a wait for idle time. */
+  private interrupt: (() => void) | null = null;
   private destroyed = false;
   /** The canvases books are painted on, and the slots' (made as drawing starts, let go when it is done). */
   private scratch: Painted | null = null;
@@ -515,6 +535,23 @@ export class CoverStore {
     this.host.wake();
   }
 
+  /** Resolves in idle time while no frames run, or when `plan` has something new (`interrupt`). */
+  private idle(): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        this.interrupt = null;
+        resolve();
+      };
+      this.interrupt = done;
+      const go = () => {
+        if (this.interrupt !== done) return;
+        if (this.host.busy()) later(go);
+        else done();
+      };
+      later(go);
+    });
+  }
+
   /** Hands whole layers to the book in hand and its neighbours, and starts drawing what is missing. */
   private plan(): void {
     const n = this.books.length;
@@ -538,21 +575,45 @@ export class CoverStore {
       b.layer = free;
       b.layerDone = false;
     }
+    // A drawing waiting for idle time looks again at what is next.
+    this.interrupt?.();
     void this.run();
   }
 
-  /** The next drawing: the book in hand's layer, its neighbours', then slots outward from it. */
-  private next(): { i: number; whole: boolean } | null {
+  /**
+   * The books a shelf shows around the book in hand, and `MARGIN` more either side: from the spines'
+   * widths (`spine_aspect`) out to the view's edges, and further on one side where the row's other
+   * end is in view (its ends stay on screen, so the row stands off centre there).
+   */
+  private onScreen(): [number, number] {
+    const n = this.books.length;
+    const half = VIEW_HALF * this.host.aspect();
+    const span = (dir: 1 | -1, reach: number): [number, number] => {
+      let edge = FACE_HALF;
+      let i = this.focus + dir;
+      for (; i >= 0 && i < n && edge + GAP < reach; i += dir) edge += GAP + this.host.view.spine_aspect(i);
+      return [i - dir, edge];
+    };
+    const [, left] = span(-1, Infinity);
+    const [, right] = span(1, Infinity);
+    const lo = span(-1, half + Math.max(0, half - right))[0];
+    const hi = span(1, half + Math.max(0, half - left))[0];
+    return [lo - MARGIN, hi + MARGIN];
+  }
+
+  /** The next drawing: the book in hand's layer, its neighbours', then slots outward from it (those off screen marked `far`). */
+  private next(): { i: number; whole: boolean; far?: boolean } | null {
     const n = this.books.length;
     for (const i of [this.focus, this.focus + 1, this.focus - 1]) {
       const b = this.books[i];
       if (b && b.layer >= 0 && !b.layerDone) return { i, whole: true };
     }
     if (!this.shelf) return null;
+    const [lo, hi] = this.onScreen();
     for (let d = 0; d < n; d++) {
       for (const i of [this.focus + d, this.focus - d]) {
         const b = this.books[i];
-        if (b && !b.slotDone) return { i, whole: false };
+        if (b && !b.slotDone) return { i, whole: false, far: i < lo || i > hi };
       }
     }
     return null;
@@ -563,6 +624,15 @@ export class CoverStore {
     this.running = true;
     try {
       for (let job = this.next(); job && !this.destroyed; job = this.next()) {
+        // A cover out of view waits for idle time with no frames running (or for one nearer to be
+        // wanted), then whatever is next goes.
+        if (job.far) {
+          await this.idle();
+          if (this.destroyed) return;
+          job = this.next();
+          if (!job) break;
+          if (job.far && this.host.busy()) continue;
+        }
         const { i, whole } = job;
         const b = this.books[i];
         const gen = b.gen;

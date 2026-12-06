@@ -254,6 +254,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       // A touch screen's covers are drawn for its CSS pixels: a phone's face-out board is as tall as a
       // desktop's in device pixels, which would need the large store (four times the memory).
       height: () => (matchMedia("(pointer: coarse)").matches ? css.height : canvas.height),
+      aspect: () => css.width / css.height,
       busy: () => frame !== 0,
       wake,
     },
