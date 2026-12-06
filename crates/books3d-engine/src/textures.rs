@@ -149,8 +149,8 @@ fn tile_noise(x: f32, y: f32, (px, py): (i32, i32), seed: i32) -> f32 {
     top + ((c + (d - c) * u) - top) * v
 }
 
-/// A tileable paper grain (height, 0…1): soft cockling, a finer tooth, and short fibres in every
-/// direction.
+/// A tileable paper grain (height, 0…1): soft cockling and a finer tooth, smooth as a wove sheet
+/// (raised fibres drew worm-like ridges all over a page in a raking light).
 pub(crate) fn paper_bump() -> Image {
     let n = 512u32;
     let mut px = vec![0u8; (n * n) as usize];
@@ -164,11 +164,6 @@ pub(crate) fn paper_bump() -> Image {
                 total += amp;
             }
             h /= total;
-            // Fibres: thin ridges where a mid-frequency noise crosses one half, in two warped fields.
-            let f1 = tile_noise(u * 40.0 + 3.0 * h, v * 40.0, (40, 40), 21);
-            let f2 = tile_noise(u * 40.0, v * 40.0 + 3.0 * h, (40, 40), 23);
-            let ridge = |f: f32| (1.0 - (f - 0.5).abs() * 8.0).max(0.0).powi(2);
-            h += 0.05 * (ridge(f1) + ridge(f2));
             px[(y * n + x) as usize] = (h.clamp(0.0, 1.0) * 255.0).round() as u8;
         }
     }
