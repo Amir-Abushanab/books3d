@@ -806,7 +806,8 @@ fn fs_edge(in: MeshOut) -> @location(0) vec4<f32> {
 // a whole layer of the cover store (`content.w`), or a slot a quarter of a layer across
 // (`content.x`: layer × 4 + slot) holding the spine as it is and the boards and swatch at a third.
 // Each art layer's masks (red: gloss, green: the emboss's height, 0.5 flat) fill a quarter of a layer
-// at half the size, four art layers to a mask layer from `mat[4].w` on.
+// at half the size, four art layers to a mask layer from `mat[4].w` on, and after the first two such
+// groups to one, the second's in blue and alpha.
 
 // The board's length (the uv's reach across) over a page's width, and its square over a page's height.
 const BOARD_U: f32 = 1.02326;
@@ -894,15 +895,22 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
         let t = textureSampleGrad(cover_tex, linear_sampler, c.xy, i32(c.z + 0.5), gx, gy);
         albedo = t.rgb;
         foil = t.a;
-        let q = c.z - 4.0 * floor(c.z / 4.0);
+        // Four art layers' masks to a group, in the quarters of a mask layer: the first group (with the
+        // whole layers) alone, the rest two to a mask layer, the second in blue and alpha.
+        let g = floor(c.z / 4.0);
+        let q = c.z - 4.0 * g;
         let qy = floor(q / 2.0);
         let mu = 0.5 * (c.xy + vec2<f32>(q - 2.0 * qy, qy));
-        let ml = m4.w + floor(c.z / 4.0);
+        let ml = i32(m4.w + ceil(g / 2.0) + 0.5);
+        let second = g > 0.5 && fract(g / 2.0) < 0.25;
         let hx = gx * 0.5;
         let hy = gy * 0.5;
-        let mk = textureSampleGrad(cover_tex, linear_sampler, mu, i32(ml + 0.5), hx, hy);
-        gloss = mk.r;
-        emboss = vec3<f32>(mk.g, textureSampleGrad(cover_tex, linear_sampler, mu + hx, i32(ml + 0.5), hx, hy).g, textureSampleGrad(cover_tex, linear_sampler, mu + hy, i32(ml + 0.5), hx, hy).g);
+        let m0k = textureSampleGrad(cover_tex, linear_sampler, mu, ml, hx, hy);
+        let mk = select(m0k.xy, m0k.zw, second);
+        gloss = mk.x;
+        let e1 = textureSampleGrad(cover_tex, linear_sampler, mu + hx, ml, hx, hy);
+        let e2 = textureSampleGrad(cover_tex, linear_sampler, mu + hy, ml, hx, hy);
+        emboss = vec3<f32>(mk.y, select(e1.g, e1.a, second), select(e2.g, e2.a, second));
     }
     // Glitter: a sparse scatter of flakes over the art.
     let cell = floor(a * vec2<f32>(900.0, 600.0));

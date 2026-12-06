@@ -13,7 +13,8 @@
  * In the store, each book has a slot a quarter of a layer wide (a shelf's books: the spine as drawn,
  * the boards and swatch at a third, enough for a book seen edge-on) and the book in hand and its
  * neighbours a whole layer (the atlas as drawn). The art's alpha holds the foil; the gloss and the
- * emboss go at half size into mask layers after the art (four art layers to one). Everything is drawn
+ * emboss go at half size into mask layers after the art, four art layers to one; past the first
+ * four, two such groups share a mask layer (the second's in blue and alpha). Everything is drawn
  * on 2D canvases and written as pixels (the alpha is data, which a canvas copy would premultiply),
  * one book at a time in the gaps between frames, the book in hand first, then the books on screen
  * outward from it; the books out of view wait for idle time with no frames running, so a shelf's
@@ -334,6 +335,9 @@ export function onSpine(g: CanvasRenderingContext2D, L: CoverLayout, f: (across:
   g.restore();
 }
 
+/** Draws a region of a painted canvas into `g` at scale `k`. */
+type Place = (g: CanvasRenderingContext2D, src: HTMLCanvasElement, k: number) => void;
+
 /** One book's atlas, drawn: art and foil at full size, gloss and emboss at half. */
 interface Painted {
   art: CanvasRenderingContext2D;
@@ -473,6 +477,8 @@ export class CoverStore {
   /** The canvases books are painted on, and the slots' (made as drawing starts, let go when it is done). */
   private scratch: Painted | null = null;
   private slotCanvases = new Map<number, CanvasRenderingContext2D>();
+  /** A slot's masks kept from its drawing until the book sharing their texels is drawn. */
+  private pending = new Map<number, Uint8ClampedArray>();
 
   constructor(
     private readonly host: CoverHost,
@@ -486,12 +492,15 @@ export class CoverStore {
     const n = this.books.length;
     this.H = storeHeight(this.host.height());
     this.hiCount = this.shelf ? Math.min(3, n) : 1;
-    const art = this.hiCount + (this.shelf ? Math.ceil(n / 4) : 0);
+    const slots = this.shelf ? Math.ceil(n / 4) : 0;
+    const art = this.hiCount + slots;
     this.masks = art;
-    this.layers = art + Math.ceil(art / 4);
+    // Four art layers' masks to a group: the first alone in a mask layer, then two groups to one.
+    this.layers = art + Math.floor(Math.ceil(art / 4) / 2) + 1;
     this.holds = Array.from({ length: this.hiCount }, () => -1);
     this.scratch = null;
     this.slotCanvases.clear();
+    this.pending.clear();
     this.host.view.make_store(true, 1.5 * this.H, this.H, this.layers, levelCount(this.H));
     this.books.forEach((_, i) => this.map(i));
     this.plan();
@@ -506,6 +515,7 @@ export class CoverStore {
     b.gen++;
     b.slotDone = false;
     b.layerDone = false;
+    this.pending.delete(i);
     this.map(i);
     this.plan();
   }
@@ -666,18 +676,47 @@ export class CoverStore {
     const W = 1.5 * H;
     this.scratch ??= { art: canvas(W, H), foil: canvas(W, H), gloss: canvas(W / 2, H / 2), emboss: canvas(W / 2, H / 2) };
     const p = this.scratch;
-    const layout = coverLayout(H, this.host.view.spine_aspect(i), b.look);
-    await paint(p, b.content.cover ?? null, b.content, layout, b.look);
+    await this.paintBook(i, p);
     if (whole) {
-      this.write(b.layer, 0, W, H, p, null);
+      const r = this.regions(p, W, H, null);
+      this.writeArt(b.layer, 0, W, H, r);
+      this.writeMasks(b.layer, 0, W, H, r.masks, null);
       return true;
     }
-    // The slot: the spine as it is, the front board, the back board and the swatch at a third.
     const slot = this.slotOf(i);
-    const layer = slot >> 2;
     const sw = 0.375 * H;
+    const r = this.regions(p, sw, H, this.slotPlace(i));
+    this.writeArt(slot >> 2, (slot & 3) * sw, sw, H, r);
+    // Past the first mask group, a slot's masks share their texels with those of the book 16 on (or
+    // back), in the paired group: both go in together, the other's kept from its drawing until this
+    // one's (or, gone, painted again).
+    const g = slot >> 4;
+    const j = g ? i + (g & 1 ? 16 : -16) : -1;
+    const other = this.books[j];
+    let theirs = other ? (this.pending.get(j) ?? null) : null;
+    if (!theirs && other?.slotDone) {
+      await this.paintBook(j, p);
+      theirs = this.regions(p, sw, H, this.slotPlace(j)).masks;
+    }
+    this.writeMasks(slot >> 2, (slot & 3) * sw, sw, H, r.masks, theirs);
+    this.pending.delete(j);
+    if (other && !other.slotDone) this.pending.set(i, r.masks);
+    return true;
+  }
+
+  /** Paints book `i`'s cover into `p`'s canvases. */
+  private paintBook(i: number, p: Painted): Promise<void> {
+    const b = this.books[i];
+    return paint(p, b.content.cover ?? null, b.content, coverLayout(this.H, this.host.view.spine_aspect(i), b.look), b.look);
+  }
+
+  /** How book `i`'s slot is drawn from its painted canvases at scale `k`: the spine as it is, the front board, the back board and the swatch at a third. */
+  private slotPlace(i: number): Place {
+    const H = this.H;
+    const W = 1.5 * H;
     const third = H / 3;
-    const place = (g: CanvasRenderingContext2D, src: HTMLCanvasElement, k: number) => {
+    const layout = coverLayout(H, this.host.view.spine_aspect(i), this.books[i].look);
+    return (g, src, k) => {
       const s = src.width / W;
       const from = (r: CoverRect): [number, number, number, number] => [r.x * s, r.y * s, r.width * s, r.height * s];
       g.imageSmoothingQuality = "high";
@@ -686,25 +725,19 @@ export class CoverStore {
       g.drawImage(src, ...from(layout.back), 0.15 * H * k, third * k, (0.65 / 3) * H * k, third * k);
       g.drawImage(src, ...from(layout.swatch), 0.15 * H * k, 2 * third * k, (0.65 / 3) * H * k, third * k);
     };
-    this.write(layer, (slot & 3) * sw, sw, H, p, place);
-    return true;
   }
 
   /**
-   * Writes a region `w` × `h` at x `x` of art layer `layer` (and its masks at half size into the
-   * mask layer's quarter for it), drawn by `place` from the painted canvases at scale `k` (or, for
-   * a whole layer, read from them as they are).
+   * A region `w` × `h` of the painted canvases, drawn by `place` at scale `k` (or, for a whole layer,
+   * read as they are): the art with the foil in its alpha, and the masks at half size, gloss and the
+   * emboss (foil pressed in a little), two bytes a pixel.
    */
-  private write(
-    layer: number,
-    x: number,
+  private regions(
+    p: Painted,
     w: number,
     h: number,
-    p: Painted,
-    place: ((g: CanvasRenderingContext2D, src: HTMLCanvasElement, k: number) => void) | null,
-  ): void {
-    const view = this.host.view;
-    const levels = levelCount(this.H);
+    place: Place | null,
+  ): { art: Uint8ClampedArray<ArrayBuffer>; half: Uint8ClampedArray<ArrayBuffer>; masks: Uint8ClampedArray<ArrayBuffer> } {
     const region = (src: CanvasRenderingContext2D, k: number) => {
       if (!place) return src.getImageData(0, 0, w * k, h * k).data;
       let g = this.slotCanvases.get(k);
@@ -713,29 +746,62 @@ export class CoverStore {
       place(g, src.canvas, k);
       return g.getImageData(0, 0, w * k, h * k).data;
     };
-    // The art, its alpha the foil.
     const art = region(p.art, 1);
     const foil = region(p.foil, 1);
     for (let o = 0; o < art.length; o += 4) art[o + 3] = foil[o];
-    const artLevels = [art];
-    for (let l = 1; l < levels; l++) artLevels.push(halve(artLevels[l - 1], w >> (l - 1), h >> (l - 1)));
-    artLevels.forEach((d, l) => view.upload_pixels(true, layer, l, x >> l, 0, w >> l, h >> l, new Uint8Array(d.buffer)));
-    // The masks at half size: red the gloss, green the emboss (foil pressed in a little).
+    const f = halve(art, w, h);
     const gloss = region(p.gloss, 0.5);
     const emboss = region(p.emboss, 0.5);
-    const f = artLevels[1];
-    for (let o = 0; o < gloss.length; o += 4) {
-      gloss[o + 1] = emboss[o] - 0.3 * f[o + 3];
-      gloss[o + 2] = 0;
-      gloss[o + 3] = 255;
+    const masks = new Uint8ClampedArray(gloss.length / 2);
+    for (let o = 0, m = 0; o < gloss.length; o += 4, m += 2) {
+      masks[m] = gloss[o];
+      masks[m + 1] = emboss[o] - 0.3 * f[o + 3];
     }
+    return { art, half: f, masks };
+  }
+
+  /** Writes art `art` (`w` × `h`, its first mip `half`, and the rest) at x `x` of art layer `layer`. */
+  private writeArt(
+    layer: number,
+    x: number,
+    w: number,
+    h: number,
+    { art, half }: { art: Uint8ClampedArray<ArrayBuffer>; half: Uint8ClampedArray<ArrayBuffer> },
+  ): void {
+    let d = art;
+    for (let l = 0; l < levelCount(this.H); l++) {
+      if (l) d = l === 1 ? half : halve(d, w >> (l - 1), h >> (l - 1));
+      this.host.view.upload_pixels(true, layer, l, x >> l, 0, w >> l, h >> l, new Uint8Array(d.buffer));
+    }
+  }
+
+  /**
+   * Writes art layer `layer`'s masks (half of `w` × `h`, two bytes a pixel) at x `x` / 2 of its
+   * quarter: four art layers to a group, a group's quarters as a mask layer's; the first group alone,
+   * the rest two groups to a mask layer, the first's in red and green, the second's in blue and alpha,
+   * the other group's `theirs` alongside (none: 0 and 255).
+   */
+  private writeMasks(layer: number, x: number, w: number, h: number, ours: Uint8ClampedArray, theirs: Uint8ClampedArray | null): void {
+    const g = layer >> 2;
+    const second = g > 0 && g % 2 === 0;
+    const [a, b] = second ? [theirs, ours] : [ours, theirs];
+    let d = new Uint8ClampedArray(ours.length * 2);
+    const put = (src: Uint8ClampedArray | null, c: number) => {
+      if (src) {
+        for (let o = c, m = 0; o < d.length; o += 4, m += 2) {
+          d[o] = src[m];
+          d[o + 1] = src[m + 1];
+        }
+      } else for (let o = c + 1; o < d.length; o += 4) d[o] = 255;
+    };
+    put(a, 0);
+    put(b, 2);
     const q = layer & 3;
     const mx = (q & 1) * 0.75 * this.H + x / 2;
     const my = (q >> 1) * 0.5 * this.H;
-    let d = gloss;
-    for (let l = 0; l < levels; l++) {
+    for (let l = 0; l < levelCount(this.H); l++) {
       if (l) d = halve(d, (w / 2) >> (l - 1), (h / 2) >> (l - 1));
-      view.upload_pixels(true, this.masks + (layer >> 2), l, mx >> l, my >> l, (w / 2) >> l, (h / 2) >> l, new Uint8Array(d.buffer));
+      this.host.view.upload_pixels(true, this.masks + Math.ceil(g / 2), l, mx >> l, my >> l, (w / 2) >> l, (h / 2) >> l, new Uint8Array(d.buffer));
     }
   }
 
