@@ -1,13 +1,12 @@
 /**
- * Pages and covers drawn into images for the 3D book. A page is its HTML in an SVG `<foreignObject>`
- * (with the page stylesheet inlined, fonts and images embedded as data URLs, since an SVG image
- * reaches nothing outside itself), decoded as an image from a data URL (which leaves the canvas
- * untainted in Chrome, Safari and Firefox) and drawn onto canvases, one per mip level. A cover is
- * its title and author lettered with the 2D canvas into a mask the board's foil is stamped from.
+ * Pages drawn into images for the 3D book (covers: covers.ts). A page is its HTML in an SVG
+ * `<foreignObject>` (with the page stylesheet inlined, fonts and images embedded as data URLs, since
+ * an SVG image reaches nothing outside itself), decoded as an image from a data URL (which leaves the
+ * canvas untainted in Chrome, Safari and Firefox) and drawn onto canvases, one per mip level.
  */
 
 import type { Content, PageFont } from "./content.ts";
-import { pageBox, pageCss, pageMarkup, SERIF, type PageBox } from "./page.ts";
+import { pageBox, pageCss, pageMarkup, type PageBox } from "./page.ts";
 
 /** Fetches `url` as a data URL, once. */
 const fetched = new Map<string, Promise<string>>();
@@ -216,103 +215,4 @@ export function drawLevels(image: CanvasImageSource, levels: HTMLCanvasElement[]
       g.drawImage(levels[l - 1], 0, 0, c.width, c.height);
     }
   }
-}
-
-/** A layer of the cover store, its regions (book.wgsl's FRONT_W, SPINE_X, SPINE_W). */
-export const COVER_SIZE = 512;
-const FRONT = 0.65625 * COVER_SIZE;
-const SPINE_X = 0.75 * COVER_SIZE;
-const SPINE_W = 0.25 * COVER_SIZE;
-
-/** Words in lines no wider than `max` at the context's font. */
-function wrap(g: CanvasRenderingContext2D, text: string, max: number): string[] {
-  const lines: string[] = [];
-  let line = "";
-  for (const word of text.split(/\s+/).filter(Boolean)) {
-    const next = line ? `${line} ${word}` : word;
-    if (line && g.measureText(next).width > max) {
-      lines.push(line);
-      line = word;
-    } else line = next;
-  }
-  if (line) lines.push(line);
-  return lines;
-}
-
-/** The largest size from `start` down at which `text` fits `max` wide in at most `rows` lines. */
-function fit(
-  g: CanvasRenderingContext2D,
-  text: string,
-  start: number,
-  max: number,
-  rows: number,
-  font: (px: number) => string,
-): { px: number; lines: string[] } {
-  for (let px = start; ; px *= 0.92) {
-    g.font = font(px);
-    const lines = wrap(g, text, max);
-    if (px < 6 || (lines.length <= rows && lines.every((l) => g.measureText(l).width <= max))) return { px, lines };
-  }
-}
-
-/**
- * A cover's foil mask (white on black, in red): on the left the front board, the title in spaced
- * capitals in its upper third over a rule and the author toward the foot; on the right the spine,
- * the title running down it from the head (letters' tops toward the front board) and the author at
- * the foot. `spineAspect` is the spine's width over its height, so the letters aren't stretched. A
- * right-to-left book's (`rtl`) is drawn with each region mirrored across, as the engine draws the
- * book mirrored, and its letters unspaced (spacing breaks the joins of a cursive script); on the
- * spine its letters' tops come out toward the back board, so the spine reads as a left-to-right one's.
- */
-export function drawCover(c: HTMLCanvasElement, title: string, author: string, spineAspect: number, rtl = false): void {
-  const g = c.getContext("2d");
-  if (!g) return;
-  const S = COVER_SIZE;
-  g.fillStyle = "#000";
-  g.fillRect(0, 0, c.width, c.height);
-  g.fillStyle = "#fff";
-  g.strokeStyle = "#fff";
-  g.textAlign = "center";
-  g.textBaseline = "alphabetic";
-  const spaced = (px: number, weight = "600") => `${weight} ${px}px ${SERIF}`;
-  if ("letterSpacing" in g) g.letterSpacing = rtl ? "0px" : "0.08em";
-  g.direction = rtl ? "rtl" : "inherit";
-  // The front board.
-  g.save();
-  if (rtl) g.setTransform(-1, 0, 0, 1, FRONT, 0);
-  const t = fit(g, title.toUpperCase(), S * 0.075, FRONT * 0.72, 4, (px) => spaced(px));
-  const lead = t.px * 1.25;
-  let y = S * 0.25;
-  for (const line of t.lines) {
-    g.fillText(line, FRONT / 2, y);
-    y += lead;
-  }
-  g.lineWidth = Math.max(1.5, S * 0.004);
-  g.beginPath();
-  g.moveTo(FRONT * 0.4, y - lead * 0.35);
-  g.lineTo(FRONT * 0.6, y - lead * 0.35);
-  g.stroke();
-  if (author) {
-    const a = fit(g, author.toUpperCase(), S * 0.032, FRONT * 0.72, 2, (px) => spaced(px, "500"));
-    a.lines.forEach((line, i) => g.fillText(line, FRONT / 2, S * 0.82 + i * a.px * 1.3));
-  }
-  g.restore();
-  // The spine, drawn in its own proportions and squeezed into its region.
-  const across = Math.max(8, spineAspect * S);
-  g.save();
-  g.translate(SPINE_X, 0);
-  if (rtl) g.transform(-1, 0, 0, 1, SPINE_W, 0);
-  g.scale(SPINE_W / across, 1);
-  g.translate(across / 2, 0);
-  g.rotate(Math.PI / 2);
-  g.textBaseline = "middle";
-  const room = author ? 0.62 : 0.8;
-  const st = fit(g, title.toUpperCase(), across * 0.42, S * room, 1, (px) => spaced(px));
-  g.fillText(st.lines[0] ?? "", S * (author ? 0.38 : 0.5), 0);
-  if (author) {
-    const surname = author.split(/\s+/).pop() ?? author;
-    const sa = fit(g, surname.toUpperCase(), across * 0.3, S * 0.2, 1, (px) => spaced(px, "500"));
-    g.fillText(sa.lines[0] ?? "", S * 0.86, 0);
-  }
-  g.restore();
 }

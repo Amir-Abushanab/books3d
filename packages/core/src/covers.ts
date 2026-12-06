@@ -1,0 +1,665 @@
+/**
+ * Covers: each book's case drawn into an atlas (its art, foil, gloss and emboss) and kept in the
+ * engine's cover store with the material it is made of.
+ *
+ * The atlas is 1.5 times as wide as it is high, in units of its height: the foil swatch [0, 0.05)
+ * (the colours foil takes as the board turns: its middle faces the viewer, its edges the board turned
+ * away), the back board [0.05, 0.7) (seen from outside, its fore-edge on the left), the spine [0.7,
+ * 0.85) (head up, the back board's side on the left) and the front board [0.85, 1.5). A board's region
+ * is its whole outside, from the spine joint to the fore-edge and from the foot's square to the
+ * head's; the spine's is its whole round, whatever its width, so art drawn at the spine's own
+ * proportions (`CoverLayout.spineAspect`) is squeezed into it.
+ *
+ * In the store, each book has a slot a quarter of a layer wide (a shelf's books: the spine as drawn,
+ * the boards and swatch at a third, enough for a book seen edge-on) and the book in hand and its
+ * neighbours a whole layer (the atlas as drawn). The art's alpha holds the foil; the gloss and the
+ * emboss go at half size into mask layers after the art (four art layers to one). Everything is drawn
+ * on 2D canvases and written as pixels (the alpha is data, which a canvas copy would premultiply),
+ * one book at a time in the gaps between frames, the book in hand first.
+ */
+
+import type { BookView } from "../wasm/pkg/books3d_web.js";
+import type { Content } from "./content.ts";
+import { SERIF } from "./page.ts";
+
+/** What a book's case is made of and how it takes the light. */
+export interface CoverMaterial {
+  /**
+   * The case's grain: woven cloth (`cloth`, the default), paper over board (`board`), smooth paper
+   * (`paper`) or none. It sets the cloth defaults below.
+   */
+  grain: "cloth" | "board" | "paper" | "none";
+  /** The highlight's sharpness (Blinn-Phong shininess, about 3 to 22) and strength (about 0.2 to 1). */
+  shininess: number;
+  reflectiveness: number;
+  /** How deep the grain and the emboss read (about 0.01 to 0.1, and 0.05 to 0.25). */
+  grainBump: number;
+  embossBump: number;
+  /** Foil: extra highlight (negative dulls it), how fast its colour sweeps the swatch as the board turns (about 0.5 to 6), how strongly it covers (1: fully), and where in the swatch it starts (radians). */
+  foilSpecular: number;
+  foilDetail: number;
+  foilOpacity: number;
+  foilOffset: number;
+  /** 0…1: silver foil, its glints taking the swatch's colours (a rainbow swatch makes holographic foil). */
+  foilSilver: number;
+  /** Gloss (varnish or laminate where the gloss image is white): how much it hides the grain (0.03 to 0.1 hides it), and its highlight. */
+  glossOpacity: number;
+  glossSpecular: number;
+  /** Glitter flakes over the whole case (0…1). */
+  glitter: number;
+  /** Bare cloth: its highlight (1: as smooth), sheen, weave and fibre contrast, sheen roughness, and how far light wraps round. */
+  clothGloss: number;
+  clothSheen: number;
+  clothWeave: number;
+  clothFibre: number;
+  clothSheenRoughness: number;
+  clothWrap: number;
+}
+
+/** The cloth defaults for each grain: gloss, sheen, weave, fibre, sheen roughness, wrap. */
+const CLOTH: Record<CoverMaterial["grain"], [number, number, number, number, number, number]> = {
+  cloth: [0.3, 0.6, 0.3, 0.05, 0.55, 0.3],
+  board: [0.6, 0.2, 0.18, 0.03, 0.75, 0.2],
+  paper: [0.7, 0.15, 0.12, 0.02, 0.8, 0.15],
+  none: [1, 0, 0, 0, 0.6, 0],
+};
+
+const GRAINS = ["cloth", "board", "paper", "none"] as const;
+
+/** A material with the defaults filled in, in the engine's layout (`books3d_engine`'s `COVER_MATERIAL`), its masks from layer `masks`. */
+function materialArray(m: Partial<CoverMaterial> = {}, masks = 0): Float32Array {
+  const grain = m.grain ?? "cloth";
+  const [cg, cs, cw, cf, cr, wrap] = CLOTH[grain];
+  return Float32Array.from([
+    m.shininess ?? 8,
+    m.reflectiveness ?? 0.35,
+    m.grainBump ?? 0.05,
+    m.embossBump ?? 0.12,
+    m.foilSpecular ?? 0.4,
+    m.foilDetail ?? 2,
+    m.foilOpacity ?? 1,
+    m.foilOffset ?? 0,
+    m.foilSilver ?? 0,
+    m.glossOpacity ?? 0.06,
+    m.glossSpecular ?? 0.5,
+    m.glitter ?? 0,
+    m.clothGloss ?? cg,
+    m.clothSheen ?? cs,
+    m.clothWeave ?? cw,
+    m.clothFibre ?? cf,
+    m.clothSheenRoughness ?? cr,
+    m.clothWrap ?? wrap,
+    GRAINS.indexOf(grain),
+    masks,
+  ]);
+}
+
+/** An image: anything the 2D canvas draws, or a URL (same-origin, or served with CORS). */
+export type CoverSource = CanvasImageSource | string;
+/** An image of the whole atlas, or of its parts, each stretched over its region. */
+export type CoverImage = CoverSource | { front?: CoverSource; spine?: CoverSource; back?: CoverSource; swatch?: CoverSource };
+/** What is being drawn: the art (colour), or where the foil, the gloss and the emboss go. */
+export type CoverPass = "art" | "foil" | "gloss" | "emboss";
+
+export interface CoverRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The atlas being drawn, in its pixels. */
+export interface CoverLayout {
+  width: number;
+  height: number;
+  swatch: CoverRect;
+  back: CoverRect;
+  spine: CoverRect;
+  front: CoverRect;
+  /** The spine's width over its height: to draw in its own proportions, scale x by `spine.width / (spineAspect * height)` within `spine`. */
+  spineAspect: number;
+  /** The book's design colours (CSS): the board's and the foil's. */
+  cover: string;
+  accent: string;
+}
+
+/**
+ * A book's own cover. Images in the atlas layout (or its parts) and a `draw` function both work, and
+ * mix: images go first. The art starts as the design's `cover` colour with a swatch made from its
+ * `accent`; foil, gloss start black (none) and the emboss mid-grey (flat). White is foil or gloss;
+ * on the emboss, darker is pressed in and lighter raised (foil is pressed in a little anyway). The gloss
+ * and emboss are drawn at half size: `draw` gets a context scaled to the layout either way. Without
+ * `art` or `draw`, the cover is the design's colour with its title and author stamped in foil.
+ */
+export interface Cover {
+  art?: CoverImage;
+  foil?: CoverImage;
+  gloss?: CoverImage;
+  emboss?: CoverImage;
+  draw?: (g: CanvasRenderingContext2D, pass: CoverPass, layout: CoverLayout) => void;
+  material?: Partial<CoverMaterial>;
+}
+
+/** A book's design colours its default cover is drawn in. */
+export interface CoverLook {
+  cover: string;
+  accent: string;
+}
+
+/** The atlas's regions, in units of its height. */
+const REGIONS = { swatch: [0, 0.05], back: [0.05, 0.7], spine: [0.7, 0.85], front: [0.85, 1.5] } as const;
+const PARTS = ["swatch", "back", "spine", "front"] as const;
+
+export function coverLayout(height: number, spineAspect: number, look: CoverLook): CoverLayout {
+  const rect = ([a, b]: readonly [number, number]): CoverRect => ({ x: a * height, y: 0, width: (b - a) * height, height });
+  return {
+    width: 1.5 * height,
+    height,
+    swatch: rect(REGIONS.swatch),
+    back: rect(REGIONS.back),
+    spine: rect(REGIONS.spine),
+    front: rect(REGIONS.front),
+    spineAspect,
+    cover: look.cover,
+    accent: look.accent,
+  };
+}
+
+/** Fetches and decodes a URL as an image, once. */
+const loaded = new Map<string, Promise<HTMLImageElement>>();
+function image(url: string): Promise<HTMLImageElement> {
+  let p = loaded.get(url);
+  if (!p) {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.src = url;
+    p = img.decode().then(() => img);
+    loaded.set(url, p);
+  }
+  return p;
+}
+
+async function source(s: CoverSource): Promise<CanvasImageSource> {
+  if (typeof s === "string") return image(s);
+  if (s instanceof HTMLImageElement && !s.complete) await s.decode();
+  return s;
+}
+
+/** Draws a cover image over the layout (the atlas, or its parts into their regions). */
+async function drawImage(g: CanvasRenderingContext2D, img: CoverImage, layout: CoverLayout): Promise<void> {
+  if (typeof img === "string" || !("front" in img || "spine" in img || "back" in img || "swatch" in img)) {
+    g.drawImage(await source(img as CoverSource), 0, 0, layout.width, layout.height);
+    return;
+  }
+  const parts = img as Partial<Record<(typeof PARTS)[number], CoverSource>>;
+  for (const part of PARTS) {
+    const s = parts[part];
+    if (!s) continue;
+    const r = layout[part];
+    g.drawImage(await source(s), r.x, r.y, r.width, r.height);
+  }
+}
+
+/** A canvas kept in memory (its pixels are read back). */
+function canvas(width: number, height: number): CanvasRenderingContext2D {
+  const c = document.createElement("canvas");
+  c.width = width;
+  c.height = height;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  if (!g) throw new Error("books3d: no 2D canvas");
+  return g;
+}
+
+/** A foil swatch made from one colour: a metal's sweep from shadow through the colour to a pale shine. */
+export function metalSwatch(g: CanvasRenderingContext2D, r: CoverRect, colour: string): void {
+  const grad = g.createLinearGradient(r.x, r.y, r.x + r.width, r.y + r.height);
+  const stops: [number, string, number][] = [
+    [0, "#000", 0.55],
+    [0.22, "#000", 0.2],
+    [0.4, "#fff", 0.35],
+    [0.5, "#fff", 0.6],
+    [0.6, "#fff", 0.3],
+    [0.78, "#000", 0.15],
+    [1, "#000", 0.5],
+  ];
+  g.save();
+  g.fillStyle = colour;
+  g.fillRect(r.x, r.y, r.width, r.height);
+  for (const [at, c, a] of stops) grad.addColorStop(at, c === "#000" ? `rgba(0,0,0,${a})` : `rgba(255,255,255,${a})`);
+  g.fillStyle = grad;
+  g.fillRect(r.x, r.y, r.width, r.height);
+  g.restore();
+}
+
+/** Words in lines no wider than `max` at the context's font. */
+function wrap(g: CanvasRenderingContext2D, text: string, max: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && g.measureText(next).width > max) {
+      lines.push(line);
+      line = word;
+    } else line = next;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+/** The largest size from `start` down at which `text` fits `max` wide in at most `rows` lines. */
+function fit(
+  g: CanvasRenderingContext2D,
+  text: string,
+  start: number,
+  max: number,
+  rows: number,
+  font: (px: number) => string,
+): { px: number; lines: string[] } {
+  for (let px = start; ; px *= 0.92) {
+    g.font = font(px);
+    const lines = wrap(g, text, max);
+    if (px < 6 || (lines.length <= rows && lines.every((l) => g.measureText(l).width <= max))) return { px, lines };
+  }
+}
+
+/**
+ * The default cover's foil: on the front board the title in spaced capitals in its upper third over
+ * a rule, the author toward the foot; along the spine (letters' tops toward the front board) the
+ * title from the head and the author's surname at the foot. Untitled, a made-up title of bars.
+ */
+function letter(g: CanvasRenderingContext2D, L: CoverLayout, title: string, author: string, rtl: boolean): void {
+  const H = L.height;
+  const F = L.front;
+  g.fillStyle = "#fff";
+  g.strokeStyle = "#fff";
+  g.textAlign = "center";
+  g.textBaseline = "alphabetic";
+  const spaced = (px: number, weight = "600") => `${weight} ${px}px ${SERIF}`;
+  if ("letterSpacing" in g) g.letterSpacing = rtl ? "0px" : "0.08em";
+  g.direction = rtl ? "rtl" : "inherit";
+  const cx = F.x + F.width / 2;
+  if (!title) {
+    g.fillRect(F.x + 0.22 * F.width, 0.19 * H, 0.64 * F.width, 0.04 * H);
+    g.fillRect(F.x + 0.22 * F.width, 0.25 * H, 0.46 * F.width, 0.02 * H);
+    g.fillRect(F.x + 0.22 * F.width, 0.81 * H, 0.28 * F.width, 0.015 * H);
+    const s = L.spine;
+    g.fillRect(s.x + 0.44 * s.width, 0.14 * H, 0.12 * s.width, 0.4 * H);
+    return;
+  }
+  const t = fit(g, title.toUpperCase(), H * 0.075, F.width * 0.72, 4, (px) => spaced(px));
+  const lead = t.px * 1.25;
+  let y = H * 0.25;
+  for (const line of t.lines) {
+    g.fillText(line, cx, y);
+    y += lead;
+  }
+  g.lineWidth = Math.max(1.5, H * 0.004);
+  g.beginPath();
+  g.moveTo(F.x + F.width * 0.4, y - lead * 0.35);
+  g.lineTo(F.x + F.width * 0.6, y - lead * 0.35);
+  g.stroke();
+  if (author) {
+    const a = fit(g, author.toUpperCase(), H * 0.032, F.width * 0.72, 2, (px) => spaced(px, "500"));
+    a.lines.forEach((line, i) => g.fillText(line, cx, H * 0.82 + i * a.px * 1.3));
+  }
+  // The spine, drawn in its own proportions and squeezed into its region.
+  onSpine(g, L, (across) => {
+    g.textBaseline = "middle";
+    const room = author ? 0.62 : 0.8;
+    const st = fit(g, title.toUpperCase(), across * 0.42, H * room, 1, (px) => spaced(px));
+    g.fillText(st.lines[0] ?? "", H * (author ? 0.38 : 0.5), 0);
+    if (author) {
+      const surname = author.split(/\s+/).pop() ?? author;
+      const sa = fit(g, surname.toUpperCase(), across * 0.3, H * 0.2, 1, (px) => spaced(px, "500"));
+      g.fillText(sa.lines[0] ?? "", H * 0.86, 0);
+    }
+  });
+}
+
+/**
+ * Runs `f` with the context turned to write down the spine in its own proportions: x runs from the
+ * head down (0 to the layout's height), y across from its middle (±`across` / 2), letters' tops
+ * toward the front board.
+ */
+export function onSpine(g: CanvasRenderingContext2D, L: CoverLayout, f: (across: number) => void): void {
+  const across = Math.max(8, L.spineAspect * L.height);
+  g.save();
+  g.translate(L.spine.x, 0);
+  g.scale(L.spine.width / across, 1);
+  g.translate(across / 2, 0);
+  g.rotate(Math.PI / 2);
+  f(across);
+  g.restore();
+}
+
+/** One book's atlas, drawn: art and foil at full size, gloss and emboss at half. */
+interface Painted {
+  art: CanvasRenderingContext2D;
+  foil: CanvasRenderingContext2D;
+  gloss: CanvasRenderingContext2D;
+  emboss: CanvasRenderingContext2D;
+}
+
+const BACKGROUND: Record<CoverPass, (look: CoverLook) => string> = { art: (l) => l.cover, foil: () => "#000", gloss: () => "#000", emboss: () => "#808080" };
+
+/** Draws a book's cover into `into`'s canvases. */
+async function paint(into: Painted, cover: Cover | null, content: Content, layout: CoverLayout, look: CoverLook): Promise<void> {
+  const rtl = content.dir === "rtl";
+  for (const pass of ["art", "foil", "gloss", "emboss"] as const) {
+    const g = into[pass];
+    const half = pass === "gloss" || pass === "emboss";
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = "source-over";
+    g.globalAlpha = 1;
+    g.fillStyle = BACKGROUND[pass](look);
+    g.fillRect(0, 0, g.canvas.width, g.canvas.height);
+    if (half) g.scale(0.5, 0.5);
+    g.save();
+    if (pass === "art") metalSwatch(g, layout.swatch, look.accent);
+    const img = cover?.[pass];
+    if (img) await drawImage(g, img, layout);
+    if (cover?.draw) cover.draw(g, pass, layout);
+    else if (pass === "foil" && !cover?.art) letter(g, layout, content.title, content.author, rtl);
+    g.restore();
+    // A right-to-left book is drawn mirrored: each region goes in mirrored, to read the right way round.
+    if (rtl) {
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      const k = half ? 0.5 : 1;
+      const copy = canvas(g.canvas.width, g.canvas.height);
+      copy.drawImage(g.canvas, 0, 0);
+      for (const part of PARTS) {
+        const r = layout[part];
+        const [x, w, h] = [r.x * k, r.width * k, r.height * k];
+        g.setTransform(-1, 0, 0, 1, 2 * x + w, 0);
+        g.drawImage(copy.canvas, x, 0, w, h, x, 0, w, h);
+      }
+      g.setTransform(1, 0, 0, 1, 0, 0);
+    }
+  }
+}
+
+/** Halves an RGBA image (an exact 2 × 2 box, the mip filter). */
+function halve(src: Uint8ClampedArray, w: number, h: number): Uint8ClampedArray<ArrayBuffer> {
+  const nw = w >> 1;
+  const nh = h >> 1;
+  const out = new Uint8ClampedArray(nw * nh * 4);
+  for (let y = 0; y < nh; y++) {
+    for (let x = 0; x < nw; x++) {
+      const a = (2 * y * w + 2 * x) * 4;
+      const b = a + w * 4;
+      const o = (y * nw + x) * 4;
+      for (let c = 0; c < 4; c++) out[o + c] = (src[a + c] + src[a + 4 + c] + src[b + c] + src[b + 4 + c] + 2) >> 2;
+    }
+  }
+  return out;
+}
+
+/** The store's art layer size (its height; 1.5 as wide): enough for a board as tall as the canvas. */
+function storeHeight(canvasHeight: number): number {
+  return canvasHeight >= 900 ? 1024 : 512;
+}
+
+/** Mip levels down to 16 pixels across (every region still a whole number of pixels). */
+function levelCount(height: number): number {
+  let n = 0;
+  while ((1.5 * height) >> n >= 16) n++;
+  return n;
+}
+
+export interface CoverHost {
+  readonly view: BookView;
+  /** The canvas's height in device pixels, when the store is made. */
+  height(): number;
+  /** Whether frames are running, and asking for one. */
+  busy(): boolean;
+  wake(): void;
+}
+
+/** Resolves just after the next frame while frames run (in the idle time where the browser says), else at once. */
+function afterFrame(busy: boolean): Promise<void> {
+  return new Promise((resolve) => {
+    if (!busy) resolve();
+    else if (typeof requestIdleCallback === "function") requestAnimationFrame(() => requestIdleCallback(() => resolve(), { timeout: 50 }));
+    else requestAnimationFrame(() => setTimeout(resolve, 0));
+  });
+}
+
+interface Entry {
+  content: Content;
+  look: CoverLook;
+  /** Bumped when it changes: drawings under way for an older one are dropped. */
+  gen: number;
+  /** Whether its slot, and its whole layer, are up to date. */
+  slotDone: boolean;
+  layer: number;
+  layerDone: boolean;
+}
+
+/**
+ * The cover store: every book's slot (on a shelf) and whole layers for the book in hand and, on a
+ * shelf, its neighbours either side, drawn as they are wanted.
+ */
+export class CoverStore {
+  private books: Entry[] = [];
+  private H = 0;
+  private layers = 0;
+  private hiCount = 0;
+  private masks = 0;
+  private focus = 0;
+  /** Which book each whole layer holds (−1: none). */
+  private holds: number[] = [];
+  private running = false;
+  private destroyed = false;
+  private scratch: Painted | null = null;
+
+  constructor(
+    private readonly host: CoverHost,
+    private readonly shelf: boolean,
+  ) {}
+
+  /** Every book's content and colours (a new store, drawn afresh). */
+  setAll(contents: readonly Content[], looks: readonly CoverLook[], selected: number): void {
+    this.books = contents.map((content, i) => ({ content, look: looks[i], gen: 0, slotDone: false, layer: -1, layerDone: false }));
+    this.focus = selected;
+    const n = this.books.length;
+    this.H = storeHeight(this.host.height());
+    this.hiCount = this.shelf ? Math.min(3, n) : 1;
+    const art = this.hiCount + (this.shelf ? Math.ceil(n / 4) : 0);
+    this.masks = art;
+    this.layers = art + Math.ceil(art / 4);
+    this.holds = Array.from({ length: this.hiCount }, () => -1);
+    this.scratch = null;
+    this.host.view.make_store(true, 1.5 * this.H, this.H, this.layers, levelCount(this.H));
+    this.books.forEach((_, i) => this.map(i));
+    this.plan();
+  }
+
+  /** Book `i`'s content or colours changed. */
+  set(i: number, content: Content, look: CoverLook): void {
+    const b = this.books[i];
+    if (!b) return;
+    b.content = content;
+    b.look = look;
+    b.gen++;
+    b.slotDone = false;
+    b.layerDone = false;
+    this.map(i);
+    this.plan();
+  }
+
+  /** The book in hand changed: its whole layer (and its neighbours') are drawn next. */
+  setFocus(selected: number): void {
+    if (selected === this.focus) return;
+    this.focus = selected;
+    this.plan();
+  }
+
+  private slotOf(i: number): number {
+    return this.shelf ? 4 * this.hiCount + i : -1;
+  }
+
+  /** Tells the engine where book `i`'s art is (only what is drawn). */
+  private map(i: number): void {
+    const b = this.books[i];
+    const masks = this.masks;
+    this.host.view.set_content(
+      i,
+      b.content.pages != null,
+      b.slotDone ? this.slotOf(i) : -1,
+      b.layerDone ? b.layer : -1,
+      materialArray(b.content.cover?.material, masks),
+    );
+    this.host.wake();
+  }
+
+  /** Hands whole layers to the book in hand and its neighbours, and starts drawing what is missing. */
+  private plan(): void {
+    const n = this.books.length;
+    const wanted = [this.focus, this.focus + 1, this.focus - 1].filter((i) => i >= 0 && i < n).slice(0, this.hiCount);
+    // Layers held by books no longer wanted are free.
+    this.holds.forEach((i, layer) => {
+      if (i >= 0 && !wanted.includes(i)) {
+        const b = this.books[i];
+        b.layer = -1;
+        b.layerDone = false;
+        this.holds[layer] = -1;
+        this.map(i);
+      }
+    });
+    for (const i of wanted) {
+      const b = this.books[i];
+      if (b.layer >= 0) continue;
+      const free = this.holds.indexOf(-1);
+      if (free < 0) break;
+      this.holds[free] = i;
+      b.layer = free;
+      b.layerDone = false;
+    }
+    void this.run();
+  }
+
+  /** The next drawing: the book in hand's layer, its neighbours', then slots outward from it. */
+  private next(): { i: number; whole: boolean } | null {
+    const n = this.books.length;
+    for (const i of [this.focus, this.focus + 1, this.focus - 1]) {
+      const b = this.books[i];
+      if (b && b.layer >= 0 && !b.layerDone) return { i, whole: true };
+    }
+    if (!this.shelf) return null;
+    for (let d = 0; d < n; d++) {
+      for (const i of [this.focus + d, this.focus - d]) {
+        const b = this.books[i];
+        if (b && !b.slotDone) return { i, whole: false };
+      }
+    }
+    return null;
+  }
+
+  private async run(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    try {
+      for (let job = this.next(); job && !this.destroyed; job = this.next()) {
+        const { i, whole } = job;
+        const b = this.books[i];
+        const gen = b.gen;
+        const layer = b.layer;
+        await afterFrame(this.host.busy());
+        if (this.destroyed) return;
+        if (gen !== b.gen || (whole && layer !== b.layer)) continue;
+        const ok = await this.draw(i, whole).catch((e: unknown) => {
+          console.warn(`books3d: the cover of book ${i} could not be drawn`, e);
+          return false;
+        });
+        if (this.destroyed) return;
+        if (gen !== b.gen || (whole && layer !== b.layer)) continue;
+        if (whole) b.layerDone = true;
+        else b.slotDone = true;
+        // A cover that failed keeps the board's colour (and isn't tried again until it changes).
+        if (ok) this.map(i);
+      }
+    } finally {
+      this.running = false;
+    }
+  }
+
+  /** Draws book `i` and writes it into its whole layer, or its slot. */
+  private async draw(i: number, whole: boolean): Promise<boolean> {
+    const b = this.books[i];
+    const H = this.H;
+    const W = 1.5 * H;
+    this.scratch ??= { art: canvas(W, H), foil: canvas(W, H), gloss: canvas(W / 2, H / 2), emboss: canvas(W / 2, H / 2) };
+    const p = this.scratch;
+    const layout = coverLayout(H, this.host.view.spine_aspect(i), b.look);
+    await paint(p, b.content.cover ?? null, b.content, layout, b.look);
+    if (whole) {
+      this.write(b.layer, 0, W, H, p, (g, src, k) => g.drawImage(src, 0, 0, W * k, H * k));
+      return true;
+    }
+    // The slot: the spine as it is, the front board, the back board and the swatch at a third.
+    const slot = this.slotOf(i);
+    const layer = slot >> 2;
+    const sw = 0.375 * H;
+    const third = H / 3;
+    const place = (g: CanvasRenderingContext2D, src: HTMLCanvasElement, k: number) => {
+      const s = src.width / W;
+      const from = (r: CoverRect): [number, number, number, number] => [r.x * s, r.y * s, r.width * s, r.height * s];
+      g.imageSmoothingQuality = "high";
+      g.drawImage(src, ...from(layout.spine), 0, 0, 0.15 * H * k, H * k);
+      g.drawImage(src, ...from(layout.front), 0.15 * H * k, 0, (0.65 / 3) * H * k, third * k);
+      g.drawImage(src, ...from(layout.back), 0.15 * H * k, third * k, (0.65 / 3) * H * k, third * k);
+      g.drawImage(src, ...from(layout.swatch), 0.15 * H * k, 2 * third * k, (0.65 / 3) * H * k, third * k);
+    };
+    this.write(layer, (slot & 3) * sw, sw, H, p, place);
+    return true;
+  }
+
+  /**
+   * Writes a region `w` × `h` at x `x` of art layer `layer` (and its masks at half size into the
+   * mask layer's quarter for it), drawn by `place` from the painted canvases at scale `k`.
+   */
+  private write(
+    layer: number,
+    x: number,
+    w: number,
+    h: number,
+    p: Painted,
+    place: (g: CanvasRenderingContext2D, src: HTMLCanvasElement, k: number) => void,
+  ): void {
+    const view = this.host.view;
+    const levels = levelCount(this.H);
+    const region = (src: HTMLCanvasElement, k: number) => {
+      const g = canvas(w * k, h * k);
+      place(g, src, k);
+      return g.getImageData(0, 0, w * k, h * k).data;
+    };
+    // The art, its alpha the foil.
+    const art = region(p.art.canvas, 1);
+    const foil = region(p.foil.canvas, 1);
+    for (let o = 0; o < art.length; o += 4) art[o + 3] = foil[o];
+    const artLevels = [art];
+    for (let l = 1; l < levels; l++) artLevels.push(halve(artLevels[l - 1], w >> (l - 1), h >> (l - 1)));
+    artLevels.forEach((d, l) => view.upload_pixels(true, layer, l, x >> l, 0, w >> l, h >> l, new Uint8Array(d.buffer)));
+    // The masks at half size: red the gloss, green the emboss (foil pressed in a little).
+    const gloss = region(p.gloss.canvas, 0.5);
+    const emboss = region(p.emboss.canvas, 0.5);
+    const f = artLevels[1];
+    for (let o = 0; o < gloss.length; o += 4) {
+      gloss[o + 1] = emboss[o] - 0.3 * f[o + 3];
+      gloss[o + 2] = 0;
+      gloss[o + 3] = 255;
+    }
+    const q = layer & 3;
+    const mx = (q & 1) * 0.75 * this.H + x / 2;
+    const my = (q >> 1) * 0.5 * this.H;
+    let d = gloss;
+    for (let l = 0; l < levels; l++) {
+      if (l) d = halve(d, (w / 2) >> (l - 1), (h / 2) >> (l - 1));
+      view.upload_pixels(true, this.masks + (layer >> 2), l, mx >> l, my >> l, (w / 2) >> l, (h / 2) >> l, new Uint8Array(d.buffer));
+    }
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+  }
+}

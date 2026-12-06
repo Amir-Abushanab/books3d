@@ -62,11 +62,13 @@ pub(crate) struct BookData {
     pub(crate) ink: [f32; 4],
     pub(crate) cover: [f32; 4],
     pub(crate) endpaper: [f32; 4],
-    pub(crate) accent: [f32; 4],
     pub(crate) look: [f32; 4],
-    /// x: its cover's layer in the cover store (−1: the made-up foil), y: 1 when it has pages of its
-    /// own (blank paper where no page texture is up, instead of the placeholder art).
+    /// x: its cover art's slot in the cover store (−1: none yet), y: 1 when it has pages of its own
+    /// (blank paper where no page texture is up, instead of the placeholder art), z: 1 when drawn
+    /// mirrored, w: its cover art's whole layer (−1: none).
     pub(crate) content: [f32; 4],
+    /// The cover's material (`COVER_MATERIAL` in lib.rs).
+    pub(crate) mat: [[f32; 4]; 5],
 }
 
 /// Books drawn at once (`MAX_BOOKS` in book.wgsl).
@@ -230,7 +232,7 @@ impl Store {
     }
 }
 
-/// The page store's format: page images are sRGB, decoded when sampled. Cover titles are masks.
+/// The page store's format: page images are sRGB, decoded when sampled. Cover art is taken raw.
 const PAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const COVER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 

@@ -4,6 +4,7 @@
  * or plain text.
  */
 
+import type { Cover } from "./covers.ts";
 import { DEFAULT_PAGE_WIDTH, defaultLang, escapeHtml } from "./page.ts";
 
 /** One page: HTML (trusted author markup), `{ text }` for plain text, or nothing for a blank page. */
@@ -23,9 +24,11 @@ export interface PageFont {
 }
 
 export interface BookContent {
-  /** Printed on the front board and the spine (instead of the made-up foil), and the book's name for screen readers. */
+  /** Stamped on the front board and the spine (unless `coverArt` has art of its own), and the book's name for screen readers. */
   title?: string;
   author?: string;
+  /** The book's own cover: its art, foil, gloss and emboss, and the material of its case (see `Cover`). */
+  coverArt?: Cover;
   /**
    * The pages, two to a leaf (the front and back of each leaf after the front endpaper), from page 1.
    * Given at all, pages without content are blank paper; without any, the book shows placeholder
@@ -52,6 +55,7 @@ export interface BookContent {
 export interface Content {
   title: string;
   author: string;
+  cover: Cover | null;
   /** The pages' HTML ("" for blank), or null for the placeholder art. */
   pages: string[] | null;
   pageStyle: string;
@@ -80,6 +84,7 @@ export function resolveContent(c: BookContent): Content {
   return {
     title: c.title?.trim() ?? "",
     author: c.author?.trim() ?? "",
+    cover: c.coverArt ?? null,
     pages: c.pages ? c.pages.map(pageHtml) : null,
     pageStyle: c.pageStyle ?? "",
     pageSize: c.pageSize ?? DEFAULT_PAGE_WIDTH,

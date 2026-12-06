@@ -1,6 +1,6 @@
 import { leavesFor, resolveContent, type BookContent, type Content } from "./content.ts";
 import { DEFAULT_DESIGN, DEFAULT_PARAMS, designArray, paramsArray, type Design, type Params } from "./model.ts";
-import { mount, type Backend } from "./mount.ts";
+import { lookOf, mount, type Backend } from "./mount.ts";
 
 export type { Backend } from "./mount.ts";
 
@@ -72,7 +72,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
   const m = await mount(canvas, {
     designs: designArray(design, content.dir === "rtl"),
     contents: [content],
-    inks: [design.ink],
+    looks: [lookOf(design)],
     params: paramsArray(params),
     shelf: false,
     selected: 0,
@@ -111,13 +111,14 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
       act(() => m.view.set_params(paramsArray(params)));
     },
     setDesign(d) {
-      const ink = design.ink;
+      const was = design;
       design = { ...design, ...d };
       const next = design;
       const apply = () => {
         if (design !== next) return; // a later design is on its way
         act(() => m.view.set_design(designArray(next, content.dir === "rtl")));
-        if (next.ink !== ink) m.setContent(0, content, next.ink);
+        // New colours or thickness: the pages' ink, and the cover drawn again (its spine's width changes with the thickness).
+        if ((["ink", "cover", "accent", "thickness"] as const).some((k) => next[k] !== was[k])) m.setContent(0, content, lookOf(next));
       };
       // A zine waits for its part of the engine; a closed book starts loading its hand.
       if (!next.open) void m.need("spin").then(m.wake, () => {});
@@ -129,7 +130,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
       content = resolveContent(c);
       if (content.pages) book.setDesign({ leaves: leavesFor(content.pages.length) });
       else if (content.dir !== dir) book.setDesign({});
-      m.setContent(0, content, design.ink);
+      m.setContent(0, content, lookOf(design));
     },
     setReadMode: (on) => m.setReadMode(on),
     setSound: (on) => m.setSound(on),

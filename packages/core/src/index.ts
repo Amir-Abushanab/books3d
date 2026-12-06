@@ -1,4 +1,16 @@
 export { createBook, type Backend, type Book, type BookOptions } from "./book.ts";
+export {
+  coverLayout,
+  metalSwatch,
+  onSpine,
+  type Cover,
+  type CoverImage,
+  type CoverLayout,
+  type CoverMaterial,
+  type CoverPass,
+  type CoverRect,
+  type CoverSource,
+} from "./covers.ts";
 export { leavesFor, type BookContent, type PageContent, type PageFont } from "./content.ts";
 export { DEFAULT_DESIGN, DEFAULT_PARAMS, PARAM_KEYS, PARAM_RANGES, type Design, type Params } from "./model.ts";
 export { paginate, paginateAsync, type PaginateOptions } from "./paginate.ts";

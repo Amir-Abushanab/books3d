@@ -64,13 +64,17 @@ struct Book {
     ink: vec4<f32>,
     cover: vec4<f32>,
     endpaper: vec4<f32>,
-    accent: vec4<f32>,
     // x: the page bounce's strength (0 for raw paper), y: show-through scale.
     look: vec4<f32>,
-    // x: the cover's layer in the cover store (−1: the made-up foil), y: 1 when the book has pages of
-    // its own (blank paper where no page texture is up, instead of the placeholder art), z: 1 when it
-    // is drawn mirrored (right to left).
+    // x: its cover art's slot in the cover store (layer × 4 + slot; −1: none yet), y: 1 when the book
+    // has pages of its own (blank paper where no page texture is up, instead of the placeholder art),
+    // z: 1 when it is drawn mirrored (right to left), w: its art as a whole layer (−1: none).
     content: vec4<f32>,
+    // The cover's material: shininess, reflectiveness, base and custom bump scales; foil specular,
+    // detail, opacity, offset; foil silver, gloss opacity and specular, glitter opacity; cloth gloss,
+    // sheen, weave, fibre; sheen roughness, wrap, the base grain (0 cloth, 1 board, 2 paper, 3 none),
+    // and the first layer of the masks.
+    mat: array<vec4<f32>, 5>,
 };
 
 const MAX_BOOKS: u32 = 32u;
@@ -98,17 +102,11 @@ struct Leaf {
 @group(0) @binding(5) var shadow_sampler: sampler_comparison;
 @group(0) @binding(6) var spot_shadow_tex: texture_depth_2d;
 @group(0) @binding(7) var<uniform> books: array<Book, MAX_BOOKS>;
-// Pages printed by the host (sRGB, decoded on sampling: the ink multiplies the paper), and covers'
-// title masks (red: foil): each book's front board in the left of its layer, its spine on the right.
+// Pages printed by the host (sRGB, decoded on sampling: the ink multiplies the paper), and the covers'
+// art and masks (see `cover_uv`).
 @group(0) @binding(8) var page_tex: texture_2d_array<f32>;
 @group(0) @binding(9) var cover_tex: texture_2d_array<f32>;
 @group(1) @binding(0) var<uniform> leaf: Leaf;
-
-// The cover store's regions (fractions of a layer's width): the front board, and the spine, its
-// letters' tops toward x = SPINE_X.
-const FRONT_W: f32 = 0.65625;
-const SPINE_X: f32 = 0.75;
-const SPINE_W: f32 = 0.25;
 
 // Mesh vertices carry their book in a0.w as kind + 8 × book.
 fn mesh_book(w: f32) -> u32 {
@@ -340,22 +338,14 @@ fn text_line(p: vec2<f32>, seed: f32, x0: f32, x1: f32, y: f32, xh: f32, cw: f32
 
 fn page_art(bi: u32, id: f32, uv: vec2<f32>, fw: f32, blur: f32) -> vec3<f32> {
     let b = books[bi];
-    if (id < -1.5 && b.content.x >= 0.0) {
-        // A zine's paper cover with a title: the front printed with it in the accent, the back plain.
-        if (id < -2.5) {
+    if (id < -1.5) {
+        // A zine's paper cover, outside: its art's front or back board (as read), or its colour.
+        if (max(b.content.x, b.content.w) < 0.0) {
             return b.cover.rgb;
         }
-        let level = log2(max(max(fw, blur) * 512.0 * FRONT_W / PAGE_W, 1.0));
-        let t = textureSampleLevel(cover_tex, linear_sampler, vec2<f32>(uv.x * FRONT_W, 1.0 - uv.y), i32(b.content.x + 0.5), level).r;
-        return mix(b.cover.rgb, b.accent.rgb, t);
-    }
-    if (id < -1.5) {
-        // A zine's paper cover: its colour, a title and a rule printed in the accent.
-        let w = max(fw, blur) * 0.7 / PAGE_W + 1e-4;
-        var t = box_cov(uv, vec2<f32>(0.16, 0.72), vec2<f32>(0.84, 0.8), w);
-        t = max(t, box_cov(uv, vec2<f32>(0.16, 0.66), vec2<f32>(0.6, 0.68), w));
-        t = max(t, box_cov(uv, vec2<f32>(0.16, 0.12), vec2<f32>(0.4, 0.135), w));
-        return mix(b.cover.rgb, b.accent.rgb, t);
+        let c = cover_uv(b, vec2<f32>(select(0.85, 0.05, id < -2.5) + 0.65 * uv.x, 1.0 - uv.y));
+        let level = log2(max(max(fw, blur) * 1024.0 * c.w / PAGE_H, 1.0));
+        return textureSampleLevel(cover_tex, linear_sampler, c.xy, i32(c.z + 0.5), level).rgb;
     }
     if (id < 0.0) {
         return endpaper(bi, uv, vec2<f32>(max(fw, blur) / PAGE_W, max(fw, blur) / PAGE_H));
@@ -801,7 +791,48 @@ fn fs_edge(in: MeshOut) -> @location(0) vec4<f32> {
     return vec4<f32>(standard_out(c), 1.0);
 }
 
-// The boards: cloth outside (kind 0), endpaper inside (1), board edges (2), the spine's inside (3).
+// The boards: the case outside (kind 0 the front board, 4 the back, 5 the spine), the endpaper
+// inside (1), board edges (2), the spine's inside (3).
+//
+// A book's cover art is an atlas in units of its height, 1.5 across: the foil swatch [0, 0.05), the
+// back board [0.05, 0.7) (its fore-edge on the left), the spine [0.7, 0.85) (head up, the back
+// board's side on the left) and the front board [0.85, 1.5); rgb the art (raw), alpha the foil. It is
+// a whole layer of the cover store (`content.w`), or a slot a quarter of a layer across
+// (`content.x`: layer × 4 + slot) holding the spine as it is and the boards and swatch at a third.
+// Each art layer's masks (red: gloss, green: the emboss's height, 0.5 flat) fill a quarter of a layer
+// at half the size, four art layers to a mask layer from `mat[4].w` on.
+
+// The board's length (the uv's reach across) over a page's width, and its square over a page's height.
+const BOARD_U: f32 = 1.02326;
+const SQUARE_V: f32 = 0.015685;
+
+// Atlas point `a` in the store: uv, layer, and the scale from the atlas to the store's uv.
+fn cover_uv(b: Book, a: vec2<f32>) -> vec4<f32> {
+    if (b.content.w >= 0.0) {
+        return vec4<f32>(a.x / 1.5, a.y, b.content.w, 1.0);
+    }
+    let layer = floor(b.content.x / 4.0);
+    // The spine as it is; the front board, the back board and the swatch (widened) a third each down.
+    var p = vec3<f32>(a.x - 0.7, a.y, 1.0);
+    if (a.x >= 0.85) {
+        p = vec3<f32>(0.15 + (a.x - 0.85) / 3.0, a.y / 3.0, 1.0 / 3.0);
+    } else if (a.x < 0.7) {
+        let sw = a.x < 0.05;
+        p = vec3<f32>(0.15 + select(a.x - 0.05, a.x * 13.0, sw) / 3.0, (select(1.0, 2.0, sw) + a.y) / 3.0, 1.0 / 3.0);
+    }
+    return vec4<f32>(((b.content.x - 4.0 * layer) * 0.375 + p.x) / 1.5, p.yz, layer).xywz;
+}
+
+// The paper grain at `uv`, three quarters of its tile to a board.
+fn grain_at(uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> f32 {
+    return textureSampleGrad(bump_tex, linear_sampler, uv * 0.75, gx * 0.75, gy * 0.75).r;
+}
+
+fn overlay(a: f32, b: f32) -> f32 {
+    return select(1.0 - 2.0 * (1.0 - a) * (1.0 - b), 2.0 * a * b, a < 0.5);
+}
+
+// A woven cloth's height, `g.misc.y` × `g.misc.z` threads to a board.
 fn cloth_height(uv: vec2<f32>) -> f32 {
     let t = uv * vec2<f32>(g.misc.y, g.misc.z);
     let warp = 0.5 + 0.5 * sin(t.x * 2.0 * PI) * sin(t.y * PI);
@@ -812,64 +843,114 @@ fn cloth_height(uv: vec2<f32>) -> f32 {
 @fragment
 fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
     let uv = in.uv;
+    let kind = in.kind.x;
+    let b = books[u32(in.kind.y)];
+    let m0 = b.mat[0];
+    let m1 = b.mat[1];
+    let m2 = b.mat[2];
+    let m3 = b.mat[3];
+    let m4 = b.mat[4];
+    // Where on the art: across the front board from the spine, the back board from the spine (its
+    // fore-edge on the atlas's left), or the spine from the front board's root.
+    let across = saturate(uv.x / BOARD_U);
+    var a = vec2<f32>(0.85 + 0.65 * across, saturate((1.0 + SQUARE_V - uv.y) / (1.0 + 2.0 * SQUARE_V)));
+    if (kind > 4.5) {
+        a.x = 0.8499 - 0.1499 * saturate(uv.x);
+    } else if (kind > 3.5) {
+        a.x = 0.7 - 0.65 * across;
+    }
+    let dax = dpdx(a);
+    let day = dpdy(a);
     let duvx = dpdx(uv);
     let duvy = dpdy(uv);
     let fwv = fwidth(uv);
     let sx = dpdx(in.world);
     let sy = dpdy(in.world);
-    let tpp = max(fwv.x * g.misc.y, fwv.y * g.misc.z);
-    let vis_weave = 1.0 - smoothstep(0.3, 0.9, tpp);
-    let bh0 = textureSampleGrad(bump_tex, linear_sampler, uv * 0.75, duvx * 0.75, duvy * 0.75).r;
-    let bhx = textureSampleGrad(bump_tex, linear_sampler, (uv + duvx) * 0.75, duvx * 0.75, duvy * 0.75).r - bh0;
-    let bhy = textureSampleGrad(bump_tex, linear_sampler, (uv + duvy) * 0.75, duvx * 0.75, duvy * 0.75).r - bh0;
-    let kind = in.kind.x;
-    let bi = u32(in.kind.y);
+    let vis = 1.0 - smoothstep(0.3, 0.9, max(fwv.x * g.misc.y, fwv.y * g.misc.z));
+    // The paper's grain: the endpaper's, and a board's or a paper's base grain.
+    let grain = vec3<f32>(grain_at(uv, duvx, duvy), grain_at(uv + duvx, duvx, duvy), grain_at(uv + duvy, duvx, duvy));
     let v = normalize(g.eye.xyz - in.world);
     let n_geo = normalize(in.normal);
     let paper_like = kind > 0.5 && kind < 1.5;
-    // Foil stamped on the front board and the spine: the book's title from its mask in the cover
-    // store, or a made-up title, author line and small device.
+    // The view position (the camera looks down −z), for the foil's swatch and the gloss.
+    let vp = g.eye.xyz - in.world;
+
+    var albedo = b.cover.rgb;
     var foil = 0.0;
-    let cover_layer = books[bi].content.x;
-    if (cover_layer >= 0.0 && (kind < 0.5 || kind > 4.5)) {
-        let front = kind < 0.5;
-        let sx = select(SPINE_W, FRONT_W, front);
-        // The spine's uv runs from the back board's root to the front's: its region is read mirrored.
-        let across = select(1.0 - uv.x, uv.x, front);
-        let k = select(-sx, sx, front);
-        let t = vec2<f32>(select(SPINE_X, 0.0, front) + across * sx, 1.0 - uv.y);
-        let m = textureSampleGrad(cover_tex, linear_sampler, t, i32(cover_layer + 0.5), vec2<f32>(duvx.x * k, -duvx.y), vec2<f32>(duvy.x * k, -duvy.y));
-        // Clamped to its region (the sampler repeats).
-        foil = m.r * step(0.0, uv.x) * step(uv.x, 1.0);
-    } else if (kind < 0.5) {
-        let fw = max(fwv.x, fwv.y) * 0.7 + 1e-4;
-        foil = box_cov(uv, vec2<f32>(0.22, 0.765), vec2<f32>(0.86, 0.805), fw);
-        foil = max(foil, box_cov(uv, vec2<f32>(0.22, 0.725), vec2<f32>(0.68, 0.745), fw));
-        foil = max(foil, box_cov(uv, vec2<f32>(0.22, 0.17), vec2<f32>(0.5, 0.185), fw));
-        let d = abs(uv.x - 0.82) + abs(uv.y - 0.17) * 0.66;
-        foil = max(foil, 1.0 - smoothstep(0.028 - fw, 0.028 + fw, d));
-    } else if (kind > 4.5) {
-        let fw = max(fwv.x, fwv.y) * 0.7 + 1e-4;
-        foil = box_cov(uv, vec2<f32>(0.44, 0.46), vec2<f32>(0.56, 0.86), fw);
-        foil = max(foil, box_cov(uv, vec2<f32>(0.44, 0.1), vec2<f32>(0.56, 0.16), fw));
+    var gloss = 0.0;
+    var emboss = vec3<f32>(0.5);
+    var c = vec4<f32>(0.0);
+    let art = max(b.content.x, b.content.w) >= 0.0 && (kind < 0.5 || kind > 3.5);
+    if (art) {
+        c = cover_uv(b, clamp(a, vec2<f32>(0.0), vec2<f32>(1.5, 1.0)));
+        let gx = vec2<f32>(dax.x / 1.5, dax.y) * c.w;
+        let gy = vec2<f32>(day.x / 1.5, day.y) * c.w;
+        let t = textureSampleGrad(cover_tex, linear_sampler, c.xy, i32(c.z + 0.5), gx, gy);
+        albedo = t.rgb;
+        foil = t.a;
+        let q = c.z - 4.0 * floor(c.z / 4.0);
+        let qy = floor(q / 2.0);
+        let mu = 0.5 * (c.xy + vec2<f32>(q - 2.0 * qy, qy));
+        let ml = m4.w + floor(c.z / 4.0);
+        let hx = gx * 0.5;
+        let hy = gy * 0.5;
+        let mk = textureSampleGrad(cover_tex, linear_sampler, mu, i32(ml + 0.5), hx, hy);
+        gloss = mk.r;
+        emboss = vec3<f32>(mk.g, textureSampleGrad(cover_tex, linear_sampler, mu + hx, i32(ml + 0.5), hx, hy).g, textureSampleGrad(cover_tex, linear_sampler, mu + hy, i32(ml + 0.5), hx, hy).g);
     }
-    // Bump: the cloth weave, or the paper grain on the endpaper.
-    let h0 = cloth_height(uv) * vis_weave;
-    let hx = cloth_height(uv + duvx) * vis_weave - h0;
-    let hy = cloth_height(uv + duvy) * vis_weave - h0;
-    let dh = select(vec2<f32>(hx, hy) * 0.06 * (1.0 - foil), vec2<f32>(bhx, bhy) * g.bounce2.w, paper_like);
+    // Glitter: a sparse scatter of flakes over the art.
+    let cell = floor(a * vec2<f32>(900.0, 600.0));
+    let flake = hashu(cell.x, cell.y);
+    let glit = m2.w * smoothstep(0.9, 1.0, flake) * vis;
+
+    // 1. Bump: the base grain (worn off by foil, gloss and glitter) overlaid with the emboss.
+    var base = vec3<f32>(0.5);
+    if (m4.z < 0.5) {
+        base = 0.5 + (vec3<f32>(cloth_height(uv), cloth_height(uv + duvx), cloth_height(uv + duvy)) - 0.5) * vis;
+    } else if (m4.z < 2.5) {
+        base = grain;
+    }
+    let bs = max(max(m0.z, m0.w), 1e-5);
+    let worn = max(0.0, (1.0 - foil * m1.z) * (1.0 - gloss * m2.y * 10.0) * (1.0 - glit));
+    var hgt = vec3<f32>(0.0);
+    for (var i = 0; i < 3; i++) {
+        hgt[i] = bs * overlay(0.5 + (base[i] - 0.5) * m0.z / bs * worn, 0.5 + (emboss[i] - 0.5) * m0.w / bs);
+    }
+    var dh = hgt.yz - hgt.x;
+    if (paper_like) {
+        dh = (grain.yz - grain.x) * g.bounce2.w;
+    }
     let r1 = cross(sy, n_geo);
     let r2 = cross(n_geo, sx);
     let det = dot(sx, r1);
     let n = normalize(abs(det) * n_geo - sign(det) * (dh.x * r1 + dh.y * r2));
 
-    var albedo = books[bi].cover.rgb;
-    var shininess = 8.0 / 4.25;
-    var strength = 0.35;
+    // 3. Foil: the swatch looked up by the board's turn and its place in view; silver foil keeps the
+    // swatch's colours for its glints.
+    var rainbow = vec3<f32>(1.0);
+    var plain = vec3<f32>(1.0);
+    var foil_mask = 0.0;
+    if (art) {
+        let fd = m1.y;
+        let idx = 0.5 * vec2<f32>(sin(-n.y * fd + vp.y * fd / 10.0 + m1.w), cos(-n.x * fd + vp.x * fd / 10.0 + m1.w));
+        let sw = cover_uv(b, vec2<f32>(0.05 * (0.5 + 0.9 * idx.x), 0.5 + 0.98 * idx.y));
+        var swatch = textureSampleLevel(cover_tex, linear_sampler, sw.xy, i32(sw.z + 0.5), 1.0).rgb;
+        if (m2.x > 0.0) {
+            rainbow = swatch;
+            swatch = mix(swatch, vec3<f32>(0.86, 0.88, 0.92), m2.x);
+            plain = swatch;
+            foil_mask = saturate(foil * m1.z);
+        }
+        albedo = mix(albedo, swatch, foil * m1.z);
+    }
+    // 4-6. Gloss shines where it is varnished; glitter flakes catch the light from some angles.
+    var strength = m0.y + foil * m1.x + gloss * m2.z + glit * step(0.7, fract(flake * 91.7 + 3.0 * (v.x + v.y))) * 6.0;
+    // 7. Bare cloth: the weave's gaps, and fibres.
+    var cloth = saturate(1.0 - foil * m1.z - gloss * m2.y * 10.0 - glit);
+    var shininess = m0.x / 4.25;
     var spec = vec3<f32>(1.0);
-    var cloth = 1.0;
     if (paper_like) {
-        albedo = srgb_to_linear(endpaper(bi, uv, fwv));
+        albedo = srgb_to_linear(endpaper(u32(in.kind.y), uv, fwv));
         shininess = 30.0 / 4.25;
         strength = 0.0;
         spec = vec3<f32>(0.02);
@@ -878,39 +959,35 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
         albedo = vec3<f32>(0.08);
         cloth = 0.0;
     } else {
-        // Cloth: a weave that fades once it is finer than a pixel, and fibres.
-        let gap = smoothstep(0.0, 0.3, 0.52 - cloth_height(uv));
-        let weave = 1.0 - 0.3 * gap * vis_weave;
+        let gap = smoothstep(0.0, 0.3, 0.52 - base.x);
         let t = uv * vec2<f32>(g.misc.y, g.misc.z);
         let fib = value_noise(t * vec2<f32>(9.0, 0.45)) + value_noise(t * vec2<f32>(0.45, 9.0)) - 1.0;
-        albedo *= weave * (1.0 + fib * 0.05 * vis_weave);
-        // Foil: the accent colour, smooth and bright where it catches the light.
-        albedo = mix(albedo, books[bi].accent.rgb, foil);
-        cloth = 1.0 - foil;
-        shininess = mix(shininess, 30.0, foil);
-        strength = mix(strength, 1.3, foil);
-        spec = mix(spec, books[bi].accent.rgb, foil);
+        albedo *= mix(1.0, (1.0 - m3.z * gap * vis) * (1.0 + fib * m3.w * vis), cloth);
     }
-    let wrap = 0.3 * cloth;
-    let key_vis = shadow_pcf(shadow_coord(in.world, n_geo), g.shadow.z, 5, ign(in.clip.xy));
-    var c = g.ambient.rgb * albedo / PI;
-    let lights = array<Light, 3>(Light(g.key_dir.xyz, g.key_color.rgb * key_vis), Light(g.sun_dir.xyz, g.sun_color.rgb), shadowed_spot(in.world, n_geo, in.clip.xy));
+    // 8. Light: wrapped diffuse and a softened, cloth-dulled Blinn-Phong highlight, Charlie sheen on
+    // bare cloth, and how much the foil glints.
+    let key_seen = shadow_pcf(shadow_coord(in.world, n_geo), g.shadow.z, 5, ign(in.clip.xy));
+    var col = g.ambient.rgb * albedo / PI;
+    let lights = array<Light, 3>(Light(g.key_dir.xyz, g.key_color.rgb * key_seen), Light(g.sun_dir.xyz, g.sun_color.rgb), shadowed_spot(in.world, n_geo, in.clip.xy));
+    var glint = 0.0;
     for (var i = 0; i < 3; i++) {
         let l = lights[i];
-        c += blinn_phong(n, v, l, albedo, spec, shininess, strength * mix(1.0, 0.3, cloth), wrap);
-        if (cloth > 0.5) {
-            // Charlie sheen on bare cloth.
-            let h = normalize(l.dir + v);
-            let nh = saturate(dot(n, h));
-            let nl = saturate(dot(n, l.dir));
+        col += blinn_phong(n, v, l, albedo, spec, shininess, strength * mix(1.0, m3.x, cloth), m4.y * cloth);
+        let h = normalize(l.dir + v);
+        let nh = saturate(dot(n, h));
+        let nl = saturate(dot(n, l.dir));
+        glint += pow(nh, 8.0) * nl * luma(l.color);
+        if (cloth * m3.y > 0.001) {
             let nv = saturate(dot(n, v));
-            let r = 0.55;
+            let r = max(m4.x, 0.07);
             let sin2h = max(1.0 - nh * nh, 0.0078125);
             let d = (2.0 + 1.0 / r) * pow(sin2h, 0.5 / r) / (2.0 * PI);
-            let vis = 1.0 / (4.0 * (nl + nv - nl * nv) + 0.05);
-            c += nl * l.color * mix(albedo, vec3<f32>(1.0), 0.35) * d * vis * 0.6;
+            let vis_s = 1.0 / (4.0 * (nl + nv - nl * nv) + 0.05);
+            col += nl * l.color * mix(albedo, vec3<f32>(1.0), 0.35) * d * vis_s * m3.y * cloth;
         }
     }
+    // 9. Silver foil takes its swatch's colours where it glints.
+    col *= mix(vec3<f32>(1.0), rainbow / max(plain, vec3<f32>(0.05)), smoothstep(0.15, 1.5, glint) * foil_mask);
     if (paper_like) {
         // Light bounced onto the pastedown: four soft blobs, each tinted a little apart.
         let rs = max(0.1, g.bounce2.x);
@@ -921,12 +998,12 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
             let f = 1.0 - saturate(length(uv - at[i].xy) / (rs * at[i].z));
             glow += f * f * tint[i];
         }
-        c += glow * g.bounce.rgb * g.bounce.w * 0.06;
+        col += glow * g.bounce.rgb * g.bounce.w * 0.06;
         let gr = rand2(in.clip.xy) - 0.5;
-        let mask = 0.3 + 0.7 * (1.0 - smoothstep(0.3, 1.2, luma(c)));
-        c += gr * mask * g.bounce2.z;
+        let mask = 0.3 + 0.7 * (1.0 - smoothstep(0.3, 1.2, luma(col)));
+        col += gr * mask * g.bounce2.z;
     }
-    return vec4<f32>(raw_out(c), 1.0);
+    return vec4<f32>(raw_out(col), 1.0);
 }
 
 // The wall behind: transparent except where the book's shadow falls on it.

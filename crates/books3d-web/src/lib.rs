@@ -289,10 +289,11 @@ impl BookView {
     }
 
     /// Book `book`'s content: whether it has pages of its own (blank paper until each page's
-    /// texture is up, instead of the placeholder art), and its cover's layer in the cover store (−1:
-    /// the made-up foil).
-    pub fn set_content(&mut self, book: u32, content: bool, cover: i32) {
-        self.stage.set_content(book as usize, content, cover);
+    /// texture is up, instead of the placeholder art), where its cover art is in the cover store
+    /// (`slot`: a quarter-layer slot, layer × 4 + slot; `layer`: a whole layer; −1: none), and its
+    /// cover's material (20 numbers, `books3d_engine`'s `COVER_MATERIAL` layout).
+    pub fn set_content(&mut self, book: u32, content: bool, slot: i32, layer: i32, material: &[f32]) {
+        self.stage.set_content(book as usize, content, slot, layer, material);
     }
 
     /// Makes a new page store (`layers` pages of `width` × `height` with `levels` mips) or, with
@@ -325,15 +326,16 @@ impl BookView {
         }
     }
 
-    /// Writes `pixels` (RGBA, 8 bits a channel, `width` × `height`, the size of that mip level) into mip
-    /// `level` of layer `layer` of the page store: where the browser's copy of a canvas waits on the GPU
-    /// (WebGL 2 reads a texture array's image back through the CPU, and Safari's WebGPU stalls too).
-    pub fn upload_pixels(&mut self, layer: u32, level: u32, width: u32, height: u32, pixels: &[u8]) {
+    /// Writes `pixels` (RGBA, 8 bits a channel, `width` × `height`) at (`x`, `y`) of mip `level` of
+    /// layer `layer` of the page store (where the browser's copy of a canvas waits on the GPU: WebGL 2
+    /// reads a texture array's image back through the CPU, and Safari's WebGPU stalls too) or, with
+    /// `cover`, the cover store (whose alpha is data, which a canvas would premultiply).
+    pub fn upload_pixels(&mut self, cover: bool, layer: u32, level: u32, x: u32, y: u32, width: u32, height: u32, pixels: &[u8]) {
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
-                texture: self.stage.store(false),
+                texture: self.stage.store(cover),
                 mip_level: level,
-                origin: wgpu::Origin3d { x: 0, y: 0, z: layer },
+                origin: wgpu::Origin3d { x, y, z: layer },
                 aspect: wgpu::TextureAspect::All,
             },
             pixels,

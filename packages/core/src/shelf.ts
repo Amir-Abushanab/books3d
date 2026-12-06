@@ -1,7 +1,7 @@
 import { contentDesign } from "./book.ts";
 import { resolveContent, type BookContent } from "./content.ts";
 import { DEFAULT_PARAMS, designArray, paramsArray, type Design, type Params } from "./model.ts";
-import { mount, type Backend } from "./mount.ts";
+import { lookOf, mount, type Backend } from "./mount.ts";
 
 /** A book on the shelf: its look, and its content (`title`, `author`, `pages`). */
 export type ShelfBook = Partial<Design> & BookContent;
@@ -74,7 +74,7 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
   const m = await mount(canvas, {
     designs: all,
     contents,
-    inks: designs.map((d) => d.ink),
+    looks: designs.map(lookOf),
     params: paramsArray(params),
     shelf: true,
     selected: options.selected ?? 0,
@@ -129,6 +129,6 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
 
 /** A shelf book's design fields (its content fields left out). */
 function designOf(b: ShelfBook): Partial<Design> {
-  const { title: _t, author: _a, pages: _p, pageStyle: _s, pageSize: _z, fonts: _f, lang: _l, dir: _d, ...design } = b;
+  const { title: _t, author: _a, coverArt: _c, pages: _p, pageStyle: _s, pageSize: _z, fonts: _f, lang: _l, dir: _d, ...design } = b;
   return design;
 }

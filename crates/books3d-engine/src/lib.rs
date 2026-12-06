@@ -42,7 +42,7 @@ pub struct Design {
     /// The endpapers' stock, printed all over with a small mark in a little of the ink: pasted inside
     /// the boards and the first and last leaves.
     pub endpaper: [f32; 3],
-    /// The foil on the boards (and a zine's cover print).
+    /// The foil's colour (the host draws the covers with it).
     pub accent: [f32; 3],
     /// A right-to-left book: bound on the right, turning from left to right. It is drawn mirrored
     /// (the hosts hand it pages and covers drawn mirrored, so they read the right way round); the
@@ -134,6 +134,12 @@ const CLOSED_NEAR: f32 = 28.0;
 pub(crate) const BOARD_SQUARE: f32 = 0.36;
 /// The closed book's spine bulges this far past the block's spine edge.
 pub(crate) const SPINE_BULGE: f32 = 0.35;
+
+/// A cover's material until the host gives one (a cloth case): shininess, reflectiveness, the base
+/// grain's and the emboss's bump scales; foil specular, detail, opacity, offset; foil silver, gloss
+/// opacity and specular, glitter opacity; cloth gloss, sheen, weave, fibre; sheen roughness, wrap,
+/// the base grain (0 cloth, 1 board, 2 paper, 3 none), and the first layer of the cover store's masks.
+const COVER_MATERIAL: [f32; 20] = [8.0, 0.35, 0.05, 0.1, 0.3, 2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.6, 0.3, 0.05, 0.55, 0.3, 0.0, 0.0];
 
 /// A lighting preset. Colours are sRGB hex.
 struct Preset {
@@ -301,16 +307,29 @@ struct Slot {
     /// Its mesh while at rest, built once.
     mesh: Option<(Vec<Vertex>, [u32; 4])>,
     /// Whether it has pages of its own (else the placeholder art), each content page's layer in the
-    /// page store (−1: blank paper until it is up), and its cover's layer in the cover store.
+    /// page store (−1: blank paper until it is up), its cover art's slot and whole layer in the cover
+    /// store (−1: none), and the cover's material.
     content: bool,
     layers: Vec<i32>,
-    cover: i32,
+    cover: [i32; 2],
+    material: [f32; 20],
 }
 
 impl Slot {
     fn new(design: Design, params: Params, reduced: bool) -> Self {
         let book = Stage::make_book(&design, design.page, params, reduced);
-        Self { book, design, model: Mat4::IDENTITY, rot: Mat4::IDENTITY, mirror: 0.0, mesh: None, content: false, layers: Vec::new(), cover: -1 }
+        Self {
+            book,
+            design,
+            model: Mat4::IDENTITY,
+            rot: Mat4::IDENTITY,
+            mirror: 0.0,
+            mesh: None,
+            content: false,
+            layers: Vec::new(),
+            cover: [-1; 2],
+            material: COVER_MATERIAL,
+        }
     }
 
     /// The layer a page id is drawn from (−1: none).
@@ -541,12 +560,17 @@ impl Stage {
     }
 
     /// Book `i`'s content: whether it has pages of its own (each blank paper until its texture is up,
-    /// instead of the placeholder art), and the layer of the cover store holding its title (−1: the
-    /// made-up foil).
-    pub fn set_content(&mut self, i: usize, content: bool, cover: i32) {
+    /// instead of the placeholder art), where its cover art is in the cover store (`slot`: layer × 4 +
+    /// slot, the spine as it is and the rest at a third; `layer`: a whole layer; −1: none, the board
+    /// is its design colour), and its cover's material (`COVER_MATERIAL`'s layout; missing values
+    /// keep theirs).
+    pub fn set_content(&mut self, i: usize, content: bool, slot: i32, layer: i32, material: &[f32]) {
         if let Some(s) = self.slots.get_mut(i) {
             s.content = content;
-            s.cover = cover;
+            s.cover = [slot, layer];
+            for (m, x) in s.material.iter_mut().zip(material) {
+                *m = *x;
+            }
             s.mesh = None;
             if !content {
                 s.layers.clear();
@@ -569,13 +593,13 @@ impl Stage {
     }
 
     /// Makes a new page store (`cover` false: `layers` page faces of `width` × `height` with
-    /// `levels` mips, sRGB) or cover store (title masks). Every book's pages (or covers) are
+    /// `levels` mips, sRGB) or cover store (cover art and masks, raw). Every book's pages (or covers) are
     /// unmapped: the host copies images into the new one (`store`) and maps them again.
     pub fn make_store(&mut self, device: &wgpu::Device, cover: bool, width: u32, height: u32, layers: u32, levels: u32) {
         self.renderer.make_store(device, cover, width, height, layers, levels);
         for s in &mut self.slots {
             if cover {
-                s.cover = -1;
+                s.cover = [-1; 2];
             } else {
                 s.layers.clear();
             }
@@ -1427,10 +1451,10 @@ impl Stage {
                 ink: rgb(s.design.ink),
                 cover: rgb(s.design.cover),
                 endpaper: rgb(s.design.endpaper),
-                accent: rgb(s.design.accent),
                 // A zine's pages take their colour raw.
                 look: [1.0, 1.0, if s.design.zine { 1.0 } else { 0.0 }, 0.0],
-                content: [s.cover as f32, if s.content { 1.0 } else { 0.0 }, if s.design.rtl { 1.0 } else { 0.0 }, 0.0],
+                content: [s.cover[0] as f32, if s.content { 1.0 } else { 0.0 }, if s.design.rtl { 1.0 } else { 0.0 }, s.cover[1] as f32],
+                mat: bytemuck::cast(s.material),
             })
             .collect();
         // The books at rest: their meshes, built once, go up only when the set changes.

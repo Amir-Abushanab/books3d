@@ -4,9 +4,18 @@ import type { Content } from "./content.ts";
 import { designFlag } from "./model.ts";
 import { Sound } from "./sound.ts";
 import { TextLayer } from "./text-layer.ts";
-import { letterCovers, PageTextures } from "./textures.ts";
+import { CoverStore, type CoverLook } from "./covers.ts";
+import { PageTextures } from "./textures.ts";
 
 export type Backend = "webgpu" | "webgl";
+
+/** A book's colours as the page side draws with them: its ink, and its cover's. */
+export interface Look extends CoverLook {
+  ink: string;
+}
+
+/** A design's colours. */
+export const lookOf = (d: { ink: string; cover: string; accent: string }): Look => ({ ink: d.ink, cover: d.cover, accent: d.accent });
 
 // `BookView.pointer` kinds.
 const KIND_DOWN = 0;
@@ -96,9 +105,9 @@ function freshCanvas(old: HTMLCanvasElement): HTMLCanvasElement {
 export interface MountOptions {
   /** One design, or several one after another for a shelf. */
   designs: Float32Array;
-  /** What each book says, and its ink colour (CSS). */
+  /** What each book says, and its colours (CSS). */
   contents: Content[];
-  inks: string[];
+  looks: Look[];
   params: Float32Array;
   shelf: boolean;
   selected: number;
@@ -131,8 +140,8 @@ export interface Mounted {
   setSound(on: boolean): void;
   /** Loads a part of the engine (retried once); resolves at once when it is loaded. */
   need(part: Part): Promise<void>;
-  /** Book `i`'s content, or its ink colour, changed. */
-  setContent(i: number, content: Content, ink: string): void;
+  /** Book `i`'s content, or its colours (or thickness), changed. */
+  setContent(i: number, content: Content, look: Look): void;
   destroy(): void;
 }
 
@@ -234,8 +243,16 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
 
   // Content: covers lettered once, page images drawn for the book in hand as they are wanted.
   const contents = o.contents;
-  const inks = o.inks;
-  letterCovers(view, contents);
+  const looks = o.looks;
+  const covers = new CoverStore(
+    {
+      view,
+      height: () => canvas.height,
+      busy: () => frame !== 0,
+      wake,
+    },
+    o.shelf,
+  );
   const pages = new PageTextures({
     view,
     get canvas() {
@@ -248,7 +265,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     busy: () => frame !== 0,
     wake,
   });
-  pages.setBook(selected, contents[selected], inks[selected]);
+  pages.setBook(selected, contents[selected], looks[selected].ink);
 
   // Accessibility: the label, description, live region and the open spread's text beside the canvas.
   const fields = o.designs.length / Math.max(1, contents.length);
@@ -290,7 +307,8 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       selected = s;
       page = view.opened();
       isOpen = view.is_open();
-      pages.setBook(selected, contents[selected], inks[selected]);
+      pages.setBook(selected, contents[selected], looks[selected].ink);
+      covers.setFocus(selected);
       changed();
       o.onSelect?.(s);
     }
@@ -450,11 +468,11 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     },
     setSound: (on) => sound.set(on),
     need,
-    setContent(i, content, ink) {
+    setContent(i, content, look) {
       contents[i] = content;
-      inks[i] = ink;
-      letterCovers(view, contents);
-      if (i === selected) pages.setBook(i, content, ink);
+      looks[i] = look;
+      covers.set(i, content, look);
+      if (i === selected) pages.setBook(i, content, look.ink);
       settled();
       wake();
     },
@@ -464,6 +482,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       clearTimeout(sleeper);
       clearTimeout(speaker);
       pages.destroy();
+      covers.destroy();
       sound.destroy();
       text.destroy();
       mirror.destroy(canvas);
@@ -482,5 +501,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   };
   settled();
   wake();
+  // Covers are drawn once the frame loop is in place (they ask for frames as they go up).
+  covers.setAll(contents, looks, selected);
   return m;
 }

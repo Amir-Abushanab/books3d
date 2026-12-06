@@ -5,8 +5,7 @@
  * jump is heading), least recently wanted out first. Pages are drawn one at a time, the decode off
  * the main thread and the drawing and copying in the gaps after two frames (the page itself in one,
  * its smaller levels and the copies in the next), so turning never waits on them; until a page is
- * up it is blank paper, never the page that layer held before. Covers' titles go into the cover
- * store once, at the start.
+ * up it is blank paper, never the page that layer held before.
  *
  * The copy: the browser copies each level's canvas into the texture, GPU to GPU where it can
  * (Chromium's WebGPU: a tenth of a millisecond). Where that copy instead waits on the GPU (WebGL 2
@@ -20,7 +19,7 @@
 import type { BookView } from "../wasm/pkg/books3d_web.js";
 import type { Content } from "./content.ts";
 import { PAGE_ASPECT } from "./page.ts";
-import { COVER_SIZE, drawCover, drawLevels, levelCanvases, PageRaster } from "./raster.ts";
+import { drawLevels, levelCanvases, PageRaster } from "./raster.ts";
 
 /** Layers in the page store: the spread and its show-through, a turn either way, and the rest of what the engine draws. */
 const LAYERS = 12;
@@ -243,30 +242,10 @@ export class PageTextures {
   private write(layer: number, level: number): void {
     const c = this.levels[level];
     const data = c.getContext("2d")?.getImageData(0, 0, c.width, c.height).data;
-    if (data) this.host.view.upload_pixels(layer, level, c.width, c.height, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    if (data) this.host.view.upload_pixels(false, layer, level, 0, 0, c.width, c.height, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
   }
 
   destroy(): void {
     this.destroyed = true;
   }
-}
-
-/**
- * Letters every titled book's cover into the cover store, one layer each, and tells the engine
- * which books have pages of their own.
- */
-export function letterCovers(view: BookView, contents: readonly Content[]): void {
-  const titled = contents.flatMap((c, i) => (c.title ? [i] : []));
-  if (titled.length) {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = COVER_SIZE;
-    const levels = levelCanvases(COVER_SIZE, COVER_SIZE);
-    view.make_store(true, COVER_SIZE, COVER_SIZE, titled.length, levels.length);
-    titled.forEach((i, layer) => {
-      drawCover(canvas, contents[i].title, contents[i].author, view.spine_aspect(i), contents[i].dir === "rtl");
-      drawLevels(canvas, levels, "#000");
-      levels.forEach((c, level) => view.upload(true, layer, level, c));
-    });
-  }
-  contents.forEach((c, i) => view.set_content(i, c.pages != null, titled.indexOf(i)));
 }
