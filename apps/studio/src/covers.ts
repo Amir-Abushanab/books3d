@@ -147,13 +147,24 @@ function lozenge(g: G, x: number, y: number, w: number, h: number): void {
   g.closePath();
 }
 
-/** A rainbow swatch for holographic (silver) foil. */
+/**
+ * A rainbow swatch for holographic (silver) foil: the hue runs down the swatch one and a half
+ * times, which the board's turn sweeps (the lookup's y follows the normal's x), and once across it,
+ * which its tilt and its height in view sweep, so the foil changes colour as the book turns and
+ * bands from head to foot.
+ */
 function rainbow(g: G, r: CoverRect): void {
-  const grad = g.createLinearGradient(r.x, r.y, r.x + r.width, r.y + r.height);
-  const hues = ["#ff6b7d", "#ffb347", "#f5f05a", "#5fe39a", "#4fc3ff", "#8f7bff", "#ff6fd0", "#ff6b7d", "#ffb347", "#5fe39a", "#4fc3ff"];
-  hues.forEach((c, i) => grad.addColorStop(i / (hues.length - 1), c));
-  g.fillStyle = grad;
-  g.fillRect(r.x, r.y, r.width, r.height);
+  const cols = 24;
+  const rows = 96;
+  const w = r.width / cols;
+  const h = r.height / rows;
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const hue = 360 * (i / cols + 1.5 * (j / rows));
+      g.fillStyle = `hsl(${hue.toFixed(1)} 85% 64%)`;
+      g.fillRect(r.x + i * w, r.y + j * h, w + 0.5, h + 0.5);
+    }
+  }
 }
 
 /** What a design is given: the pen, the layout's regions, and the book. */
@@ -722,7 +733,7 @@ const designs: Record<string, Design> = {
   },
   // Card suits in rows, pressed in; the title in holographic foil within a frame of hearts.
   "Alice’s Adventures in Wonderland": {
-    material: { ...CLOTH, foilSilver: 0.7, foilDetail: 2.6, foilSpecular: 0.9, foilOffset: 0.6 },
+    material: { ...CLOTH, foilSilver: 0.2, foilDetail: 3.2, foilSpecular: 0.9, foilOffset: 0.6 },
     holo: true,
     front: (c) => {
       const { d, F, H } = c;
@@ -990,7 +1001,7 @@ const designs: Record<string, Design> = {
   },
   // Gears behind a varnished dial; the title in holographic foil.
   "The Time Machine": {
-    material: { ...BOARD, foilSilver: 0.7, foilDetail: 3.2, foilSpecular: 1, glossOpacity: 0.08, glossSpecular: 0.1 },
+    material: { ...BOARD, foilSilver: 0.2, foilDetail: 3.4, foilSpecular: 1, glossOpacity: 0.08, glossSpecular: 0.1 },
     holo: true,
     front: (c) => {
       const { d, F, H } = c;
