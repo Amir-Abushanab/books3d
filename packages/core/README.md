@@ -61,7 +61,33 @@ const book = await createBook(canvas, {
 
 `dir: "rtl"` makes a right-to-left book (Arabic, Hebrew, Persian, Urdu; `"ltr"` is the default), on a book or a shelf's book: it is bound on the right and turns from left to right, so page 1 is on the left of its spread with the rectos (a drag from left to right, ArrowLeft or a swipe toward the right turns forward; on a phone read mode swipes the other way), the closed book opens from the left, and the pages' margins, running heads, folios and fore-edges are mirrored. Its pages' text is set `dir="rtl"`, as are the article beside the canvas and its live region. Pass `paginateAsync()` the same `dir` (with `break-before: right`, a right-to-left book's right-hand page is a verso; `recto` and `verso` say which you mean either way). A shelf can mix the two: its right-to-left books stand in the row as the others do, their spines lettered to read the same way.
 
-Pages are drawn as images, which can't reach the document's web fonts or images: system fonts need nothing, a web font goes in `fonts: [{ family, url }]` (fetched and embedded; same origin or CORS), and `<img>` sources are fetched and embedded the same way (an image that can't be fetched, or doesn't decode, is left out of the page, so it draws no broken-image icon). `title` and `author` are lettered on the front board and the spine in foil (without a title the boards keep their made-up foil). A shelf's books take the same fields: `books: [{ cover: "#2b3352", title: "Moby-Dick", author: "Herman Melville" }, …]`. `book.setContent({ … })` changes them later.
+Pages are drawn as images, which can't reach the document's web fonts or images: system fonts need nothing, a web font goes in `fonts: [{ family, url }]` (fetched and embedded; same origin or CORS), and `<img>` sources are fetched and embedded the same way (an image that can't be fetched, or doesn't decode, is left out of the page, so it draws no broken-image icon). `title` and `author` are stamped on the front board and the spine in foil, unless the book has its own cover (below). A shelf's books take the same fields: `books: [{ cover: "#2b3352", title: "Moby-Dick", author: "Herman Melville" }, …]`. `book.setContent({ … })` changes them later.
+
+## Covers
+
+A book's case is drawn from an atlas 1.5 times as wide as it is high, laid out as the case opened flat and seen from outside, in units of its height: the foil swatch `[0, 0.05)`, the back board `[0.05, 0.7)` (its fore-edge on the left), the spine `[0.7, 0.85)` (head up) and the front board `[0.85, 1.5)`. Each board's region is its whole outside, from the spine joint to the fore-edge and from square to square; the spine's is its whole round, whatever the book's thickness, so draw spine art at the spine's own proportions (`layout.spineAspect`, its width over its height) and it is squeezed into the strip. Spine lettering conventionally runs from head to foot with the letters' tops toward the front board. The swatch is the colours foil takes as the board turns and moves in view (its middle faces the viewer): a gradient of one metal for gold or copper foil, a rainbow for holographic foil (with `foilSilver: 1`).
+
+```ts
+const book = await createBook(canvas, {
+  title: "Built to Last",
+  coverArt: {
+    // An image of the whole atlas (URL, <img>, canvas, ImageBitmap…), or of its parts:
+    art: { front: "/covers/front.jpg", spine: "/covers/spine.jpg", back: "/covers/back.jpg" },
+    foil: "/covers/foil.png", // white where foil is stamped, in the atlas layout
+    gloss: { front: glossCanvas }, // white where it is varnished
+    // …or draw any pass yourself (after the images), in the layout's pixels:
+    draw(g, pass, layout) {
+      if (pass === "emboss") {
+        g.fillStyle = "#404040"; // darker is pressed in, lighter raised (from mid-grey)
+        g.fillRect(layout.front.x + 40, 60, layout.front.width - 80, 8);
+      }
+    },
+    material: { grain: "board", foilSpecular: 0.8, foilDetail: 3 },
+  },
+});
+```
+
+`art` starts as the design's `cover` colour with a gold-like swatch made from its `accent`; `foil` and `gloss` start black (none) and `emboss` mid-grey (flat); foil is pressed in a little wherever it is. `draw(g, pass, layout)` runs for each pass (`"art"`, `"foil"`, `"gloss"`, `"emboss"`) with the context already scaled to the layout (gloss and emboss are kept at half size), and `layout` gives the regions as pixel rectangles (`swatch`, `back`, `spine`, `front`), `spineAspect` and the design's `cover` and `accent`; `onSpine(g, layout, (across) => …)` turns the context to write down the spine in its own proportions, and `metalSwatch(g, layout.swatch, colour)` paints a metal's swatch. A right-to-left book's art is mirrored for it. Without `art` or `draw`, a book is its design's colour with its `title` and `author` stamped in foil (untitled, a made-up title). `material` (`CoverMaterial`) sets what the case is made of: `grain` (`"cloth"` by default, `"board"` for paper over board, `"paper"`, `"none"`, each with its own cloth defaults), `shininess` and `reflectiveness`, `grainBump` and `embossBump`, the foil's `foilSpecular` (negative dulls it), `foilDetail` (how fast its colour sweeps the swatch), `foilOpacity`, `foilOffset` and `foilSilver`, `glossOpacity` and `glossSpecular`, `glitter`, and the bare cloth's `clothGloss`, `clothSheen`, `clothWeave`, `clothFibre`, `clothSheenRoughness` and `clothWrap`. A shelf's books take `coverArt` too; images given as URLs must be same-origin or served with CORS.
 
 The canvas is labelled for screen readers with the title and where it is open ("Built to Last, book. Open at pages 12–13 of 240."), and described (`aria-describedby`) with how to work it. Next to it, visually hidden, is the open spread as real HTML: an `<article>` with the title as its heading and each page's content in a region labelled "Page N", the same HTML its image was drawn from. Screen readers read it, and find-in-page and copy reach it; read mode uses it too. A polite live region announces a turn once it has settled ("Pages 12–13 of 240", "Opened at page 1 of 240", "Closed", on a shelf "Moby-Dick, 1 of 11"): a jump, or an arrow key held down, is announced once, at its end. The canvas shows a focus ring for keyboard focus (`:focus-visible`; your own outline rules win), and Page Up and Page Down turn as the arrow keys do.
 
