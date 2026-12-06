@@ -171,6 +171,7 @@ pub struct Renderer {
     shadow_size: u32,
     shadow_view: wgpu::TextureView,
     spot_view: wgpu::TextureView,
+    spot_made: bool,
     spot_globals: wgpu::Buffer,
     spot_group: wgpu::BindGroup,
     targets: Option<Targets>,
@@ -462,7 +463,8 @@ impl Renderer {
             ..Default::default()
         });
         let shadow_view = shadow_map(device, shadow_size);
-        let spot_view = shadow_map(device, SPOT_SHADOW_SIZE);
+        // The spot casts a shadow in the dark theme only: its map is made the first time it does.
+        let spot_view = shadow_map(device, 1);
         // Empty until the host has content to show.
         let pages = Store::new(device, 1, 1, 2, 1, PAGE_FORMAT);
         let covers = Store::new(device, 1, 1, 2, 1, COVER_FORMAT);
@@ -543,6 +545,7 @@ impl Renderer {
             shadow_size,
             shadow_view,
             spot_view,
+            spot_made: false,
             spot_globals,
             spot_group,
             targets: None,
@@ -666,6 +669,12 @@ impl Renderer {
             self.shadow_view = shadow_map(device, self.shadow_size);
             self.rebind(device);
         }
+        let spot = frame.globals.spot_shadow[3] > 0.5;
+        if spot && !self.spot_made {
+            self.spot_made = true;
+            self.spot_view = shadow_map(device, SPOT_SHADOW_SIZE);
+            self.rebind(device);
+        }
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&frame.globals));
         let nb = frame.books.len().min(MAX_BOOKS);
         if nb > 0 {
@@ -704,13 +713,13 @@ impl Renderer {
         let t = self.targets.as_ref().expect("made above");
         let p = &self.pipelines;
         let mut encoder = device.create_command_encoder(&Default::default());
-        let spot = frame.globals.spot_shadow[3] > 0.5;
         if spot {
             let mut g = frame.globals;
             g.light_view_proj = g.spot_view_proj;
             queue.write_buffer(&self.spot_globals, 0, bytemuck::bytes_of(&g));
         }
-        for (view, group) in [(&self.shadow_view, &self.shadow_group), (&self.spot_view, &self.spot_group)] {
+        // The spot's pass only while it casts a shadow (its map is otherwise unread).
+        for (view, group) in [(&self.shadow_view, &self.shadow_group), (&self.spot_view, &self.spot_group)].into_iter().take(1 + usize::from(spot)) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow"),
                 color_attachments: &[],
@@ -721,9 +730,6 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
-            if std::ptr::eq(group, &self.spot_group) && !spot {
-                continue;
-            }
             pass.set_bind_group(0, group, &[]);
             pass.set_bind_group(1, &self.slots_group, &[0]);
             pass.set_pipeline(&p.mesh_shadow);
