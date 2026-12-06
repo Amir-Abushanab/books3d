@@ -112,6 +112,8 @@ While the open book is at rest, the spread's text also lies over the 3D pages, t
 
 ## How it works
 
+Where the memory goes (the GPU targets and stores on a desktop and a phone, before and after), and the options left open with what each would save: [PERFORMANCE.md](PERFORMANCE.md).
+
 How the pages move:
 
 - **No cloth.** Six leaves around the reading position are live; the rest of the book is two blocks, one either side. Each live leaf has one number, its angle at the spine (0 lying right, π lying left), driven by a damped spring toward the side it belongs on: gentle far away, heavily damped over the last 54°, so it lands without bouncing. Over those last degrees it keeps at least 0.006 rad a frame toward its stack and lands on it exactly: the spring alone would leave it creeping the last few for seconds after its shape had stopped changing, and the book drawing all that while (now it stops about two seconds after a turn begins). When several leaves are in the air they move at a steady pace instead (0.18 rad a frame): each eases to it, a fifth of the difference a frame, and keeps it until it lands, so a leaf already on its way speeds up smoothly as others join it and never slows back down when they land. A leaf never passes the one above it, and a turn that would take a leaf still in the air out of the six waits for it to land (a held arrow key turns pages as fast as they clear the window, and stops when it is let go).
