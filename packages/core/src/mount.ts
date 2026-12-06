@@ -349,7 +349,9 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     sync();
     if (moving || held.size > 0) {
       text.hide();
-      frame = requestAnimationFrame(tick);
+      // Through `wake`: the frame's own work (a new book in hand, a cover up) may have asked for the
+      // next one already, and a second request would draw the scene twice a frame from then on.
+      wake();
     } else {
       text.show(view, contents[selected], page, books.leaves(selected), isOpen);
       // At rest: a settled turn is announced now.
