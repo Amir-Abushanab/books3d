@@ -24,9 +24,22 @@ import { COVER_SIZE, drawCover, drawLevels, levelCanvases, PageRaster } from "./
 
 /** Layers in the page store: the spread and its show-through, a turn either way, and the rest of what the engine draws. */
 const LAYERS = 12;
-/** A page image's width bounds (pixels): WebGL 2 allows 2048, and 1024 already matches a page across most of a 2× screen. */
+/**
+ * A page image's width bounds (pixels): WebGL 2 allows 2048, and 1024 already holds a little more
+ * than a page's width on a 2× screen 800 CSS pixels high.
+ */
 const MIN_WIDTH = 384;
 const MAX_WIDTH = 1024;
+/**
+ * The open book's page on screen, across, over the view's height (the camera's field of view is
+ * fixed in height, so the page's width follows the canvas's height): 470 of 800 pixels.
+ */
+const OPEN_PAGE = 0.59;
+/**
+ * Texels to a screen pixel across the page: half as many again, which the engine samples a level
+ * sharper than its footprint says (the type is never magnified, and soft).
+ */
+const TEXELS_PER_PX = 1.5;
 /** A page's copies taking longer than this (ms) are waiting on the GPU. */
 const SLOW_COPY_MS = 5;
 
@@ -108,10 +121,10 @@ export class PageTextures {
     this.gen++;
   }
 
-  /** A page image's size for the canvas now: about a page's width on screen in device pixels. */
+  /** A page image's size for the canvas now: half as wide again as the open book's page on screen, in device pixels. */
   private wantedWidth(): number {
     const { width, height } = this.host.canvas;
-    const px = this.host.readMode ? width : Math.min(width * 0.36, (height * 0.62) / PAGE_ASPECT);
+    const px = (this.host.readMode ? width : height * OPEN_PAGE) * TEXELS_PER_PX;
     return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.ceil(px / 64) * 64));
   }
 

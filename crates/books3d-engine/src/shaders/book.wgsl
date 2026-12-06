@@ -313,21 +313,27 @@ fn box_cov(p: vec2<f32>, lo: vec2<f32>, hi: vec2<f32>, w: f32) -> f32 {
     return a.x * a.y;
 }
 
-// One line of greeked text from x0 to x1 on baseline y, x-height xh, characters cw wide.
+// One line of greeked text from x0 to x1 on baseline y: letters of x-height xh, cw apart, in words,
+// each a stem (some rising or falling past the line) and mostly a second, joined at the foot, the
+// top or both (u, n, o, c, r).
 fn text_line(p: vec2<f32>, seed: f32, x0: f32, x1: f32, y: f32, xh: f32, cw: f32, w: f32, blur: f32) -> f32 {
-    let inside = box_cov(p, vec2<f32>(x0, y - 0.3 * xh), vec2<f32>(x1, y + 1.6 * xh), w);
+    let inside = box_cov(p, vec2<f32>(x0, y - 0.6 * xh), vec2<f32>(x1, y + 1.6 * xh), w);
     if (inside <= 0.0) {
         return 0.0;
     }
     let c = floor((p.x - x0) / cw);
-    let space = select(1.0, 0.0, hashu(c, seed) < 0.17);
-    let tall = select(1.0, 1.45, hashu(c + 4096.0, seed) > 0.72);
-    let lx = fract((p.x - x0) / cw);
-    let ww = w / cw;
-    let gx = smoothstep(0.12 - ww, 0.12 + ww, lx) * (1.0 - smoothstep(0.82 - ww, 0.82 + ww, lx));
-    let top = y + xh * tall;
-    let gy = smoothstep(y - w, y + w, p.y) * (1.0 - smoothstep(top - w, top + w, p.y));
-    let sharp = gx * gy * space * 0.85;
+    let h = hashu(c, seed);
+    let q = vec2<f32>(p.x - x0 - c * cw, p.y - y);
+    let s = 0.18 * cw;
+    let a = 0.1 * cw;
+    let b = 0.62 * cw;
+    let lo = select(0.0, -0.5 * xh, h > 0.9);
+    let hi = select(xh, 1.5 * xh, h > 0.74 && h <= 0.9);
+    var g = box_cov(q, vec2<f32>(a, lo), vec2<f32>(a + s, hi), w);
+    g = max(g, box_cov(q, vec2<f32>(b, 0.0), vec2<f32>(b + s, xh), w) * step(0.3, fract(h * 7.0)));
+    g = max(g, box_cov(q, vec2<f32>(a, xh - s), vec2<f32>(b + s, xh), w) * step(0.4, h));
+    g = max(g, box_cov(q, vec2<f32>(a, 0.0), vec2<f32>(b + s, s), w) * step(h, 0.55));
+    let sharp = g * select(0.8, 0.0, h < 0.19);
     let soft = box_cov(p, vec2<f32>(x0, y), vec2<f32>(x1, y + xh), w) * 0.38;
     return mix(sharp, soft, smoothstep(0.0, cw * 1.5, blur)) * inside;
 }
@@ -370,9 +376,10 @@ fn page_art(bi: u32, id: f32, uv: vec2<f32>, fw: f32, blur: f32) -> vec3<f32> {
     let bottom = 3.0;
     var ink = 0.0;
     let opener = hashu(floor(id * 0.5), 1.0) < 0.09 || id == 5.0;
-    let lead = 0.5;
-    let xh = 0.15;
-    let cw = 0.105;
+    // Set as the page images are: 15 px type on 21.75 px lines on a 528 px page.
+    let lead = 0.62;
+    let xh = 0.19;
+    let cw = 0.2;
     if (id == 3.0) {
         // The title page.
         ink += box_cov(p, vec2<f32>(left + 0.6, top - 3.6), vec2<f32>(right - 3.0, top - 2.3), w) * 0.9;
@@ -658,7 +665,9 @@ fn fs_page(in: PageOut) -> @location(0) vec4<f32> {
     let bi = u32(in.misc.w);
     let bleed_scale = in.misc.x * books[bi].look.y;
     let raw = books[bi].look.z > 0.5;
-    var albedo = paper_colour(raw, page_art(bi, in.page.x, page_uv, fw, 0.0)) * ink(raw, in.layers.x, in.uv, tdx, tdy);
+    // The page's own print a mip level sharper than its footprint says: a page's lean and nod leave
+    // the hardware's level a half to a whole level blurrier than the type needs.
+    var albedo = paper_colour(raw, page_art(bi, in.page.x, page_uv, fw, 0.0)) * ink(raw, in.layers.x, in.uv, tdx * 0.5, tdy * 0.5);
     if (bleed_scale > 0.0) {
         // The back page in texture space: mirrored across.
         let back_t = vec2<f32>(1.0 - in.uv.x, in.uv.y);
