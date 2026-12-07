@@ -15,9 +15,9 @@ interface Sura {
 }
 
 /** An ayah's place: its sura and its number in the sura, from 1. */
-type Place = readonly [sura: number, aya: number];
+export type Place = readonly [sura: number, aya: number];
 
-interface Quran {
+export interface Quran {
   suras: Sura[];
   /** The text of each ayah, verbatim, by sura (`text[s - 1][a - 1]`). */
   text: string[][];
