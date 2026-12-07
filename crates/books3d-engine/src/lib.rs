@@ -452,6 +452,9 @@ pub struct Stage {
     /// The page-fitting zoom and the spread's centre on screen (NDC x), as last measured.
     read_fit: f32,
     read_centre: f32,
+    /// The open spread's middle up the screen without the zoom (clip space), for a top-bound book: read
+    /// mode centres it, as it centres a spread's across (0 for any other book).
+    read_cross: f32,
     last: Option<f64>,
     time: f64,
     reduced_motion: bool,
@@ -545,6 +548,7 @@ impl Stage {
             read_drag: None,
             read_fit: 1.0,
             read_centre: 0.0,
+            read_cross: 0.0,
             last: None,
             time: 0.0,
             reduced_motion: false,
@@ -868,7 +872,7 @@ impl Stage {
         self.draw_proj = if d.rtl {
             Mat4::from_cols(zoom.x_axis, zoom.y_axis, zoom.z_axis, pan * Vec4::new(-1.0, 1.0, 1.0, 1.0)) * proj * view
         } else if d.details[8] > 0.5 {
-            Mat4::from_cols(zoom.x_axis, zoom.y_axis, zoom.z_axis, Vec4::new(0.0, -pan.x * self.aspect, 0.0, 1.0)) * proj * view
+            Mat4::from_cols(zoom.x_axis, zoom.y_axis, zoom.z_axis, Vec4::new(pan.y / self.aspect, -pan.x * self.aspect, 0.0, 1.0)) * proj * view
         } else {
             self.view_proj
         };
@@ -957,22 +961,25 @@ impl Stage {
         let z = 1.0 + (self.read_fit * r.zoom() - 1.0) * w;
         let pan = r.pan() * 2.0 / self.css.x * w;
         let c = self.read_centre * w;
-        Mat4::from_cols_array(&[z, 0.0, 0.0, 0.0, 0.0, z, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, pan - c * z, 0.0, 0.0, 1.0])
+        Mat4::from_cols_array(&[z, 0.0, 0.0, 0.0, 0.0, z, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, pan - c * z, -self.read_cross * w * z, 0.0, 1.0])
     }
 
-    /// The open spread on screen without read mode's zoom (CSS pixels across): its left and right
-    /// fore-edges and its spine.
-    fn spread_on_screen(&mut self) -> (f32, f32, f32) {
+    /// The open spread on screen without read mode's zoom (CSS pixels): its left and right fore-edges
+    /// and its spine across, `lift` above the boards, and its middle down.
+    fn spread_on_screen(&mut self, lift: f32) -> (f32, f32, f32, f32) {
         let keep = self.view_proj;
         let proj = glam::camera::rh::proj::directx::perspective(FOV_Y, self.aspect, 1.0, 1000.0);
         self.view_proj = proj * glam::camera::rh::view::look_at_mat4(EYE, PIVOT, Vec3::Y);
         let le = self.book().cover(0).inner[COVER_NODES - 1];
         let re = self.book().cover(1).inner[COVER_NODES - 1];
-        let l = self.screen(Vec3::new(le.x, 0.0, le.y)).x;
-        let r = self.screen(Vec3::new(re.x, 0.0, re.y)).x;
-        let spine = self.screen(Vec3::ZERO).x;
+        let l = self.screen(Vec3::new(le.x, 0.0, le.y + lift)).x;
+        let r = self.screen(Vec3::new(re.x, 0.0, re.y + lift)).x;
+        let spine = self.screen(Vec3::Z * lift).x;
+        // Up the screen: the spine's head and foot.
+        let h = 0.5 * PAGE_HEIGHT + BOARD_SQUARE;
+        let mid = 0.5 * (self.screen(Vec3::Y * h).y + self.screen(-Vec3::Y * h).y);
         self.view_proj = keep;
-        (l, r, spine)
+        (l, r, spine, mid)
     }
 
     /// A point in book `i`'s page frame on the canvas (CSS pixels).

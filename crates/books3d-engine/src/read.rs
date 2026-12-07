@@ -141,21 +141,32 @@ impl Reader for Touches {
     }
 }
 
+/// A top-bound page in read mode fills this much of the screen's height at most.
+const TOP_MARGIN: f32 = 0.82;
+
 /// Measures the open spread on screen without read mode's zoom: the zoom that fits a page to the
 /// width, the spread's centre, and how far a page's middle sits from it at that zoom.
 fn measure(s: &mut Stage) {
-    let (l, r, spine) = s.spread_on_screen();
+    // A top-bound page is measured where its paper is, at the block's height: fitted to the screen's
+    // height with a margin, the paper's nearness to the eye would take its gutter past the edge.
+    let top = s.slots[s.active].design.details[8] > 0.5;
+    let lift = if top { s.book().stack_half() } else { 0.0 };
+    let (l, r, spine, mid) = s.spread_on_screen(lift);
     let page_px = 0.5 * ((r - spine).abs() + (spine - l).abs()).max(1.0);
     // A top-bound book's spread is turned a quarter on screen, its pages one above the other: a page
     // fits whole, its height (the spread's across) in the screen's and its width (a page's height in
     // the frame, as tall as the boards) in the screen's width, smaller than the spread drawn if it must.
     let d = &s.slots[s.active].design;
-    s.read_fit = if d.details[8] > 0.5 {
+    // Its page's middle (up the physics' screen, across the drawn one) is centred, and it is fitted with
+    // a margin round it, as a page held up in landscape would be (a side-bound page is fitted to the
+    // width, its gutter at the screen's edge, where a top-bound one's would run along the top).
+    s.read_fit = if top {
         let high = page_px * d.stretch * (PAGE_HEIGHT + 2.0 * crate::BOARD_SQUARE) / (PAGE_WIDTH + BOARD_OVERHANG);
-        (s.css.y / page_px).min(s.css.x / high).min(READ_FIT_MAX)
+        (TOP_MARGIN * s.css.y / page_px).min(s.css.x / high).min(READ_FIT_MAX)
     } else {
         (s.css.x / page_px).clamp(1.0, READ_FIT_MAX)
     };
+    s.read_cross = if top { 1.0 - 2.0 * mid / s.css.y } else { 0.0 };
     let centre = 0.5 * (l + r);
     s.read_centre = centre / s.css.x * 2.0 - 1.0;
     let page = 0.5 * (r - l) * 0.5 * s.read_fit;
