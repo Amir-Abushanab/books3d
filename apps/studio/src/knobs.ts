@@ -18,8 +18,6 @@ interface Knob<K extends string> {
 
 export interface Group<K extends string> {
   title: string;
-  /** A line under the group's title. */
-  note?: string;
   knobs: Knob<K>[];
 }
 
@@ -87,7 +85,6 @@ export const FEEL: Group<keyof Params>[] = [
   },
   {
     title: "Drag",
-    note: "While you hold a page.",
     knobs: [
       {
         key: "halfTurnWidth",
@@ -102,7 +99,6 @@ export const FEEL: Group<keyof Params>[] = [
   },
   {
     title: "Curl",
-    note: "The roll of a page you hold, hover or throw.",
     knobs: [
       { key: "curlRad", label: "curl", hint: "How strongly a held or flying page rolls. Higher: a deeper curl at its edge (the hover curl follows)." },
       { key: "curlPower", label: "curl softness", hint: "Lower: a sharp fold. Higher: a soft roll near the edge; above about 2.5 the curl all but vanishes." },
@@ -125,7 +121,6 @@ export const FEEL: Group<keyof Params>[] = [
   },
   {
     title: "Thin side",
-    note: "Near the start or end of a book, where one side holds only a few pages.",
     knobs: [
       {
         key: "thinHead",
@@ -162,7 +157,6 @@ export const FEEL: Group<keyof Params>[] = [
   },
   {
     title: "Cursor lean",
-    note: "The open book leans toward the page under the cursor.",
     knobs: [
       {
         key: "pushEase",
@@ -230,7 +224,6 @@ export const MATERIAL: (Omit<Group<MaterialKey>, "knobs"> & { knobs: MaterialKno
   },
   {
     title: "Foil",
-    note: "Where the cover is stamped in foil (the title, on most covers).",
     knobs: [
       { key: "foilSpecular", label: "foil shine", hint: "Extra shine on the foil. Negative dulls it to a flat print.", range: [-0.5, 1.5, 0.05] },
       {
@@ -274,7 +267,6 @@ export const MATERIAL: (Omit<Group<MaterialKey>, "knobs"> & { knobs: MaterialKno
   },
   {
     title: "Cloth",
-    note: "The bare case, where there is no foil or varnish. Grain sets these; change them after.",
     knobs: [
       {
         key: "clothGloss",

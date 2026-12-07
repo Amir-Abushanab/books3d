@@ -60,11 +60,6 @@ export function explain(blade: Blade, label: string, hint: string, code?: string
   (blade.element.querySelector(".b3-row") ?? blade.element).append(p);
 }
 
-/** A short note under a folder's title. */
-export function note(folder: FolderApi, text: string): Blade {
-  return mount(folder, h("p.b3-note", { text }));
-}
-
 export interface Choice<T extends string> {
   value: T;
   label: string;

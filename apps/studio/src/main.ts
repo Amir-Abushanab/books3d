@@ -21,9 +21,24 @@ import { coverFor } from "./covers.ts";
 import { AUTHOR, FRONT, OPENS_AT, STYLE, TEXT, TITLE } from "./demo.ts";
 import { RTL_AUTHOR, RTL_STYLE, RTL_TEXT, RTL_TITLE } from "./demo-rtl.ts";
 import { DESIGN, FEEL, GRAIN_HINT, MATERIAL } from "./knobs.ts";
-import { ACCEPT, decode, DEFAULT_PLACEMENT, loadMedia, mediaCover, saveMedia, type Decoded, type MediaFile, type Placement } from "./media.ts";
+import { History } from "./history.ts";
+import { HistoryControls } from "./history-ui.ts";
+import {
+  ACCEPT,
+  decode,
+  DEFAULT_PLACEMENT,
+  loadFile,
+  loadLegacy,
+  mediaCover,
+  pruneFiles,
+  saveFile,
+  thumbnail,
+  type Decoded,
+  type MediaFile,
+  type Placement,
+} from "./media.ts";
 import { matches, PLAIN_LOOK, presetById, PRESETS, type Group, type Look, type Preset } from "./presets.ts";
-import { buttons, explain, flash, h, mount, note, segmented, type Blade } from "./ui.ts";
+import { buttons, explain, flash, h, mount, segmented, type Blade } from "./ui.ts";
 import "./studio.css";
 
 const STORE = "books3d-studio-3";
@@ -37,6 +52,8 @@ type Saved = {
   presets: Partial<Record<Group, string>>;
   /** How each cover picture is laid ("book", or "shelf:<title>"). */
   placements: Record<string, Placement>;
+  /** Which picture each cover has, by its id in IndexedDB. */
+  pictureIds: Record<string, string>;
   folds: Record<string, boolean>;
   hints: boolean;
 };
@@ -58,6 +75,7 @@ let look: Look = { ...PLAIN_LOOK, ...saved.look };
 const ui = {
   presets: { ...saved.presets } as Partial<Record<Group, string>>,
   placements: { ...saved.placements } as Record<string, Placement>,
+  pictureIds: { ...saved.pictureIds } as Record<string, string>,
   folds: { ...saved.folds } as Record<string, boolean>,
   hints: saved.hints ?? false,
 };
@@ -73,6 +91,7 @@ const save = () => {
         look,
         presets: ui.presets,
         placements: ui.placements,
+        pictureIds: ui.pictureIds,
         folds: ui.folds,
         hints: ui.hints,
       }),
@@ -115,16 +134,41 @@ const asShelf = query.has("shelf");
 // ---------------------------------------------------------------------------------------------
 // Cover pictures: the book's own ("book"), or each shelf book's ("shelf:<title>").
 
-const pictures = new Map<string, { file: MediaFile; decoded: Decoded }>();
+const pictures = new Map<string, { id: string; file: MediaFile; decoded: Decoded }>();
+/** Each picture's small still (by id), for the history list. */
+const stills = new Map<string, string>();
 const placement = (key: string): Placement => (ui.placements[key] ??= { ...DEFAULT_PLACEMENT });
-async function restorePicture(key: string): Promise<void> {
-  const file = await loadMedia(key);
-  if (!file) return;
+/** Shows picture `id` (none: the drawn cover) on cover `key`, from IndexedDB. */
+async function showPictureId(key: string, id: string | undefined): Promise<void> {
+  if (pictures.get(key)?.id === id) return;
+  const file = id ? await loadFile(id) : null;
+  let decoded: Decoded | null = null;
   try {
-    pictures.set(key, { file, decoded: await decode(file) });
+    decoded = file ? await decode(file) : null;
   } catch {
     // A file this browser can't decode any more: the drawn cover it is.
   }
+  pictures.get(key)?.decoded.dispose();
+  if (id && file && decoded) {
+    pictures.set(key, { id, file, decoded });
+    if (!stills.has(id)) stills.set(id, thumbnail(decoded));
+    ui.pictureIds[key] = id;
+  } else {
+    pictures.delete(key);
+    delete ui.pictureIds[key];
+  }
+}
+async function restorePicture(key: string): Promise<void> {
+  let id: string | undefined = ui.pictureIds[key];
+  if (!id) {
+    // A picture from before pictures were kept by id.
+    const old = await loadLegacy(key);
+    if (old) {
+      id = crypto.randomUUID();
+      if (!(await saveFile(id, old))) return;
+    }
+  }
+  await showPictureId(key, id);
 }
 
 /** The material the drawn cover of `title` has (the series' own), or the engine's default. */
@@ -359,8 +403,9 @@ const recover = (key = "book") => {
   else recoverTimer = setTimeout(go, wait);
 };
 /** The cover picture for `key` (null: back to the drawn cover). */
-async function setPicture(key: string, file: MediaFile | null): Promise<string | null> {
+async function setPicture(key: string, file: MediaFile | null, record = true): Promise<string | null> {
   let error: string | null = null;
+  history.flush();
   if (file) {
     let decoded: Decoded;
     try {
@@ -368,16 +413,22 @@ async function setPicture(key: string, file: MediaFile | null): Promise<string |
     } catch (e) {
       return (e as Error).message;
     }
+    // Kept by a new id: the picture it replaces stays while the history can go back to it.
+    const id = crypto.randomUUID();
+    if (!(await saveFile(id, file))) error = "Shown, but not kept: this browser's storage is unavailable.";
     pictures.get(key)?.decoded.dispose();
-    pictures.set(key, { file, decoded });
-    if (!(await saveMedia(key, file))) error = "Shown, but not kept: this browser's storage is unavailable.";
+    pictures.set(key, { id, file, decoded });
+    stills.set(id, thumbnail(decoded));
+    ui.pictureIds[key] = id;
   } else {
     pictures.get(key)?.decoded.dispose();
     pictures.delete(key);
-    await saveMedia(key, null);
+    delete ui.pictureIds[key];
   }
   recover(key);
   save();
+  const kind = pictures.get(key)?.decoded.kind;
+  if (record) history.commit(kind === "video" ? "cover video" : kind === "animated" ? "cover animation" : kind ? "cover photo" : "drawn cover");
   return error;
 }
 const placed = () => {
@@ -426,8 +477,15 @@ const refresh = () => {
     syncing = false;
   }
 };
-/** A binding's change handler, quiet while the panel refreshes. */
+/** A binding's change handler, quiet while the panel refreshes; the change goes into the history, named by its label. */
 const onChange = (b: ReturnType<FolderApi["addBinding"]>, f: () => void) =>
+  b.on("change", () => {
+    if (syncing) return;
+    f();
+    history.edit(b.label ?? "edit");
+  });
+/** The same for a setting of the panel's own (not the book's), which the history leaves out. */
+const onUi = (b: ReturnType<FolderApi["addBinding"]>, f: () => void) =>
   b.on("change", () => {
     if (!syncing) f();
   });
@@ -441,7 +499,7 @@ const edited = () => {
 
 const hintsToggle = pane.addBinding(ui, "hints", { label: "explain knobs" });
 explain(hintsToggle, "explain knobs", "Opens the line under every knob at once. Each knob's i button opens its own.");
-onChange(hintsToggle, () => {
+onUi(hintsToggle, () => {
   host.classList.toggle("b3-hints-all", ui.hints);
   save();
 });
@@ -474,7 +532,8 @@ const swatchOf = (p: Preset): string | null => {
   return null;
 };
 /** Sets preset `p`'s knobs (a whole book: its parts'), and what they change. */
-const applyPreset = (p: Preset) => {
+const applyPreset = (p: Preset, label = p.name) => {
+  history.flush();
   const parts = p.parts ? p.parts.map(presetById).filter((x): x is Preset => !!x) : [p];
   let covered = false;
   for (const q of parts) {
@@ -496,6 +555,7 @@ const applyPreset = (p: Preset) => {
   refresh();
   showFeel();
   save();
+  history.commit(label);
 };
 const presetMarks: (() => void)[] = [];
 /** The preset tiles of `group` at the top of `folder`. */
@@ -507,15 +567,9 @@ const presets = (folder: FolderApi, group: Group) => {
     const sw = swatchOf(p);
     const tile = h(
       "button.b3-tile",
-      { type: "button", "data-preset": p.id, title: p.description, "aria-pressed": "false" },
+      { type: "button", "data-preset": p.id, title: p.description, "aria-description": p.description, "aria-pressed": "false" },
       sw ? h("span.b3-tile-sw", { "aria-hidden": "true", style: `background: ${sw}` }) : null,
-      h(
-        "span.b3-tile-text",
-        {},
-        h("span.b3-tile-name", { text: p.name }),
-        h("span.b3-tile-desc", { text: p.description }),
-        h("span.b3-tile-mod", { text: "Modified" }),
-      ),
+      h("span.b3-tile-name", { text: p.name }),
     );
     tile.addEventListener("click", () => applyPreset(p));
     return { p, tile };
@@ -531,6 +585,10 @@ const presets = (folder: FolderApi, group: Group) => {
       tile.classList.toggle("is-on", picked);
       tile.classList.toggle("is-modified", picked && !now);
       tile.setAttribute("aria-pressed", String(picked));
+      // The mark is a dot; a tooltip and screen readers get the word.
+      const desc = picked && !now ? `${p.description} Modified since.` : p.description;
+      tile.title = desc;
+      tile.setAttribute("aria-description", desc);
     }
   });
 };
@@ -568,13 +626,12 @@ const showPicture = () => {
         ? h("video", { src: previewUrl, muted: true, loop: true, autoplay: true, playsinline: true })
         : h("img", { src: previewUrl, alt: "" });
     preview.replaceChildren(media);
-    dropText.replaceChildren(pic.file.name, h("small", { text: `${pic.decoded.label}. Drop or choose another to replace it.` }));
+    dropText.replaceChildren(pic.file.name);
+    drop.title = `${pic.decoded.label}. Drop or choose another to replace it.`;
   } else {
     preview.replaceChildren();
-    dropText.replaceChildren(
-      "Drop a photo, GIF or video here",
-      h("small", { text: asShelf ? "or choose a file for the book in hand." : "or choose a file. JPEG, PNG, WebP, AVIF, GIF, MP4 or WebM." }),
-    );
+    dropText.replaceChildren("Drop or choose a photo, GIF or video");
+    drop.title = "JPEG, PNG, WebP, AVIF, GIF, MP4 or WebM";
   }
 };
 const take = async (file: File | undefined) => {
@@ -625,6 +682,7 @@ const fitRow = segmented(
   (v) => {
     placementNow.fit = v;
     commitPlacement();
+    history.edit("fit");
   },
 );
 explain(fitRow, "fit", "Fill covers the area and crops what runs over; Whole shows all of it, with the cover colour round it.", "fit");
@@ -639,6 +697,7 @@ const wrapRow = segmented(
   (v) => {
     placementNow.wrap = v;
     commitPlacement();
+    history.edit("covers");
   },
 );
 explain(wrapRow, "covers", "Front puts it on the front board, the rest in the cover colour; All round wraps it over the back, spine and front.");
@@ -707,6 +766,7 @@ if (!asShelf) {
       look = { ...look, swatch: v };
       recover();
       edited();
+      history.edit("foil swatch");
     },
   );
   explain(
@@ -718,7 +778,6 @@ if (!asShelf) {
 
   const material = section("Material", true, coverFolder);
   presets(material, "material");
-  note(material, "How the case takes the light. Turn a knob and the cover keeps the whole material as shown.");
   const setMaterial = (m: Partial<CoverMaterial>) => {
     look = { ...look, material: m };
     recover();
@@ -742,7 +801,6 @@ if (!asShelf) {
   });
   for (const group of MATERIAL) {
     const f = section(group.title, true, material);
-    if (group.note) note(f, group.note);
     for (const k of group.knobs) {
       const [min, max, step] = k.range;
       const b = f.addBinding(mat, k.key, { label: k.label, min, max, step });
@@ -832,20 +890,11 @@ panel.inHand();
 
 const feelFolder = section("Page feel", true);
 presets(feelFolder, "feel");
-note(
-  feelFolder,
-  asShelf
-    ? "How the pages of the book in hand move once it is open."
-    : reading
-      ? "Read mode: only the knobs that work on a touch screen show."
-      : "How the pages bend and move.",
-);
 const feelBlades: { blade: Blade; desktopOnly?: boolean; notOnZines?: boolean }[] = [];
 for (const group of FEEL) {
   const f = section(group.title, true, feelFolder);
   if (group.title === "Motion") presets(f, "motion");
   if (group.title === "Curl") presets(f, "curl");
-  if (group.note) note(f, group.note);
   for (const k of group.knobs) {
     const [min, max, step] = PARAM_RANGES[k.key];
     const digits = k.digits ?? (max >= 20 ? 1 : max <= 1 ? 3 : 2);
@@ -877,7 +926,7 @@ explain(
   "Paper and board sounds made in the browser: a rustle as a leaf turns, a thump as the boards shut. They start at the next press.",
   "sound",
 );
-onChange(sound, () => {
+onUi(sound, () => {
   target.setSound(audio.sound);
   save();
 });
@@ -956,7 +1005,7 @@ buttons(share, [
   {
     label: "Reset feel",
     title: "The default feel (every Page feel knob)",
-    onClick: () => applyPreset(presetById("hardcover") as Preset),
+    onClick: () => applyPreset(presetById("hardcover") as Preset, "reset feel"),
   },
   {
     label: "Reset everything",
@@ -968,14 +1017,155 @@ buttons(share, [
       look = { ...PLAIN_LOOK };
       ui.presets = {};
       target.setParams(params);
-      void setPicture(pictureKey(), null).then(() => {
+      void setPicture(pictureKey(), null, false).then(() => {
         showPicture();
         showPlacement();
         if (!asShelf) redesign();
         refresh();
         showFeel();
+        history.commit("reset everything");
       });
     },
   },
 ]);
+
+// History ---------------------------------------------------------------------------------------
+// The whole studio as one snapshot (the panel's own settings, sound and folds, left out); undo and
+// redo put a snapshot back. Pictures are referred to by their id in IndexedDB, kept there while a
+// version still refers to them.
+
+interface Snapshot {
+  params: Params;
+  design: Design;
+  demo: boolean;
+  look: Look;
+  placements: Record<string, Placement>;
+  pictureIds: Record<string, string>;
+}
+const snapshot = (): Snapshot => structuredClone({ params, design, demo: content.demo, look, placements: ui.placements, pictureIds: ui.pictureIds });
+
+/** Forgets the pictures no version refers to any more (a second after the timeline changes). */
+let pruneTimer: ReturnType<typeof setTimeout> | undefined;
+const prune = () => {
+  clearTimeout(pruneTimer);
+  pruneTimer = setTimeout(() => {
+    const keep = new Set(Object.values(ui.pictureIds));
+    for (const v of history.all()) for (const id of Object.values(v.pictureIds)) keep.add(id);
+    for (const id of stills.keys()) if (!keep.has(id)) stills.delete(id);
+    void pruneFiles(keep);
+  }, 1000);
+};
+
+const history: History<Snapshot> = new History(snapshot, () => {
+  controls.update(history.state());
+  prune();
+});
+
+/** Puts snapshot `s` back: its pictures first (they load from IndexedDB), then everything at once. */
+let restoring = 0;
+async function restore(s: Snapshot): Promise<void> {
+  const n = ++restoring;
+  const keys = [...new Set([...Object.keys(ui.pictureIds), ...Object.keys(s.pictureIds)])];
+  const swapped = keys.filter((k) => ui.pictureIds[k] !== s.pictureIds[k]);
+  for (const k of swapped) await showPictureId(k, s.pictureIds[k]);
+  if (n !== restoring) return;
+  const placed = keys.filter((k) => JSON.stringify(ui.placements[k]) !== JSON.stringify(s.placements[k]));
+  const lookChanged = JSON.stringify(look) !== JSON.stringify(s.look);
+  const darkChanged = design.dark !== s.design.dark;
+  const demoChanged = content.demo !== s.demo;
+  Object.assign(params, s.params);
+  target.setParams(params);
+  Object.assign(design, s.design);
+  look = s.look;
+  ui.placements = s.placements;
+  content.demo = s.demo;
+  theme();
+  const b = single();
+  if (b) {
+    if (demoChanged && !content.demo) b.setDesign(design);
+    b.setDesign(designFor());
+    if (demoChanged || lookChanged || swapped.length || placed.length) b.setContent(shown());
+    showPage();
+  } else if (darkChanged) await rebuildShelf();
+  else {
+    for (const k of new Set([...swapped, ...placed])) {
+      const i = shelfBooks.findIndex((_, j) => shelfKey(j) === k);
+      if (i < 0) continue;
+      shelfBooks[i].coverArt = shelfCover(i);
+      rebuilding = rebuilding.then(() => (target as Shelf).setCover(i, shelfBooks[i].coverArt));
+    }
+  }
+  refresh();
+  showPicture();
+  showPlacement();
+  showFeel();
+  save();
+}
+const undo = () => {
+  const s = history.undo();
+  if (s) void restore(s);
+};
+const redo = () => {
+  const s = history.redo();
+  if (s) void restore(s);
+};
+
+/** A version's thumbnail: its cover's picture, else its cover and paper colours as a small open book. */
+const thumb = (id: number): string => {
+  const v = history.get(id);
+  if (!v) return "";
+  const key = pictureKey();
+  // The cover in view's picture; on a shelf, else the picture of whichever book had one.
+  const still =
+    stills.get(v.pictureIds[key] ?? "") ??
+    Object.values(v.pictureIds)
+      .map((p) => stills.get(p))
+      .find(Boolean);
+  const b = asShelf ? shelfBooks[selectedNow] : undefined;
+  const cover = b?.cover ?? v.design.cover;
+  const accent = b?.accent ?? v.design.accent;
+  if (still) return `url("${still}") center / cover no-repeat, ${cover}`;
+  const ink = `${v.design.ink}66`;
+  return (
+    `linear-gradient(${accent}, ${accent}) 14% 38% / 22% 2px no-repeat, ` +
+    `repeating-linear-gradient(transparent 0 3px, ${ink} 3px 4px) 78% 50% / 34% 62% no-repeat, ` +
+    `linear-gradient(90deg, ${cover} 0 48%, ${v.design.paper} 48%)`
+  );
+};
+
+const controls = new HistoryControls(pane.element, {
+  undo,
+  redo,
+  jump: (id) => {
+    const s = history.jump(id);
+    if (s) void restore(s);
+  },
+  clear: () => history.reset("Start"),
+  thumb,
+});
+
+// ⌘Z / Ctrl+Z, and ⇧⌘Z / Ctrl+Y, wherever no text is being typed (a field keeps its own undo).
+addEventListener(
+  "keydown",
+  (e) => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k !== "z" && k !== "y") return;
+    const t = e.target as HTMLElement | null;
+    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (k === "y" || e.shiftKey) redo();
+    else undo();
+  },
+  true,
+);
+// A slider's drag is one version, committed as the pointer lets go (after its last change).
+const settle = () => {
+  if (history.dirty) queueMicrotask(() => history.flush());
+};
+addEventListener("pointerup", settle, true);
+addEventListener("pointercancel", settle, true);
+
 refresh();
+history.reset("Start");

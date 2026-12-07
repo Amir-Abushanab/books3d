@@ -61,24 +61,50 @@ async function run<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBReq
   }
 }
 
-/** The picture kept under `key`, if any (none where IndexedDB is unavailable). */
-export async function loadMedia(key: string): Promise<MediaFile | null> {
+/**
+ * Pictures are kept by id ("file:<id>"), so a cover's earlier pictures stay while the undo history
+ * can still go back to them; which picture each book has is the studio's own state. A picture kept
+ * under its book's key (`key`, the studio's older layout) is read once and moved.
+ */
+export async function loadLegacy(key: string): Promise<MediaFile | null> {
   try {
     const v = (await run("readonly", (s) => s.get(key))) as MediaFile | undefined;
+    if (!(v?.blob instanceof Blob)) return null;
+    await run("readwrite", (s) => s.delete(key));
+    return v;
+  } catch {
+    return null;
+  }
+}
+
+/** The picture kept as `id`, if any (none where IndexedDB is unavailable). */
+export async function loadFile(id: string): Promise<MediaFile | null> {
+  try {
+    const v = (await run("readonly", (s) => s.get(`file:${id}`))) as MediaFile | undefined;
     return v?.blob instanceof Blob ? v : null;
   } catch {
     return null;
   }
 }
 
-/** Keeps a picture under `key` (or forgets it, `null`). Returns whether it was kept. */
-export async function saveMedia(key: string, file: MediaFile | null): Promise<boolean> {
+/** Keeps a picture as `id`. Returns whether it was kept. */
+export async function saveFile(id: string, file: MediaFile): Promise<boolean> {
   try {
-    if (file) await run("readwrite", (s) => s.put(file, key));
-    else await run("readwrite", (s) => s.delete(key));
+    await run("readwrite", (s) => s.put(file, `file:${id}`));
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Forgets every kept picture but those in `keep`. */
+export async function pruneFiles(keep: ReadonlySet<string>): Promise<void> {
+  try {
+    const keys = await run("readonly", (s) => s.getAllKeys());
+    const gone = keys.filter((k) => typeof k === "string" && k.startsWith("file:") && !keep.has(k.slice(5)));
+    for (const k of gone) await run("readwrite", (s) => s.delete(k));
+  } catch {
+    // Nothing kept, or nothing to forget.
   }
 }
 
@@ -164,6 +190,20 @@ export async function decode(file: MediaFile): Promise<Decoded> {
     label: moving ? `${size} animation${moving.frames ? `, ${moving.frames} frames` : ""}` : `${size} picture`,
     dispose: () => bitmap.close(),
   };
+}
+
+/** A small still of a decoded picture (a data URL, 64 pixels on its long side), for the history list. */
+export function thumbnail(d: Decoded): string {
+  try {
+    const k = 64 / Math.max(1, d.width, d.height);
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(d.width * k));
+    c.height = Math.max(1, Math.round(d.height * k));
+    c.getContext("2d")?.drawImage(d.source, 0, 0, c.width, c.height);
+    return c.toDataURL("image/webp", 0.7);
+  } catch {
+    return "";
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
