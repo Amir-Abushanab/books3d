@@ -1,7 +1,7 @@
 /**
  * Famous books: whole books Book Studio can show, each with its own pages, cover and design, loaded
- * only when it is picked (its text, fonts and code are fetched then). One entry so far; another is a
- * module with a `load()` and an entry here.
+ * only when it is picked (its text, fonts and code are fetched then). Each is a module with a `load()`
+ * and an entry here.
  */
 
 import type { BookContent, Cover, CoverMaterial, Design, Params } from "@books3d/core";
@@ -69,6 +69,40 @@ export const FAMOUS: FamousBook[] = [
       { text: "Font: Amiri Quran 1.003, The Amiri Project Authors, SIL Open Font License 1.1.", href: "https://github.com/aliftype/amiri" },
     ],
     load: () => import("./quran/index.ts").then((m) => m.load()),
+  },
+  {
+    id: "analects",
+    name: "The Analects",
+    description:
+      "The Analects of Confucius, «論語», as a woodblock-printed, thread-bound book: the plain text in its 20 books, nine ruled columns of seventeen characters to a page read right to left, each leaf folded at the fore-edge with the centre strip's fishtail, title and leaf number split by the fold, sewn through four holes into indigo paper covers with a title slip.",
+    swatch:
+      "linear-gradient(#ece3cc, #ece3cc) 3px 2px / 3px 8px no-repeat, linear-gradient(90deg, transparent 13px, #e6dfcc 13px 14px, transparent 14px) 0 0 / 16px 18px no-repeat, #34466c",
+    design: {
+      aspect: 0.63,
+      binding: "stab",
+      bound: "side",
+      jacket: false,
+      thickness: 1.3,
+      cover: "#34466c",
+      accent: "#efe6cf",
+      paper: "#f4ecd6",
+      ink: "#1a1816",
+      endpaper: "#f4ecd6",
+      edges: "plain",
+      ribbon: null,
+      headbands: "#ece6d8",
+      spine: "flat",
+    },
+    // Thin bamboo paper: light leaves that drape over, the covers soft.
+    params: { damping: 0.2, sweepMaxDeg: 220, flop: 1.25, tipFlop: 2.2, curlRad: 8.6, span: 20, endReverse: 0.12, hoverFrac: 0.3 },
+    credits: [
+      {
+        text: "Text: «論語», Project Gutenberg eBook #23839 (traditional characters), public domain; set without its modern punctuation.",
+        href: "https://www.gutenberg.org/ebooks/23839",
+      },
+      { text: "Font: Noto Serif TC, Google, SIL Open Font License 1.1 (cut down to the book's characters).", href: "https://github.com/notofonts/noto-cjk" },
+    ],
+    load: () => import("./analects/index.ts").then((m) => m.load()),
   },
 ];
 
