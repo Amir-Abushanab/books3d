@@ -27,8 +27,8 @@ describe("model", () => {
     expect(rgb("#000000")).toEqual([0, 0, 0]);
     expect(rgb("#808080")[0]).toBeCloseTo(128 / 255, 5);
   });
-  it("writes a design in the engine's 33 fields", () => {
-    expect(designArray({})).toHaveLength(33);
+  it("writes a design in the engine's 34 fields", () => {
+    expect(designArray({})).toHaveLength(34);
     expect(designArray({ zine: true })[20]).toBe(1);
     expect(designArray({}, true)[21]).toBe(1);
     expect(designArray({})[21]).toBe(0);
@@ -52,8 +52,13 @@ describe("model", () => {
     expect(designFlag(designArray({ binding: "spiral" }), 0, "extras")).toBe(true);
   });
   it("writes the details: the edges' finish and colour, the ribbon and headbands packed, the spine's rounding", () => {
-    expect(Array.from(designArray({}).subarray(25))).toEqual([0, ...rgb("#c9a24a").map(Math.fround), 0, 0, 1, 0]);
+    expect(Array.from(designArray({}).subarray(25))).toEqual([0, ...rgb("#c9a24a").map(Math.fround), 0, 0, 1, 0, 0]);
     expect(designArray({ jacket: true })[32]).toBe(1);
+    // Bound at the top: turned (the binding part), not mirrored, and the engine's page the reader's turned.
+    const top = designArray({ bound: "top", aspect: 1.4 }, true);
+    expect([top[33], top[21]]).toEqual([1, 0]);
+    expect(Array.from(top.subarray(22, 24))).toEqual(Array.from(designArray({ aspect: 1 / 1.4 }).subarray(22, 24)));
+    expect(designFlag(top, 0, "extras")).toBe(true);
     expect(designFlag(designArray({ jacket: true }), 0, "extras")).toBe(true);
     const d = designArray({ edges: "deckled", ribbon: "#8a1c2b", headbands: "#000000", spine: "flat" });
     expect(d[25]).toBe(3);

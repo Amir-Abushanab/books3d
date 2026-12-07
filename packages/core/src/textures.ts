@@ -107,7 +107,7 @@ export class PageTextures {
     this.forget();
     // Another book in hand (only ever shut): the store goes until it opens. A page of another shape
     // needs a store of its own.
-    if (book !== this.book || content.aspect !== this.content?.aspect) this.release();
+    if (book !== this.book || content.aspect !== this.content?.aspect || content.top !== this.content?.top) this.release();
     this.book = book;
     this.content = content;
     this.ink = ink;
@@ -146,7 +146,9 @@ export class PageTextures {
   private ensureStore(): void {
     const width = this.wantedWidth();
     if (this.size.width && width <= this.size.width * 1.3) return;
-    this.size = { width, height: pageHeight(width, this.content?.aspect) };
+    // A top-bound book's page goes in turned a quarter round: the store's page is the reader's turned.
+    const aspect = this.content?.aspect;
+    this.size = { width, height: pageHeight(width, this.content?.top && aspect ? 1 / aspect : aspect) };
     this.levels = levelCanvases(this.size.width, this.size.height, this.pixels);
     // The engine unmaps everything when it makes a new store.
     this.host.view.make_store(false, this.size.width, this.size.height, LAYERS, this.levels.length);
@@ -226,7 +228,7 @@ export class PageTextures {
         await afterFrame(this.host.busy());
         if (this.destroyed || gen !== this.gen) continue;
         // A right-to-left book is drawn mirrored: its pages go in mirrored, to read the right way round.
-        drawLevels(image, this.levels, "#fff", 0, 1, this.content?.dir === "rtl");
+        drawLevels(image, this.levels, "#fff", 0, 1, this.content?.dir === "rtl" && !this.content.top, this.content?.top);
         if (this.pixels) this.write(layer, 0);
         await afterFrame(this.host.busy());
         if (this.destroyed || gen !== this.gen) continue;

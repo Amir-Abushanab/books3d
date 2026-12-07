@@ -318,6 +318,8 @@ export const DESIGN: { [K in keyof Design]?: string } = {
   jacket:
     "A dust jacket: printed paper over the case, its flaps folded inside the boards. The cover's art goes on it; the cloth underneath shows at the head and foot and inside the boards.",
   spine: "Round: a hardcover's rounded back, bulging with the book's thickness. Flat: a square back.",
+  bound:
+    "Side: bound along the left edge, as books are. Top: bound along the top as a notepad or calendar, drawn a quarter turn round, its pages flipping upward (drag up, or ArrowUp).",
   aspect:
     "The page's width over its height: 0.66 is a novel's, 1 square, above 1 landscape. The page keeps its area, so on the shelf a wide book stands shorter; the text and the cover are laid out again.",
 };

@@ -233,6 +233,8 @@ export interface CoverLook {
   aspect?: number;
   /** A dust jacket over the case (`Design.jacket`): the atlas gains its flaps. */
   jacket?: boolean;
+  /** Bound along the top (`Design.bound`): its boards are drawn upright as the reader holds it, and turned a quarter into the atlas. */
+  top?: boolean;
 }
 
 /** A board's region's width over the atlas's height. */
@@ -340,7 +342,8 @@ function sizeOf(s: CanvasImageSource): [number, number] {
 }
 
 export function coverLayout(height: number, spineAspect: number, look: CoverLook): CoverLayout {
-  const board = boardAspect(look.aspect);
+  // A top-bound book's boards are drawn as the reader holds them: the engine's board turned a quarter.
+  const board = look.top ? 1 / boardAspect(1 / (look.aspect ?? DEFAULT_ASPECT)) : boardAspect(look.aspect);
   const rect = ([a, b]: readonly [number, number]): CoverRect => ({ x: a * height, y: 0, width: (b - a) * height, height });
   if (look.jacket)
     return {
@@ -694,9 +697,29 @@ export function mirrorParts(g: CanvasRenderingContext2D, layout: CoverLayout, k:
   g.setTransform(1, 0, 0, 1, 0, 0);
 }
 
+/**
+ * Turns each board of `g`'s canvas (drawn at scale `k` upright, as a top-bound book's reader holds it)
+ * a quarter into the atlas: the front's top to its spine (on the left), the back's to its spine (on
+ * the right).
+ */
+function turnBoards(g: CanvasRenderingContext2D, layout: CoverLayout, k: number): void {
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  const copy = canvas(g.canvas.width, g.canvas.height);
+  copy.drawImage(g.canvas, 0, 0);
+  for (const part of ["front", "back"] as const) {
+    const r = layout[part];
+    const [x, w, h] = [r.x * k, r.width * k, r.height * k];
+    if (part === "front") g.setTransform(0, -h / w, w / h, 0, x, h);
+    else g.setTransform(0, h / w, -w / h, 0, x + w, 0);
+    g.drawImage(copy.canvas, x, 0, w, h, 0, 0, w, h);
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+}
+
 /** Draws a book's cover into `into`'s canvases (its moving art at `frame`'s frames). */
 async function paint(into: Painted, cover: Cover | null, content: Content, layout: CoverLayout, look: CoverLook, frame?: Frame): Promise<void> {
-  const rtl = content.dir === "rtl";
+  // A top-bound book isn't mirrored; its boards are turned instead.
+  const rtl = content.dir === "rtl" && !content.top;
   for (const pass of ["art", "foil", "gloss", "emboss"] as const) {
     const g = into[pass];
     const half = pass === "gloss" || pass === "emboss";
@@ -715,6 +738,7 @@ async function paint(into: Painted, cover: Cover | null, content: Content, layou
     g.restore();
     // A right-to-left book is drawn mirrored: each region goes in mirrored, to read the right way round.
     if (rtl) mirrorParts(g, layout, half ? 0.5 : 1);
+    if (content.top) turnBoards(g, layout, half ? 0.5 : 1);
   }
 }
 
@@ -1039,7 +1063,7 @@ export class CoverStore {
     const frame = anim ? (s: CoverSource) => kindOf(s).then((k) => (k ? anim.frame(s, k) : null)) : undefined;
     await this.paintBook(i, p, frame);
     const layout = coverLayout(H, this.host.view.spine_aspect(i), b.look);
-    const drawn = { i, layout, look: b.look, cover: b.content.cover, rtl: b.content.dir === "rtl", levels: levelCount(H) };
+    const drawn = { i, layout, look: b.look, cover: b.content.cover, rtl: b.content.dir === "rtl" && !b.content.top, levels: levelCount(H) };
     if (whole) {
       const r = this.regions(p, W, H, null);
       this.writeArt(b.layer, 0, W, H, r);

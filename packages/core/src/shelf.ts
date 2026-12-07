@@ -73,7 +73,7 @@ export interface Shelf {
  */
 export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptions): Promise<Shelf> {
   const books: ShelfBook[] = options.books.length ? options.books : [{}];
-  const contents = books.map((b) => resolveContent(b, b.aspect));
+  const contents = books.map((b) => resolveContent(b, b.aspect, b.bound === "top"));
   const designs = books.map((b, i) => ({ ...contentDesign(contents[i], designOf(b)), open: false }));
   let params: Params = { ...DEFAULT_PARAMS, ...options.params };
   const all = new Float32Array(designs.length * designArray({}).length);

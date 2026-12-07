@@ -35,7 +35,7 @@ pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
     if design.binding == BOARD_BOOK {
         board_leaves(book, design.paper, out);
     }
-    let [.., ribbon_colour, bands, round, jacketed] = design.details;
+    let [.., ribbon_colour, bands, round, jacketed, _top] = design.details;
     if jacketed > 0.0 && !book.paper_covers() {
         jacket(book, round, out);
     }
@@ -140,6 +140,14 @@ fn spiral_boards(book: &Book, out: &mut Vec<Vertex>) {
         let outer: Vec<Vec2> = profile.iter().map(|q| *q + nrm * THICK).collect();
         slab(out, &profile, &outer, PAGE_HEIGHT + 0.4, [1.0, kind, 2.0], [true, true], false);
     }
+}
+
+/// A top-bound book's view: turned `share` of a quarter clockwise on screen about the axis along the
+/// view through `at` (its depth left out), and the turn alone, for its normals.
+pub(crate) fn turn(at: Vec3, share: f32) -> (glam::Mat4, glam::Mat4) {
+    let axis = Vec3::new(at.x, at.y, 0.0);
+    let turn = glam::Mat4::from_rotation_z(-0.5 * PI * share);
+    (glam::Mat4::from_translation(axis) * turn * glam::Mat4::from_translation(-axis), turn)
 }
 
 /// A dust jacket: printed paper this far off the case, shorter than the boards by `JACKET_SHORT` at
@@ -353,8 +361,21 @@ mod tests {
     use super::*;
     use books3d_sim::Params;
 
-    fn design(details: [f32; 8]) -> Design {
-        Design { details, ..Design::default() }
+    fn design(d: [f32; 8]) -> Design {
+        Design { details: [d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], 0.0], ..Design::default() }
+    }
+
+    #[test]
+    fn a_top_bound_book_turns_a_quarter_clockwise_on_screen_about_its_axis() {
+        let at = Vec3::new(2.0, -1.0, 7.0);
+        let (view, turn) = turn(at, 1.0);
+        // Right of the axis goes below it, at any depth; the turn alone turns normals.
+        let p = view.transform_point3(Vec3::new(3.0, -1.0, -20.0));
+        assert!((p - Vec3::new(2.0, -2.0, -20.0)).length() < 1e-5, "{p}");
+        assert!((turn.transform_vector3(Vec3::X) - Vec3::NEG_Y).length() < 1e-6);
+        // None of it: as it is.
+        let (none, _) = super::turn(at, 0.0);
+        assert!(none.abs_diff_eq(glam::Mat4::IDENTITY, 1e-6));
     }
 
     #[test]
@@ -379,7 +400,7 @@ mod tests {
     }
 
     fn jacket_only(book: &Book, out: &mut Vec<Vertex>) {
-        append(book, &Design { binding: PAPERBACK, details: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0], ..Design::default() }, out);
+        append(book, &Design { binding: PAPERBACK, details: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0], ..Design::default() }, out);
     }
 
     #[test]

@@ -241,6 +241,16 @@ export interface Design {
    * and inside the boards past the flaps; on a shelf the jacket's spine shows.
    */
   jacket: boolean;
+  /**
+   * Where it is bound: `"side"` (the default) or `"top"`, a notepad's or a wall calendar's binding
+   * along the top edge: the book is drawn a quarter turn round, its pages flipping upward over the top,
+   * and its page images and cover art are drawn turned to read upright. The page keeps `aspect` as the
+   * reader sees it (a landscape pad is wider than tall). Drag a page up to turn it on, down to turn
+   * back; ArrowUp and ArrowRight turn forward, ArrowDown and ArrowLeft back. A right-to-left book bound
+   * at the top keeps its text right to left but flips upward the same (it isn't mirrored). On a shelf
+   * it stands spine-out as any book does, and turns its binding to the top as it turns face-out.
+   */
+  bound: "side" | "top";
 }
 
 export const DEFAULT_DESIGN: Design = {
@@ -264,6 +274,7 @@ export const DEFAULT_DESIGN: Design = {
   headbands: null,
   spine: "round",
   jacket: false,
+  bound: "side",
 };
 
 export function paramsArray(p: Partial<Params>): Float32Array {
@@ -299,7 +310,10 @@ export const isZine = (d: Partial<Design>): boolean => d.zine === true || d.bind
 /** Whether a design in `designArray`'s layout, starting at `offset`, starts open, is a zine, or draws extras (another binding's parts, or details): what parts of the engine it needs. */
 export function designFlag(designs: Float32Array, offset: number, flag: "open" | "zine" | "extras"): boolean {
   if (flag === "extras")
-    return [1, 3, 4, 5].includes(designs[offset + 24] ?? 0) || (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) + (designs[offset + 32] ?? 0) > 0;
+    return (
+      [1, 3, 4, 5].includes(designs[offset + 24] ?? 0) ||
+      (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) + (designs[offset + 32] ?? 0) + (designs[offset + 33] ?? 0) > 0
+    );
   return (designs[offset + (flag === "open" ? 19 : 20)] ?? 0) > 0.5;
 }
 
@@ -318,8 +332,9 @@ export function designArray(d: Partial<Design>, rtl = false): Float32Array {
     ...rgb(full.accent),
     full.open ? 1 : 0,
     isZine(full) ? 1 : 0,
-    rtl ? 1 : 0,
-    ...shapeOf(full.aspect),
+    // A top-bound book isn't mirrored, and the engine's page is the reader's turned a quarter round.
+    rtl && full.bound !== "top" ? 1 : 0,
+    ...shapeOf(full.bound === "top" ? 1 / full.aspect : full.aspect),
     isZine(full) ? BINDINGS.zine : (BINDINGS[full.binding] ?? 0) + (full.binding === "spiral" && full.covers === "board" ? 1 : 0),
     Math.max(0, EDGES.indexOf(full.edges)),
     ...rgb(full.edgeColor),
@@ -327,5 +342,6 @@ export function designArray(d: Partial<Design>, rtl = false): Float32Array {
     full.headbands ? packed(full.headbands) + 1 : 0,
     full.spine === "flat" ? 0 : 1,
     full.jacket ? 1 : 0,
+    full.bound === "top" ? 1 : 0,
   ]);
 }

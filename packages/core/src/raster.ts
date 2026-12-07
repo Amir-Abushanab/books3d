@@ -198,7 +198,15 @@ export function levelCanvases(width: number, height: number, cpu = false): HTMLC
  * ("high" costs up to three times as long, and in WebKit strays from the box). `mirror` draws it
  * mirrored across, for a right-to-left book, which the engine draws mirrored.
  */
-export function drawLevels(image: CanvasImageSource, levels: HTMLCanvasElement[], background: string, from = 0, to = levels.length, mirror = false): void {
+export function drawLevels(
+  image: CanvasImageSource,
+  levels: HTMLCanvasElement[],
+  background: string,
+  from = 0,
+  to = levels.length,
+  mirror = false,
+  top = false,
+): void {
   for (let l = from; l < to; l++) {
     const c = levels[l];
     const g = c.getContext("2d");
@@ -209,7 +217,12 @@ export function drawLevels(image: CanvasImageSource, levels: HTMLCanvasElement[]
       g.fillStyle = background;
       g.fillRect(0, 0, c.width, c.height);
       if (mirror) g.setTransform(-1, 0, 0, 1, c.width, 0);
-      g.drawImage(image, 0, 0, c.width, c.height);
+      if (top) {
+        // A top-bound page, turned a quarter (anticlockwise) into the engine's: its top along the
+        // spine, its right along the head.
+        g.setTransform(0, -c.height, c.width, 0, 0, c.height);
+        g.drawImage(image, 0, 0, 1, 1);
+      } else g.drawImage(image, 0, 0, c.width, c.height);
       g.setTransform(1, 0, 0, 1, 0, 0);
     } else {
       g.drawImage(levels[l - 1], 0, 0, c.width, c.height);

@@ -93,7 +93,7 @@ export interface Book {
  * and closes with Escape.
  */
 export async function createBook(canvas: HTMLCanvasElement, options: BookOptions = {}): Promise<Book> {
-  let content = resolveContent(options, options.design?.aspect);
+  let content = resolveContent(options, options.design?.aspect, options.design?.bound === "top");
   let design = contentDesign(content, options.design);
   let params: Params = { ...DEFAULT_PARAMS, ...options.params };
   const m = await mount(canvas, {
@@ -146,9 +146,10 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
         if (design !== next) return; // a later design is on its way
         act(() => m.view.set_design(designArray(next, content.dir === "rtl")));
         // A page of another shape: its pages are laid out again.
-        if (next.aspect !== content.aspect) content = { ...content, aspect: next.aspect };
+        if (next.aspect !== content.aspect || (next.bound === "top") !== content.top) content = { ...content, aspect: next.aspect, top: next.bound === "top" };
         // New colours, thickness or shape: the pages' ink, and the cover drawn again (its spine's width changes with the thickness, its boards' with the shape).
-        if ((["ink", "cover", "accent", "thickness", "aspect", "jacket"] as const).some((k) => next[k] !== was[k])) m.setContent(0, content, lookOf(next));
+        if ((["ink", "cover", "accent", "thickness", "aspect", "jacket", "bound"] as const).some((k) => next[k] !== was[k]))
+          m.setContent(0, content, lookOf(next));
       };
       // A zine and another binding's parts wait for their part of the engine; a closed book starts loading its hand.
       if (!next.open) void m.need("spin").then(m.wake, () => {});
@@ -158,7 +159,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     },
     setContent(c) {
       const dir = content.dir;
-      content = resolveContent(c, design.aspect);
+      content = resolveContent(c, design.aspect, design.bound === "top");
       if (content.pages) book.setDesign({ leaves: leavesFor(content.pages.length) });
       else if (content.dir !== dir) book.setDesign({});
       m.setContent(0, content, lookOf(design));

@@ -63,8 +63,10 @@ export interface Content {
   fonts: PageFont[];
   lang: string;
   dir: "ltr" | "rtl";
-  /** The page's width over its height (the design's `aspect`). */
+  /** The page's width over its height (the design's `aspect`), as the reader sees it. */
   aspect: number;
+  /** Bound along the top (the design's `bound`): its page images go in turned a quarter round. */
+  top: boolean;
 }
 
 export function textHtml(text: string): string {
@@ -82,7 +84,7 @@ function pageHtml(p: PageContent): string {
   return "html" in p ? p.html : textHtml(p.text);
 }
 
-export function resolveContent(c: BookContent, aspect = DEFAULT_ASPECT): Content {
+export function resolveContent(c: BookContent, aspect = DEFAULT_ASPECT, top = false): Content {
   return {
     title: c.title?.trim() ?? "",
     author: c.author?.trim() ?? "",
@@ -94,6 +96,7 @@ export function resolveContent(c: BookContent, aspect = DEFAULT_ASPECT): Content
     lang: c.lang ?? defaultLang(),
     dir: c.dir === "rtl" ? "rtl" : "ltr",
     aspect,
+    top,
   };
 }
 

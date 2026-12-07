@@ -137,6 +137,14 @@ export const PRESETS: Preset[] = [
     bookOnly: true,
   },
   {
+    id: "book-pad",
+    group: "book",
+    name: "Top-bound pad",
+    description: "A wire-bound landscape pad, bound along its top so its pages flip upward, in a matte board cover.",
+    parts: ["spiral", "matte", "white", "shape-pad", "details-plain"],
+    bookOnly: true,
+  },
+  {
     id: "book-board",
     group: "book",
     name: "Board book",
@@ -216,39 +224,46 @@ export const PRESETS: Preset[] = [
 
   // The page's shape.
   {
+    id: "shape-pad",
+    group: "shape",
+    name: "Top-bound pad",
+    description: "A landscape page bound along its top, as a notepad or a calendar: it flips upward.",
+    design: { aspect: 1.4, bound: "top" },
+  },
+  {
     id: "shape-octavo",
     group: "shape",
     name: "Octavo",
     description: "The usual novel's page, about two wide to three tall.",
-    design: { aspect: DEFAULT_ASPECT },
+    design: { aspect: DEFAULT_ASPECT, bound: "side" },
   },
   {
     id: "shape-quarto",
     group: "shape",
     name: "Quarto",
     description: "A broader portrait page, about four wide to five tall, as a cookbook or a catalogue.",
-    design: { aspect: 0.8 },
+    design: { aspect: 0.8, bound: "side" },
   },
   {
     id: "shape-square",
     group: "shape",
     name: "Square",
     description: "As wide as it is tall, as many picture books are.",
-    design: { aspect: 1 },
+    design: { aspect: 1, bound: "side" },
   },
   {
     id: "shape-landscape",
     group: "shape",
     name: "Landscape",
     description: "Wider than tall, for pictures and scores: seven wide to five tall.",
-    design: { aspect: 1.4 },
+    design: { aspect: 1.4, bound: "side" },
   },
   {
     id: "shape-tall",
     group: "shape",
     name: "Tall and narrow",
     description: "A slim page under half as wide as it is tall, as poetry and travel guides are set.",
-    design: { aspect: 0.48 },
+    design: { aspect: 0.48, bound: "side" },
   },
 
   // The feel: every feel knob, and the book's thickness.

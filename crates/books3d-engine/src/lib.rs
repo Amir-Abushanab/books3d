@@ -59,14 +59,15 @@ pub struct Design {
     /// or `SPIRAL_BOARDS` (wire through its leaves); a zine is `zine`.
     pub binding: u8,
     /// The details, as `DETAILS` lays them out.
-    pub details: [f32; 8],
+    pub details: [f32; 9],
 }
 
 /// `Design::details`: the page edges' finish (0 plain, 1 gilt, 2 sprayed, 3 deckled) and their colour
 /// (sRGB, 0…1), the ribbon's colour and the headbands' (each packed as `0xrrggbb + 1`, 0 for none),
-/// the spine's rounding (1 rounded, 0 flat), and a dust jacket (1). The edges and the jacket go to
-/// the shader; the rest is the `binding` part's.
-pub const DETAILS: [f32; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+/// the spine's rounding (1 rounded, 0 flat), a dust jacket (1), and binding along the top (1: the book
+/// is drawn a quarter turn round, flipping upward). The edges and the jacket go to the shader; the
+/// rest is the `binding` part's, but the top's, which the stage turns.
+pub const DETAILS: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
 /// `Design::binding`'s values.
 pub const CASE: u8 = 0;
@@ -82,7 +83,7 @@ impl Design {
     /// 1), then the cover, paper, ink, endpaper and accent colours (sRGB, 0…1), then open, zine and
     /// rtl (0 or 1), then the page's stretch and the book's scale (see `with_aspect`), the binding and
     /// the details (`DETAILS`). `@books3d/core` writes the same.
-    pub const FIELDS: usize = 33;
+    pub const FIELDS: usize = 34;
 
     /// Reads that layout; missing or non-finite values keep the defaults.
     pub fn from_slice(v: &[f32]) -> Self {
@@ -112,9 +113,9 @@ impl Design {
         }
     }
 
-    /// Whether it draws anything from the `extras` part (another binding's parts, or details).
+    /// Whether it needs the `binding` part: another binding's parts, details, or a top binding.
     pub fn extras(&self) -> bool {
-        self.binding != CASE || self.details[4] + self.details[5] + self.details[7] > 0.0
+        self.binding != CASE || self.details[4] + self.details[5] + self.details[7] + self.details[8] > 0.0
     }
 
     /// The design for a page `aspect` wide over its height: its height in the physics' frame, and the
@@ -350,9 +351,14 @@ struct Slot {
     design: Design,
     model: Mat4,
     rot: Mat4,
-    /// A right-to-left book is drawn mirrored across the plane x = this (world): in its place on the
-    /// shelf, through the eye on its own or open, where its image is the screen's mirror of `model`'s.
-    mirror: f32,
+    /// How it is drawn from `model` (and `rot`): as it is; mirrored, right to left, across a plane x =
+    /// const (world: in its place on the shelf, through the eye on its own or open, where its image is
+    /// the screen's mirror of `model`'s); or top-bound, turned a quarter (clockwise on screen) about an
+    /// axis along the view (the eye's in hand, its own middle face-out in the row).
+    view: Mat4,
+    view_rot: Mat4,
+    /// Whether it is drawn turned a quarter.
+    turned: bool,
     /// Its mesh while at rest, built once.
     mesh: Option<(Vec<Vertex>, [u32; 4])>,
     /// Whether it has pages of its own (else the placeholder art), each content page's layer in the
@@ -372,7 +378,9 @@ impl Slot {
             design,
             model: Mat4::IDENTITY,
             rot: Mat4::IDENTITY,
-            mirror: 0.0,
+            view: Mat4::IDENTITY,
+            view_rot: Mat4::IDENTITY,
+            turned: false,
             mesh: None,
             content: false,
             layers: Vec::new(),
@@ -490,7 +498,9 @@ impl Stage {
         let (mut widths, mut faces) = (Vec::new(), Vec::new());
         for s in &slots {
             widths.push(2.0 * (s.book.stack_half() + BOARD_GAP + BOARD) * MODEL_SCALE * s.design.size);
-            faces.push(books3d_sim::FACE_WIDTH * s.design.size);
+            // A top-bound book face-out is turned a quarter: as wide as its page is tall.
+            let turned = if s.design.details[8] > 0.5 { s.design.stretch * PAGE_HEIGHT / PAGE_WIDTH } else { 1.0 };
+            faces.push(books3d_sim::FACE_WIDTH * s.design.size * turned);
         }
         let row = parts::shelf().map(|new_row| new_row(widths, faces, selected));
         Ok(Self::with(device, queue, format, slots, row, selected))
@@ -866,13 +876,21 @@ impl Stage {
             None => (0.0, 0.0),
         };
         let tilt = Quat::from_rotation_y(tilt.0) * Quat::from_rotation_x(tilt.1);
+        // A top-bound book open is turned a quarter round: it is made smaller to fit the view's height.
+        let top_fit = (1.125 / self.aspect).min(1.0);
         for (i, slot) in self.slots.iter_mut().enumerate() {
             let t = if i == active { t_active } else { 0.0 };
+            let top = slot.design.details[8] > 0.5;
             // A book of another shape: on the shelf at its own size, standing on the row's seat; on its
             // own and open, fitted to the reference's page in width or height. Its pages are the
             // reference's stretched up the page (`Design::stretch`).
             let fit = (slot.design.size * slot.design.size).min(1.0);
-            let drop = 0.5 * MODEL_SCALE * (PAGE_HEIGHT + 2.0 * BOARD_SQUARE) * (1.0 - slot.design.stretch * slot.design.size);
+            let mut drop = 0.5 * MODEL_SCALE * (PAGE_HEIGHT + 2.0 * BOARD_SQUARE) * (1.0 - slot.design.stretch * slot.design.size);
+            // Turned face-out, a top-bound book stands on its board's long edge.
+            if let (true, Some(b)) = (top, self.shelved.get(i)) {
+                drop +=
+                    b.turn * 0.5 * MODEL_SCALE * ((PAGE_HEIGHT + 2.0 * BOARD_SQUARE) * slot.design.stretch - (PAGE_WIDTH + BOARD_OVERHANG)) * slot.design.size;
+            }
             // Its spine flush with the others' along the front of the row: a deeper book stands back.
             let recess = 0.5 * MODEL_SCALE * (PAGE_WIDTH + BOARD_OVERHANG - SPINE_BULGE) * (slot.design.size - 1.0);
             let (closed, mirror) = match self.shelved.get(i) {
@@ -897,8 +915,20 @@ impl Stage {
                     1.0,
                 ),
             };
-            slot.mirror = closed.pos.x + (EYE.x - closed.pos.x) * mirror;
-            let pose = closed.mix(Pose { scale: open.scale * fit, ..open }, t);
+            // Right to left: mirrored across a plane sliding from its place to the eye as it comes into
+            // hand. Top-bound: turned on the screen's axis in hand, about its own middle while it stands
+            // face-out in the row (not while it stands spine-out).
+            slot.turned = top;
+            (slot.view, slot.view_rot) = if let Some(turn) = parts::turn().filter(|_| top) {
+                let share = self.shelved.get(i).map_or(1.0, |b| b.turn + (1.0 - b.turn) * t);
+                turn(closed.pos.lerp(Vec3::new(EYE.x, EYE.y, 0.0), mirror), share)
+            } else if slot.design.rtl {
+                (Mat4::from_translation(Vec3::X * 2.0 * (closed.pos.x + (EYE.x - closed.pos.x) * mirror)) * MIRROR, MIRROR)
+            } else {
+                (Mat4::IDENTITY, Mat4::IDENTITY)
+            };
+            let open_scale = if top { open.scale * fit * top_fit } else { open.scale * fit };
+            let pose = closed.mix(Pose { scale: open_scale, ..open }, t);
             // Closed, a book turns about its middle; open, about the spine.
             let centre = Vec3::new(-0.5 * (PAGE_WIDTH + BOARD_OVERHANG - SPINE_BULGE) * (1.0 - t), 0.0, 0.0);
             let yaw = Mat4::from_rotation_y(-slot.book.frame_yaw());
@@ -1005,6 +1035,13 @@ impl Stage {
             let nout = tl.cross(Vec3::Y).normalize() * c.lift_sign;
             let q = Vec3::new(pos.x, y + along * dir.y, pos.y) + tl * (x_land - uc * w) + lift * nout + Vec3::Z * (books3d_sim::FACE_OFFSET * face);
             let s = self.screen(q);
+            // A top-bound book is drawn turned a quarter clockwise about the view's middle.
+            let s = if self.slots[self.active].turned {
+                let c = 0.5 * self.css;
+                Vec2::new(c.x + c.y - s.y, c.y - c.x + s.x)
+            } else {
+                s
+            };
             out.extend([s.x, s.y]);
         }
         out
@@ -1116,19 +1153,23 @@ impl Stage {
 
     /// Where the pointer is for the book in hand: a right-to-left one is drawn as the screen's
     /// mirror of the book its physics turns, so the pointer is mirrored into that one's frame.
-    fn hand_x(&self, x: f32) -> f32 {
-        if self.slots[self.active].design.rtl {
-            self.css.x - x
-        } else {
-            x
+    fn in_hand(&self, p: Vec2) -> Vec2 {
+        let slot = &self.slots[self.active];
+        let x = if slot.design.rtl { self.css.x - p.x } else { p.x };
+        // A top-bound book in hand is drawn turned a quarter clockwise about the view's middle: the
+        // pointer is turned back into the frame its physics sees (not on the shelf's row).
+        if slot.turned && (self.row.is_none() || self.is_open()) {
+            let c = 0.5 * self.css;
+            return Vec2::new(c.x - c.y + p.y, c.y + c.x - x);
         }
+        Vec2::new(x, p.y)
     }
 
     /// A press, naming its pointer `id`: read mode follows two fingers at once.
     pub fn pointer_down_id(&mut self, x: f32, y: f32, t: f64, touch: bool, id: u32) -> bool {
         let raw = Vec2::new(x, y);
-        let x = self.hand_x(x);
-        let at = Vec2::new(x, y);
+        let at = self.in_hand(raw);
+        let (x, y) = (at.x, at.y);
         self.touch_press = touch;
         if let Some(r) = self.reader {
             if let Some(took) = r.down(self, at, t, touch, id) {
@@ -1172,8 +1213,8 @@ impl Stage {
     /// The pointer `id` moved.
     pub fn pointer_move_id(&mut self, x: f32, y: f32, t: f64, id: u32) {
         let raw = Vec2::new(x, y);
-        let x = self.hand_x(x);
-        let at = Vec2::new(x, y);
+        let at = self.in_hand(raw);
+        let (x, y) = (at.x, at.y);
         if !self.touch_press {
             self.lean_y = self.ndc(at).y;
         }
@@ -1275,7 +1316,7 @@ impl Stage {
             None => {}
         }
         self.book_mut().pointer_up(t * 1000.0, cancel);
-        if let Some(at) = self.pointer.map(|p| Vec2::new(self.hand_x(p.x), p.y)) {
+        if let Some(at) = self.pointer.map(|p| self.in_hand(p)) {
             if self.reading() {
                 let ndc = self.ndc(at);
                 let hit = self.hit(at, false);
@@ -1541,9 +1582,8 @@ impl Stage {
             .iter()
             .map(|s| (s, s.design.details))
             .map(|(s, d)| gpu::BookData {
-                // Right to left: mirrored across x = `mirror`.
-                model: gpu::cols(if s.design.rtl { Mat4::from_translation(Vec3::X * 2.0 * s.mirror) * MIRROR * s.model } else { s.model }),
-                rot: gpu::cols(if s.design.rtl { MIRROR * s.rot } else { s.rot }),
+                model: gpu::cols(s.view * s.model),
+                rot: gpu::cols(s.view_rot * s.rot),
                 // w: the page edges' finish, and their colour (`Design::details`).
                 paper: rgb(s.design.paper, d[0]),
                 ink: rgb(s.design.ink, d[1]),

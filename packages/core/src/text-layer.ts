@@ -166,13 +166,15 @@ export class TextLayer {
     ).filter(([, n]) => n != null && pages[n - 1]?.trim()) as [boolean, number][];
     if (!shown.length) return this.hide();
     this.place();
-    const key = `${content.lang}\u0000${content.dir}\u0000${content.pageSize}\u0000${content.aspect}\u0000${content.pageStyle}\u0000${content.title}\u0000${content.author}\u0000${shown.map(([, n]) => `${n}\u0000${pages[n - 1]}`).join("\u0000")}`;
+    const key = `${content.lang}\u0000${content.dir}\u0000${content.pageSize}\u0000${content.aspect}\u0000${content.top}\u0000${content.pageStyle}\u0000${content.title}\u0000${content.author}\u0000${shown.map(([, n]) => `${n}\u0000${pages[n - 1]}`).join("\u0000")}`;
     if (key !== this.key || this.dirty) this.build(content, box, shown, key);
     let any = false;
     // A right-to-left book is drawn mirrored, its page images mirrored with it; the engine places
     // points in the left-to-right book it turns, so they go in mirrored across the page and come out
     // mirrored across the canvas. Its versos (on the right) have their gutter on the left.
     const rtl = content.dir === "rtl";
+    // A top-bound book isn't mirrored: its points go in turned a quarter (the engine turns them back out).
+    const flip = rtl && !content.top;
     for (const s of this.sheets) {
       // The page: the best fit over a grid across its type block.
       const x0 = s.left !== rtl ? box.outer : box.inner;
@@ -186,8 +188,10 @@ export class TextLayer {
         if (!w.block) from.push(w.x, w.y, w.x + w.w, w.y, w.x + w.w, w.y + w.h, w.x, w.y + w.h);
         else for (let j = 0; j < fy; j++) for (let i = 0; i < fx; i++) from.push(w.x + (w.w * i) / (fx - 1), w.y + (w.h * j) / (fy - 1));
       }
-      const to = view.page_points(s.left, new Float32Array(from.map((v, k) => (k % 2 ? v / box.height : rtl ? 1 - v / box.width : v / box.width))));
-      if (rtl) for (let k = 0; k < to.length; k += 2) to[k] = this.width - to[k];
+      const at = new Float32Array(from.map((v, k) => (k % 2 ? v / box.height : flip ? 1 - v / box.width : v / box.width)));
+      if (content.top) for (let k = 0; k < at.length; k += 2) [at[k], at[k + 1]] = [at[k + 1], 1 - at[k]];
+      const to = view.page_points(s.left, at);
+      if (flip) for (let k = 0; k < to.length; k += 2) to[k] = this.width - to[k];
       const grid = 2 * GRID * GRID;
       const g = to.length === from.length ? fitAffine(from.slice(0, grid), to.subarray(0, grid)) : null;
       s.el.hidden = !g;

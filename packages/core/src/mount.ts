@@ -15,12 +15,13 @@ export interface Look extends CoverLook {
 }
 
 /** A design's colours. */
-export const lookOf = (d: { ink: string; cover: string; accent: string; aspect?: number; jacket?: boolean }): Look => ({
+export const lookOf = (d: { ink: string; cover: string; accent: string; aspect?: number; jacket?: boolean; bound?: string }): Look => ({
   ink: d.ink,
   cover: d.cover,
   accent: d.accent,
   aspect: d.aspect,
   jacket: d.jacket,
+  top: d.bound === "top",
 });
 
 // `BookView.pointer` kinds.
@@ -459,9 +460,10 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     else if (isOpen && e.key === "Escape") view.set_open(false);
     else if (!isOpen && o.shelf && (e.key === "ArrowRight" || e.key === "ArrowLeft")) used = view.step(e.key === "ArrowRight" ? 1 : -1, e.repeat);
     else if (isOpen && (e.key === "Home" || e.key === "End")) view.go_to(e.key === "Home" ? 0 : view.leaves() - 1);
+    else if (isOpen && contents[selected]?.top && (e.key === "ArrowUp" || e.key === "ArrowDown")) used = view.flip(e.key === "ArrowUp" ? 1 : -1);
     else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-      // A right-to-left book turns forward to the left.
-      const forward = (e.key === "ArrowLeft") === (contents[selected]?.dir === "rtl");
+      // A right-to-left book turns forward to the left (one bound at the top flips upward, not mirrored).
+      const forward = (e.key === "ArrowLeft") === (contents[selected]?.dir === "rtl" && !contents[selected]?.top);
       used = view.flip(forward ? 1 : -1);
     } else if (e.key === "PageDown" || e.key === "PageUp") used = view.flip(e.key === "PageDown" ? 1 : -1);
     else used = false;
@@ -537,7 +539,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       covers.set(i, content, look);
       // Only a change to what the pages show draws them again (not a new cover).
       const samePages =
-        (["pages", "pageStyle", "pageSize", "fonts", "lang", "dir", "aspect"] as const).every((k) => was?.[k] === content[k]) && ink === look.ink;
+        (["pages", "pageStyle", "pageSize", "fonts", "lang", "dir", "aspect", "top"] as const).every((k) => was?.[k] === content[k]) && ink === look.ink;
       if (i === selected && !samePages) pages.setBook(i, content, look.ink);
       settled();
       wake();

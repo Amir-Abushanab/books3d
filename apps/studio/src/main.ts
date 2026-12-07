@@ -252,6 +252,8 @@ const shelfBooks: ShelfBook[] = (
     ["#4a6a3a", "#e8d8a0", 2.2, 90, "The Wind in the Willows", "Kenneth Grahame", { aspect: 1.35 }],
     ["#2f5a7a", "#f0d890", 1.9, 70, "Peter Pan", "J. M. Barrie", { aspect: 1 }],
     ["#5a4632", "#d8b878", 2.6, 120, "Leaves of Grass", "Walt Whitman", { aspect: 0.5 }],
+    // A pad bound along its top, flipping upward.
+    ["#2d4a5a", "#e9dcb4", 1.2, 40, "Poor Richard's Almanack", "Benjamin Franklin", { binding: "spiral", covers: "board", bound: "top", aspect: 1.4 }],
     // A board book for small hands.
     ["#e0703a", "#fff4d8", 3.6, 10, "The Tale of Peter Rabbit", "Beatrix Potter", { binding: "board", aspect: 1 }],
     // Dust-jacketed hardbacks.
@@ -892,6 +894,12 @@ if (!asShelf) {
     refresh();
     showFeel();
   });
+  const boundBlade = bookFolder.addBinding(design, "bound", { label: "bound at", options: { side: "side", top: "top" } });
+  explain(boundBlade, "bound at", DESIGN.bound ?? "", "bound");
+  onChange(boundBlade, () => {
+    redesign();
+    edited();
+  });
   const covers = bookFolder.addBinding(design, "covers", { options: { paper: "paper", board: "board" } });
   explain(covers, "covers", DESIGN.covers ?? "", "covers");
   onChange(covers, () => {
@@ -1095,6 +1103,7 @@ const code = (): string => {
     "headbands",
     "spine",
     "jacket",
+    "bound",
     "thickness",
     "dark",
     "cover",

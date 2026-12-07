@@ -212,17 +212,22 @@ pub(crate) struct Kit {
     spiral: &'static dyn Bound,
     boards: &'static dyn Bound,
     extras: Extras,
+    turn: Turn,
 }
 
 #[wasm_split_helpers::wasm_split(binding, fallible)]
 fn binding_part() -> Result<Kit, ChunkUnavailable> {
-    Ok(Kit { zine: &books3d_sim::ZINE, spiral: &books3d_sim::SPIRAL, boards: &books3d_sim::BOARDS, extras: crate::extras::append })
+    Ok(Kit { zine: &books3d_sim::ZINE, spiral: &books3d_sim::SPIRAL, boards: &books3d_sim::BOARDS, extras: crate::extras::append, turn: crate::extras::turn })
 }
 
 #[wasm_split_helpers::wasm_split(read, fallible)]
 fn read_part() -> Result<&'static dyn crate::read::Reader, ChunkUnavailable> {
     Ok(&crate::read::READER)
 }
+
+/// A top-bound book's view (and its rotation) from its own: turned `share` of a quarter clockwise on
+/// screen about the axis along the view through this point.
+pub(crate) type Turn = fn(glam::Vec3, f32) -> (glam::Mat4, glam::Mat4);
 
 /// What a book's binding and details add to its mesh, after its boards.
 pub(crate) type Extras = fn(&books3d_sim::Book, &crate::Design, &mut Vec<crate::mesh::Vertex>);
@@ -267,6 +272,10 @@ pub(crate) fn shelf() -> Option<NewRow> {
 
 pub(crate) fn hand() -> Option<NewHand> {
     SPIN.get().copied()
+}
+
+pub(crate) fn turn() -> Option<Turn> {
+    BINDING.get().map(|k| k.turn)
 }
 
 pub(crate) fn boards() -> Option<&'static dyn Bound> {
