@@ -247,7 +247,9 @@ export interface Design {
    * along the top edge: the book is drawn a quarter turn round, its pages flipping upward over the top,
    * and its page images and cover art are drawn turned to read upright. The page keeps `aspect` as the
    * reader sees it (a landscape pad is wider than tall). Drag a page up to turn it on, down to turn
-   * back; ArrowUp and ArrowRight turn forward, ArrowDown and ArrowLeft back. A right-to-left book bound
+   * back; ArrowUp and ArrowRight turn forward, ArrowDown and ArrowLeft back. In read mode its pages
+   * sit one above the other, each framed whole: swipe up and down between them, and on past the
+   * bottom page to turn the leaf up (past the top one, back). A right-to-left book bound
    * at the top keeps its text right to left but flips upward the same (it isn't mirrored). On a shelf
    * it stands spine-out as any book does, and turns its binding to the top as it turns face-out.
    */

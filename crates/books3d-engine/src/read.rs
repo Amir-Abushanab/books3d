@@ -4,7 +4,7 @@
 //! through `READER`, which it holds while read mode is on.
 
 use crate::Stage;
-use books3d_sim::ReadView;
+use books3d_sim::{ReadView, BOARD_OVERHANG, PAGE_HEIGHT, PAGE_WIDTH};
 use glam::Vec2;
 
 /// A finger on the open book in read mode: its pointer, where it came down and when, where it is,
@@ -146,7 +146,16 @@ impl Reader for Touches {
 fn measure(s: &mut Stage) {
     let (l, r, spine) = s.spread_on_screen();
     let page_px = 0.5 * ((r - spine).abs() + (spine - l).abs()).max(1.0);
-    s.read_fit = (s.css.x / page_px).clamp(1.0, READ_FIT_MAX);
+    // A top-bound book's spread is turned a quarter on screen, its pages one above the other: a page
+    // fits whole, its height (the spread's across) in the screen's and its width (a page's height in
+    // the frame, as tall as the boards) in the screen's width, smaller than the spread drawn if it must.
+    let d = &s.slots[s.active].design;
+    s.read_fit = if d.details[8] > 0.5 {
+        let high = page_px * d.stretch * (PAGE_HEIGHT + 2.0 * crate::BOARD_SQUARE) / (PAGE_WIDTH + BOARD_OVERHANG);
+        (s.css.y / page_px).min(s.css.x / high).min(READ_FIT_MAX)
+    } else {
+        (s.css.x / page_px).clamp(1.0, READ_FIT_MAX)
+    };
     let centre = 0.5 * (l + r);
     s.read_centre = centre / s.css.x * 2.0 - 1.0;
     let page = 0.5 * (r - l) * 0.5 * s.read_fit;

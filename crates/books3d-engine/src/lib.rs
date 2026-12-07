@@ -861,9 +861,14 @@ impl Stage {
         self.view_proj = zoom * proj * view;
         // A right-to-left book in hand is drawn as the screen's mirror of the left-to-right one the
         // physics and the pointer see: read mode's pan is mirrored with it.
-        let rtl = self.slots[self.active].design.rtl;
-        self.draw_proj = if rtl {
-            Mat4::from_cols(zoom.x_axis, zoom.y_axis, zoom.z_axis, zoom.w_axis * Vec4::new(-1.0, 1.0, 1.0, 1.0)) * proj * view
+        // A top-bound one is drawn turned a quarter clockwise about the view's middle: its pan goes
+        // down the screen (by as many pixels as across), as the physics' spread is turned.
+        let d = &self.slots[self.active].design;
+        let pan = zoom.w_axis;
+        self.draw_proj = if d.rtl {
+            Mat4::from_cols(zoom.x_axis, zoom.y_axis, zoom.z_axis, pan * Vec4::new(-1.0, 1.0, 1.0, 1.0)) * proj * view
+        } else if d.details[8] > 0.5 {
+            Mat4::from_cols(zoom.x_axis, zoom.y_axis, zoom.z_axis, Vec4::new(0.0, -pan.x * self.aspect, 0.0, 1.0)) * proj * view
         } else {
             self.view_proj
         };
