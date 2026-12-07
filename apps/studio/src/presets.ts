@@ -20,7 +20,7 @@ export interface Look {
 export const PLAIN_LOOK: Look = { material: null, swatch: "auto", varnish: false };
 
 /** The panel's preset sets, by the section they sit at the top of. */
-export type Group = "book" | "shape" | "feel" | "motion" | "curl" | "cover" | "material" | "paper";
+export type Group = "book" | "shape" | "details" | "feel" | "motion" | "curl" | "cover" | "material" | "paper";
 
 export interface Preset {
   id: string;
@@ -76,7 +76,7 @@ export const PRESETS: Preset[] = [
     group: "book",
     name: "Studio",
     description: "The studio's own book: its drawn cover, white paper, the hardback feel.",
-    parts: ["hardcover", "drawn", "white", "shape-octavo"],
+    parts: ["hardcover", "drawn", "white", "shape-octavo", "details-plain"],
     bookOnly: true,
   },
   {
@@ -84,7 +84,7 @@ export const PRESETS: Preset[] = [
     group: "book",
     name: "Library hardback",
     description: "Navy cloth and gold over cream pages, turning like a sewn hardback.",
-    parts: ["hardcover", "navy-gold", "cream", "shape-octavo"],
+    parts: ["hardcover", "navy-gold", "cream", "shape-octavo", "details-plain"],
     bookOnly: true,
   },
   {
@@ -92,7 +92,7 @@ export const PRESETS: Preset[] = [
     group: "book",
     name: "Pocket paperback",
     description: "A glossy printed cover over grey stock, floppy pages that whip over.",
-    parts: ["paperback", "glossy", "recycled", "shape-octavo"],
+    parts: ["paperback", "glossy", "recycled", "shape-octavo", "details-plain"],
     bookOnly: true,
   },
   {
@@ -100,7 +100,7 @@ export const PRESETS: Preset[] = [
     group: "book",
     name: "Antique tome",
     description: "A thick leather book of yellowed pages that swing over slowly.",
-    parts: ["tome", "leather", "aged", "shape-octavo"],
+    parts: ["tome", "leather", "aged", "shape-octavo", "details-plain"],
     bookOnly: true,
   },
   {
@@ -108,7 +108,7 @@ export const PRESETS: Preset[] = [
     group: "book",
     name: "Night edition",
     description: "Black cloth and silver foil, charcoal pages with pale ink.",
-    parts: ["hardcover", "silver", "night", "shape-octavo"],
+    parts: ["hardcover", "silver", "night", "shape-octavo", "details-plain"],
     bookOnly: true,
   },
   {
@@ -116,7 +116,7 @@ export const PRESETS: Preset[] = [
     group: "book",
     name: "Art zine",
     description: "A stapled booklet in a dull printed cover, on white paper.",
-    parts: ["zine", "matte", "white", "shape-octavo"],
+    parts: ["zine", "matte", "white", "shape-octavo", "details-plain"],
     bookOnly: true,
   },
 
@@ -125,7 +125,15 @@ export const PRESETS: Preset[] = [
     group: "book",
     name: "Paperback novel",
     description: "A paperback in a matte printed cover over cream pages, the cover turning as a stiff leaf.",
-    parts: ["paperback", "matte", "cream", "shape-octavo"],
+    parts: ["paperback", "matte", "cream", "shape-octavo", "details-plain"],
+    bookOnly: true,
+  },
+  {
+    id: "book-gift",
+    group: "book",
+    name: "Gift hardback",
+    description: "Navy cloth and gold over cream pages, with gilt edges, a ribbon and headbands.",
+    parts: ["hardcover", "navy-gold", "cream", "shape-octavo", "details-gift"],
     bookOnly: true,
   },
   {
@@ -133,7 +141,7 @@ export const PRESETS: Preset[] = [
     group: "book",
     name: "Landscape art book",
     description: "A wide hardback for pictures: half as wide again as it is tall, in leather and gold on white paper.",
-    parts: ["hardcover", "leather", "white", "shape-landscape"],
+    parts: ["hardcover", "leather", "white", "shape-landscape", "details-plain"],
     bookOnly: true,
   },
   {
@@ -141,8 +149,38 @@ export const PRESETS: Preset[] = [
     group: "book",
     name: "Square picture book",
     description: "A square hardback with a glossy printed cover, on white paper.",
-    parts: ["hardcover", "glossy", "white", "shape-square"],
+    parts: ["hardcover", "glossy", "white", "shape-square", "details-plain"],
     bookOnly: true,
+  },
+
+  // The details: edges, ribbon, headbands and spine.
+  {
+    id: "details-plain",
+    group: "details",
+    name: "Plain",
+    description: "Plain paper edges, no ribbon or headbands, a rounded spine.",
+    design: { edges: "plain", ribbon: null, headbands: null, spine: "round" },
+  },
+  {
+    id: "details-gift",
+    group: "details",
+    name: "Gift edition",
+    description: "Gilt edges, a red silk ribbon and red and gold headbands on a rounded spine.",
+    design: { edges: "gilt", edgeColor: "#c9a24a", ribbon: "#8a1c2b", headbands: "#8a1c2b", spine: "round" },
+  },
+  {
+    id: "details-sprayed",
+    group: "details",
+    name: "Sprayed edges",
+    description: "Edges sprayed deep blue, with a ribbon to match, on a flat spine.",
+    design: { edges: "sprayed", edgeColor: "#2f4f7a", ribbon: "#2f4f7a", headbands: null, spine: "flat" },
+  },
+  {
+    id: "details-deckled",
+    group: "details",
+    name: "Deckled",
+    description: "Rough-cut, uneven edges, as a hand-made book's, with plain headbands.",
+    design: { edges: "deckled", ribbon: null, headbands: "#e8dcc0", spine: "round" },
   },
 
   // The page's shape.

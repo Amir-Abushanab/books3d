@@ -27,8 +27,8 @@ describe("model", () => {
     expect(rgb("#000000")).toEqual([0, 0, 0]);
     expect(rgb("#808080")[0]).toBeCloseTo(128 / 255, 5);
   });
-  it("writes a design in the engine's 25 fields", () => {
-    expect(designArray({})).toHaveLength(25);
+  it("writes a design in the engine's 32 fields", () => {
+    expect(designArray({})).toHaveLength(32);
     expect(designArray({ zine: true })[20]).toBe(1);
     expect(designArray({}, true)[21]).toBe(1);
     expect(designArray({})[21]).toBe(0);
@@ -44,6 +44,16 @@ describe("model", () => {
     expect(designFlag(designArray({ binding: "paperback" }), 0, "extras")).toBe(true);
     expect(designFlag(designArray({}), 0, "extras")).toBe(false);
     expect(designFlag(designArray({ zine: true }), 0, "extras")).toBe(false);
+  });
+  it("writes the details: the edges' finish and colour, the ribbon and headbands packed, the spine's rounding", () => {
+    expect(Array.from(designArray({}).subarray(25))).toEqual([0, ...rgb("#c9a24a").map(Math.fround), 0, 0, 1]);
+    const d = designArray({ edges: "deckled", ribbon: "#8a1c2b", headbands: "#000000", spine: "flat" });
+    expect(d[25]).toBe(3);
+    expect(d[29]).toBe(0x8a1c2b + 1);
+    expect(d[30]).toBe(1);
+    expect(d[31]).toBe(0);
+    expect(designFlag(d, 0, "extras")).toBe(true);
+    expect(designFlag(designArray({ edges: "gilt" }), 0, "extras")).toBe(false);
   });
   it("writes the reference's page shape exactly, and keeps a page's area", () => {
     expect(Array.from(designArray({}).subarray(22, 24))).toEqual([1, 1]);

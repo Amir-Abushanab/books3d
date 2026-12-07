@@ -82,6 +82,8 @@ pub(crate) enum Pipe {
     ChunkFace,
     Edge,
     Board,
+    /// A book's finished page edges (gilt, sprayed or deckled).
+    Finished,
 }
 
 /// A run of mesh vertices: in the static buffer or this frame's, drawn with `pipe`.
@@ -139,6 +141,7 @@ struct Pipelines {
     wall: wgpu::RenderPipeline,
     leaf_shadow: wgpu::RenderPipeline,
     mesh_shadow: wgpu::RenderPipeline,
+    finished: wgpu::RenderPipeline,
 }
 
 pub struct Renderer {
@@ -430,6 +433,7 @@ impl Renderer {
             chunk_face: main("chunk faces", "vs_page_face", "fs_page", MESH_LAYOUT, None, true, mesh::CHUNK_SLOPE, &opaque),
             edge: main("block edges", "vs_mesh", "fs_edge", MESH_LAYOUT, None, true, 0.0, &opaque),
             board: main("boards", "vs_mesh", "fs_cover", MESH_LAYOUT, None, true, 0.0, &opaque),
+            finished: main("finished edges", "vs_mesh", "fs_edge_finished", MESH_LAYOUT, None, true, 0.0, &opaque),
             wall: main("wall", "vs_wall", "fs_wall", MESH_LAYOUT, None, false, 0.0, &blended),
             leaf_shadow: shadow("leaf shadow", "vs_leaf_shadow", GRID_LAYOUT),
             mesh_shadow: shadow("mesh shadow", "vs_mesh_shadow", MESH_LAYOUT),
@@ -790,6 +794,7 @@ impl Renderer {
                     Pipe::ChunkFace => &p.chunk_face,
                     Pipe::Edge => &p.edge,
                     Pipe::Board => &p.board,
+                    Pipe::Finished => &p.finished,
                 });
                 pass.draw(d.start..d.end, 0..1);
             }

@@ -58,7 +58,15 @@ pub struct Design {
     /// How it is bound: `CASE` (a hardcover), `PAPERBACK` (a soft cover glued to the block); a zine
     /// is `zine`.
     pub binding: u8,
+    /// The details, as `DETAILS` lays them out.
+    pub details: [f32; 7],
 }
+
+/// `Design::details`: the page edges' finish (0 plain, 1 gilt, 2 sprayed, 3 deckled) and their colour
+/// (sRGB, 0…1), the ribbon's colour and the headbands' (each packed as `0xrrggbb + 1`, 0 for none),
+/// and the spine's rounding (1 rounded, 0 flat). The edges go to the shader; the rest is the
+/// `binding` part's.
+pub const DETAILS: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
 
 /// `Design::binding`'s values.
 pub const CASE: u8 = 0;
@@ -67,9 +75,9 @@ pub const PAPERBACK: u8 = 1;
 impl Design {
     /// The fields in a fixed order, for hosts that pass numbers: leaves, page, thickness, dark (0 or
     /// 1), then the cover, paper, ink, endpaper and accent colours (sRGB, 0…1), then open, zine and
-    /// rtl (0 or 1), then the page's stretch and the book's scale (see `with_aspect`), the binding.
-    /// `@books3d/core` writes the same.
-    pub const FIELDS: usize = 25;
+    /// rtl (0 or 1), then the page's stretch and the book's scale (see `with_aspect`), the binding and
+    /// the details (`DETAILS`). `@books3d/core` writes the same.
+    pub const FIELDS: usize = 32;
 
     /// Reads that layout; missing or non-finite values keep the defaults.
     pub fn from_slice(v: &[f32]) -> Self {
@@ -95,12 +103,13 @@ impl Design {
             stretch: at(22, 1.0).clamp(0.2, 4.0),
             size: at(23, 1.0).clamp(0.3, 3.0),
             binding: at(24, 0.0) as u8,
+            details: std::array::from_fn(|i| at(25 + i, DETAILS[i])),
         }
     }
 
     /// Whether it draws anything from the `extras` part (another binding's parts, or details).
     pub fn extras(&self) -> bool {
-        self.binding == PAPERBACK
+        self.binding == PAPERBACK || self.details[4] + self.details[5] > 0.0
     }
 
     /// The design for a page `aspect` wide over its height: its height in the physics' frame, and the
@@ -131,6 +140,7 @@ impl Default for Design {
             stretch: 1.0,
             size: 1.0,
             binding: CASE,
+            details: DETAILS,
         }
     }
 }
@@ -685,7 +695,7 @@ impl Stage {
 
     /// Book `i`'s spine, across over tall (for fitting a title along it).
     pub fn spine_aspect(&self, i: usize) -> f32 {
-        self.slots.get(i).map_or(0.15, |s| mesh::spine_aspect(&s.book))
+        self.slots.get(i).map_or(0.15, |s| mesh::spine_aspect(&s.book, s.design.details[6]))
     }
 
     /// Rebuilds the book in hand for a new design, at the page it was at when that page still
@@ -1506,17 +1516,19 @@ impl Stage {
             self.drawn = drawn.clone();
             self.fixed_dirty = true;
         }
-        let rgb = |c: [f32; 3]| [c[0], c[1], c[2], 1.0];
+        let rgb = |c: [f32; 3], w: f32| [c[0], c[1], c[2], w];
         let books: Vec<gpu::BookData> = self.slots[drawn.clone()]
             .iter()
-            .map(|s| gpu::BookData {
+            .map(|s| (s, s.design.details))
+            .map(|(s, d)| gpu::BookData {
                 // Right to left: mirrored across x = `mirror`.
                 model: gpu::cols(if s.design.rtl { Mat4::from_translation(Vec3::X * 2.0 * s.mirror) * MIRROR * s.model } else { s.model }),
                 rot: gpu::cols(if s.design.rtl { MIRROR * s.rot } else { s.rot }),
-                paper: rgb(s.design.paper),
-                ink: rgb(s.design.ink),
-                cover: rgb(s.design.cover),
-                endpaper: rgb(s.design.endpaper),
+                // w: the page edges' finish, and their colour (`Design::details`).
+                paper: rgb(s.design.paper, d[0]),
+                ink: rgb(s.design.ink, d[1]),
+                cover: rgb(s.design.cover, d[2]),
+                endpaper: rgb(s.design.endpaper, d[3]),
                 // A zine's pages take their colour raw.
                 look: [1.0, 1.0, if s.design.zine { 1.0 } else { 0.0 }, 0.0],
                 content: [s.cover[0] as f32, if s.content { 1.0 } else { 0.0 }, if s.design.rtl { 1.0 } else { 0.0 }, s.cover[1] as f32],
@@ -1537,7 +1549,7 @@ impl Stage {
                     let counts = mesh::book_mesh(&slot.book, &slot.design, &|_| -1.0, &mut m);
                     (m, counts)
                 });
-                mesh::append(&mut fixed_mesh, mesh, *counts, i - first, true, &mut self.fixed_draws);
+                mesh::append(&mut fixed_mesh, mesh, *counts, i - first, true, slot.design.details[0] > 0.5, &mut self.fixed_draws);
             }
             fixed = Some(fixed_mesh.as_slice());
         }
@@ -1547,7 +1559,7 @@ impl Stage {
         let counts = mesh::book_mesh(&slot.book, &slot.design, &|id| slot.layer(id), &mut own);
         let mut draws = self.fixed_draws.clone();
         let mut meshes = Vec::with_capacity(own.len());
-        mesh::append(&mut meshes, &own, counts, self.active - first, false, &mut draws);
+        mesh::append(&mut meshes, &own, counts, self.active - first, false, slot.design.details[0] > 0.5, &mut draws);
         let globals = self.globals();
         let leaves = self.leaf_slots(self.active - first);
         let frame = gpu::Frame { globals, books: &books, leaves: &leaves, fixed, meshes: &meshes, draws: &draws, shadow_size: SHADOW_MAP };

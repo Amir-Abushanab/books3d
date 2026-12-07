@@ -230,13 +230,13 @@ const designFor = (): Partial<Design> => (content.demo ? { ...design, leaves: un
 
 const shelfBooks: ShelfBook[] = (
   [
-    ["#3a4a5c", "#e4cf9a", 2.4, 110, "Jane Eyre", "Charlotte Brontë"],
+    ["#3a4a5c", "#e4cf9a", 2.4, 110, "Jane Eyre", "Charlotte Brontë", { ribbon: "#7a1f2a", headbands: "#c9a24a" }],
     ["#4f3b2a", "#e8c98a", 2.0, 90, "Wuthering Heights", "Emily Brontë"],
     ["#a8b0a0", "#c4c8cc", 3.3, 150, "Great Expectations", "Charles Dickens"],
-    ["#2b3352", "#c9ced6", 2.9, 120, "Moby-Dick", "Herman Melville"],
+    ["#2b3352", "#c9ced6", 2.9, 120, "Moby-Dick", "Herman Melville", { edges: "gilt", edgeColor: "#c9ced6", ribbon: "#2b3352" }],
     ["#6b2d2a", "#e2c27a", 2.2, 80, "Pride and Prejudice", "Jane Austen"],
     ["#e1c66a", "#d8b25c", 3.55, 160, "The Count of Monte Cristo", "Alexandre Dumas"],
-    ["#2f4a3a", "#d8c690", 3.4, 150, "Middlemarch", "George Eliot"],
+    ["#2f4a3a", "#d8c690", 3.4, 150, "Middlemarch", "George Eliot", { edges: "sprayed", edgeColor: "#2f4a3a", spine: "flat" }],
     ["#c9a96e", "#3a2a1a", 2.5, 100, "Frankenstein", "Mary Shelley"],
     ["#456f8f", "#d4d8de", 3.1, 140, "Anna Karenina", "Leo Tolstoy"],
     ["#9a4a3a", "#f2dcae", 2.3, 96, "Treasure Island", "Robert Louis Stevenson"],
@@ -249,12 +249,12 @@ const shelfBooks: ShelfBook[] = (
     ["#c8462e", "#f4e6c8", 1.6, 110, "The Adventures of Sherlock Holmes", "Arthur Conan Doyle", { binding: "paperback" }],
     ["#e9e2d0", "#2a2a2a", 1.3, 90, "The Picture of Dorian Gray", "Oscar Wilde", { binding: "paperback" }],
     ["#8a5a3c", "#f1dfb0", 1.95, 70, "Walden", "Henry David Thoreau"],
-    ["#3d5a7a", "#e8d9a8", 3.0, 130, "The Odyssey", "Homer"],
+    ["#3d5a7a", "#e8d9a8", 3.0, 130, "The Odyssey", "Homer", { edges: "gilt", ribbon: "#b8483a", headbands: "#3d5a7a" }],
     ["#d8d2c4", "#8e1a20", 2.3, 90, "Dracula", "Bram Stoker"],
     ["#5a2f4f", "#e6c98a", 2.7, 110, "Little Women", "Louisa May Alcott"],
     ["#24403f", "#d6b36a", 3.2, 140, "Bleak House", "Charles Dickens"],
     ["#7a6a3a", "#1d1c1a", 1.92, 84, "The Time Machine", "H. G. Wells"],
-    ["#b8573a", "#f4e4c0", 3.5, 160, "Don Quixote", "Miguel de Cervantes"],
+    ["#b8573a", "#f4e4c0", 3.5, 160, "Don Quixote", "Miguel de Cervantes", { edges: "deckled", headbands: "#f4e4c0" }],
     ["#5d6b4a", "#efe0b0", 2.6, 104, "Emma", "Jane Austen"],
     ["#30303a", "#a51d24", 2.1, 88, "The Scarlet Letter", "Nathaniel Hawthorne"],
     ["#7d8fa0", "#b8c0c8", 2.2, 92, "Persuasion", "Jane Austen"],
@@ -887,6 +887,53 @@ if (!asShelf) {
     redesign();
     edited();
   });
+  const details = section("Details", true, bookFolder);
+  presets(details, "details");
+  const detailUi = { ribbon: false, ribbonColor: "#8a1c2b", headbands: false, headbandColor: "#8a1c2b" };
+  const readDetails = () => {
+    detailUi.ribbon = design.ribbon != null;
+    if (design.ribbon) detailUi.ribbonColor = design.ribbon;
+    detailUi.headbands = design.headbands != null;
+    if (design.headbands) detailUi.headbandColor = design.headbands;
+  };
+  readDetails();
+  const writeDetails = () => {
+    design.ribbon = detailUi.ribbon ? detailUi.ribbonColor : null;
+    design.headbands = detailUi.headbands ? detailUi.headbandColor : null;
+    redesign();
+    edited();
+  };
+  const edges = details.addBinding(design, "edges", { options: { plain: "plain", gilt: "gilt", sprayed: "sprayed", deckled: "deckled" } });
+  explain(edges, "edges", DESIGN.edges ?? "", "edges");
+  const edgeColor = details.addBinding(design, "edgeColor", { label: "edge colour" });
+  explain(edgeColor, "edge colour", DESIGN.edgeColor ?? "", "edgeColor");
+  for (const b of [edges, edgeColor])
+    onChange(b, () => {
+      redesign();
+      edited();
+    });
+  const ribbonOn = details.addBinding(detailUi, "ribbon");
+  explain(ribbonOn, "ribbon", DESIGN.ribbon ?? "", "ribbon");
+  const ribbonColor = details.addBinding(detailUi, "ribbonColor", { label: "ribbon colour" });
+  explain(ribbonColor, "ribbon colour", "The ribbon's colour.", "ribbonColor");
+  const bandsOn = details.addBinding(detailUi, "headbands");
+  explain(bandsOn, "headbands", DESIGN.headbands ?? "", "headbands");
+  const bandColor = details.addBinding(detailUi, "headbandColor", { label: "headband colour" });
+  explain(bandColor, "headband colour", "The headbands' thread, wound with a pale one.", "headbandColor");
+  for (const b of [ribbonOn, ribbonColor, bandsOn, bandColor]) onChange(b, writeDetails);
+  const spineBlade = details.addBinding(design, "spine", { options: { round: "round", flat: "flat" } });
+  explain(spineBlade, "spine", DESIGN.spine ?? "", "spine");
+  onChange(spineBlade, () => {
+    redesign();
+    edited();
+  });
+  refreshers.push(() => {
+    readDetails();
+    for (const b of [ribbonOn, ribbonColor, bandsOn, bandColor]) b.refresh();
+    edgeColor.hidden = design.edges === "plain" || design.edges === "deckled";
+    ribbonColor.hidden = !detailUi.ribbon;
+    bandColor.hidden = !detailUi.headbands;
+  });
   const shape = section("Shape", true, bookFolder);
   presets(shape, "shape");
   const aspect = shape.addBinding(design, "aspect", { label: "page shape", min: 0.4, max: 1.6, step: 0.01, format: (v: number) => v.toFixed(2) });
@@ -999,7 +1046,24 @@ const code = (): string => {
     lines.push(`});`);
     return lines.join("\n");
   }
-  const d = changed(design, DEFAULT_DESIGN, ["leaves", "open", "binding", "aspect", "thickness", "dark", "cover", "paper", "ink", "endpaper", "accent"]);
+  const d = changed(design, DEFAULT_DESIGN, [
+    "leaves",
+    "open",
+    "binding",
+    "aspect",
+    "edges",
+    "edgeColor",
+    "ribbon",
+    "headbands",
+    "spine",
+    "thickness",
+    "dark",
+    "cover",
+    "paper",
+    "ink",
+    "endpaper",
+    "accent",
+  ]);
   if (content.demo) delete d.leaves;
   const pic = pictures.get("book");
   const m = look.material;

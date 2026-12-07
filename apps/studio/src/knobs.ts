@@ -308,6 +308,13 @@ export const DESIGN: { [K in keyof Design]?: string } = {
   paper: "The pages' colour.",
   ink: "The text's colour, and the small mark printed on the endpapers.",
   endpaper: "The sheets pasted inside the boards, and the first and last leaves.",
+  edges:
+    "The page edges' finish: plain paper, gilt (gold leaf, dark but for its glints as the book turns), sprayed in a colour, or deckled (rough-cut, torn and uneven).",
+  edgeColor: "The gilt's or the spray's colour.",
+  ribbon:
+    "A ribbon bookmark: from the head of the spine down the gutter of the page the book is open at, its tail hanging out of the foot and swinging as the book leans.",
+  headbands: "Headbands: a bead of thread in two colours at the head and foot of the spine, seen at the top and bottom of the gutter and the spine.",
+  spine: "Round: a hardcover's rounded back, bulging with the book's thickness. Flat: a square back.",
   aspect:
     "The page's width over its height: 0.66 is a novel's, 1 square, above 1 landscape. The page keeps its area, so on the shelf a wide book stands shorter; the text and the cover are laid out again.",
 };

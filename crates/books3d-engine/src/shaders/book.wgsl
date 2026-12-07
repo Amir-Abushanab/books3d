@@ -59,7 +59,8 @@ struct Book {
     // The book's page frame to world, and its rotation (uniform scale removed).
     model: mat4x4<f32>,
     rot: mat4x4<f32>,
-    // sRGB colours.
+    // sRGB colours; their w: the page edges' finish (0 plain, 1 gilt, 2 sprayed, 3 deckled) and its
+    // colour, r g b.
     paper: vec4<f32>,
     ink: vec4<f32>,
     cover: vec4<f32>,
@@ -797,6 +798,34 @@ fn fs_edge(in: MeshOut) -> @location(0) vec4<f32> {
     return vec4<f32>(standard_out(c), 1.0);
 }
 
+// The edges of a book whose page edges are finished (`Book.paper.w`, their colour the w of its other
+// colours; their own pipeline, so a plain edge's shader is as it was): gilt (its colour at a quarter,
+// with a gleam all round and the key light's sharp glint), sprayed (its colour over the paper's grain)
+// or deckled (rough-cut: torn fibres shading the edge unevenly).
+@fragment
+fn fs_edge_finished(in: MeshOut) -> @location(0) vec4<f32> {
+    let bk = books[u32(in.kind.y)];
+    let finish = bk.paper.w;
+    let ec = srgb_to_linear(vec3<f32>(bk.ink.w, bk.cover.w, bk.endpaper.w));
+    let texel = textureSample(edge_tex, linear_sampler, in.uv).rgb;
+    let n = normalize(in.normal);
+    let v = normalize(g.eye.xyz - in.world);
+    let plain = srgb_to_linear(vec3<f32>(0.851, 0.835, 0.804)) * texel * (0.8 + 0.4 * value_noise(in.uv * vec2<f32>(90.0, 260.0)));
+    var albedo = select(plain, select(ec * texel, ec * 0.25, finish < 1.5), finish < 2.5);
+    let b = in.extra;
+    let ao = (1.0 - 0.33 * in.kind.z * pow(1.0 - smoothstep(0.0, 0.56, b.x), 2.0)) * (1.0 - 0.21 * pow(1.0 - smoothstep(0.0, 1.0, b.y), 2.0))
+        * (1.0 - 0.12 * pow(1.0 - smoothstep(0.0, 0.32, min(b.z, b.w)), 2.0));
+    albedo *= ao * mix(vec3<f32>(1.0), g.hue.rgb, clamp(2.0 * (1.0 - ao), 0.0, 0.6));
+    let vis = shadow_pcf(shadow_coord(in.world, n), g.shadow.z, 5, ign(in.clip.xy));
+    let key = Light(g.key_dir.xyz, g.key_color.rgb * vis);
+    var c = g.ambient.rgb * albedo / PI + standard_light(n, v, key, albedo, 0.85) + standard_light(n, v, paper_sun(), albedo, 0.85);
+    c += standard_light(n, v, shadowed_spot(in.world, n, in.clip.xy), albedo, 0.85);
+    if (finish < 1.5) {
+        c += ec * (0.2 * g.ambient.rgb + saturate(dot(n, key.dir)) * key.color * (0.3 + 5.0 * ggx_specular(n, v, key.dir, 0.3)));
+    }
+    return vec4<f32>(standard_out(c), 1.0);
+}
+
 // The boards: the case outside (kind 0 the front board, 4 the back, 5 the spine), the endpaper
 // inside (1), board edges (2), the spine's inside (3).
 //
@@ -887,7 +916,7 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
     var gloss = 0.0;
     var emboss = vec3<f32>(0.5);
     var c = vec4<f32>(0.0);
-    let art = max(b.content.x, b.content.w) >= 0.0 && (kind < 0.5 || kind > 3.5);
+    let art = max(b.content.x, b.content.w) >= 0.0 && (kind < 0.5 || (kind > 3.5 && kind < 5.5));
     if (art) {
         c = cover_uv(b, clamp(a, vec2<f32>(0.0), vec2<f32>(1.5, 1.0)));
         let gx = vec2<f32>(dax.x / 1.5, dax.y) * c.w;
@@ -911,6 +940,10 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
         let e1 = textureSampleGrad(cover_tex, linear_sampler, mu + hx, ml, hx, hy);
         let e2 = textureSampleGrad(cover_tex, linear_sampler, mu + hy, ml, hx, hy);
         emboss = vec3<f32>(mk.y, select(e1.g, e1.a, second), select(e2.g, e2.a, second));
+    }
+    // The ribbon and the headbands (kind 6): their own colour, the headbands' wound with a pale thread.
+    if (kind > 5.5) {
+        albedo = mix(in.extra.rgb, vec3<f32>(0.9, 0.87, 0.8), in.extra.w * step(0.5, fract(uv.x * 40.0)));
     }
     // Glitter: a sparse scatter of flakes over the art.
     let cell = floor(a * vec2<f32>(900.0, 600.0));

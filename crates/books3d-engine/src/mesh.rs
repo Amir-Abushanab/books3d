@@ -223,16 +223,17 @@ pub(crate) fn slab(out: &mut Vec<Vertex>, inner: &[Vec2], outer: &[Vec2], hc: f3
     }
 }
 
-/// The spine's rounded back from one board's root (`a`) to the other's, bulging out `bulge`.
-pub(crate) fn spine_curve(a: Vec2, b: Vec2, bulge: f32) -> Vec<Vec2> {
-    let k = Vec2::new(-(bulge + 0.25 * (a - b).length()), 0.0);
+/// The spine's back from one board's root (`a`) to the other's, bulging out `bulge` and rounded by
+/// `round` (1: a rounded back, whose bulge grows with the book's thickness; 0: flat).
+pub(crate) fn spine_curve(a: Vec2, b: Vec2, bulge: f32, round: f32) -> Vec<Vec2> {
+    let k = Vec2::new(-(bulge + round * 0.25 * (a - b).length()), 0.0);
     let p = [a, a + k, b + k, b];
     (0..=12).map(|i| bezier(p, i as f32 / 12.0)).collect()
 }
 
 /// The spine's outside, across over tall: what a title printed along it has to fit.
-pub(crate) fn spine_aspect(book: &Book) -> f32 {
-    let curve = spine_curve(book.cover(0).outer[0], book.cover(1).outer[0], SPINE_BULGE + BOARD);
+pub(crate) fn spine_aspect(book: &Book, round: f32) -> f32 {
+    let curve = spine_curve(book.cover(0).outer[0], book.cover(1).outer[0], SPINE_BULGE + BOARD, round);
     let across: f32 = curve.windows(2).map(|w| (w[1] - w[0]).length()).sum();
     across / (PAGE_HEIGHT + 2.0 * BOARD_SQUARE)
 }
@@ -240,7 +241,7 @@ pub(crate) fn spine_aspect(book: &Book) -> f32 {
 /// Both boards and the spine joining them, for the board material (kinds: 0 the front board's
 /// cloth, 4 the back board's, 5 the spine's; 1 the endpaper inside, 2 edges, 3 the spine's inside),
 /// and the endpapers' hinge strips that bridge each board to the block in the gutter.
-pub(crate) fn boards(book: &Book, out: &mut Vec<Vertex>) {
+pub(crate) fn boards(book: &Book, round: f32, out: &mut Vec<Vertex>) {
     // A zine and a paperback have no boards: their covers are their first and last leaves.
     if book.paper_covers() {
         return;
@@ -252,8 +253,9 @@ pub(crate) fn boards(book: &Book, out: &mut Vec<Vertex>) {
     }
     // The spine: a rounded back behind the block, from one board's root to the other's.
     let (l, r) = (book.cover(0), book.cover(1));
-    let outer = spine_curve(l.outer[0], r.outer[0], SPINE_BULGE + BOARD);
-    let inner = spine_curve(l.inner[0], r.inner[0], SPINE_BULGE);
+    // Rounded (1) or flat (0): a flat back stands as far off the block, square across.
+    let outer = spine_curve(l.outer[0], r.outer[0], SPINE_BULGE + BOARD, round);
+    let inner = spine_curve(l.inner[0], r.inner[0], SPINE_BULGE, round);
     slab(out, &inner, &outer, hc, [3.0, 5.0, 2.0], [false, false], true);
     // The end-folds: each endpaper turns from its board, at the end of the hinge, onto the block.
     let half = book.stack_half();
@@ -277,7 +279,7 @@ pub(crate) fn book_mesh(book: &Book, design: &crate::Design, layer: &dyn Fn(f32)
     let faces = (out.len() - start) as u32;
     block_edges(book, out);
     let edges = (out.len() - start) as u32 - faces;
-    boards(book, out);
+    boards(book, design.details[6], out);
     // What else the binding and its details draw (a paperback's spine…), once their part is in.
     if let Some(extras) = crate::parts::extras() {
         extras(book, design, out);
@@ -288,7 +290,7 @@ pub(crate) fn book_mesh(book: &Book, design: &crate::Design, layer: &dyn Fn(f32)
 
 /// Appends a book's mesh to a frame's buffer as book `index` (each vertex names its book in a0.w as
 /// kind + 8 × book), and its draws.
-pub(crate) fn append(out: &mut Vec<Vertex>, mesh: &[Vertex], counts: [u32; 4], index: usize, fixed: bool, draws: &mut Vec<Draw>) {
+pub(crate) fn append(out: &mut Vec<Vertex>, mesh: &[Vertex], counts: [u32; 4], index: usize, fixed: bool, finished: bool, draws: &mut Vec<Draw>) {
     let base = out.len() as u32;
     let tag = 8.0 * index as f32;
     out.extend(mesh.iter().map(|v| {
@@ -297,7 +299,9 @@ pub(crate) fn append(out: &mut Vec<Vertex>, mesh: &[Vertex], counts: [u32; 4], i
         v
     }));
     let mut start = base;
-    for (count, pipe) in counts.into_iter().zip([Pipe::Face, Pipe::ChunkFace, Pipe::Edge, Pipe::Board]) {
+    // Finished page edges (gilt, sprayed, deckled) draw with their own pipeline.
+    let edge = if finished { Pipe::Finished } else { Pipe::Edge };
+    for (count, pipe) in counts.into_iter().zip([Pipe::Face, Pipe::ChunkFace, edge, Pipe::Board]) {
         draws.push(Draw { fixed, pipe, start, end: start + count });
         start += count;
     }
