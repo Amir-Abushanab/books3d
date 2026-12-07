@@ -2,6 +2,7 @@ import {
   createBook,
   coverMaterial,
   createShelf,
+  DEFAULT_ASPECT,
   DEFAULT_DESIGN,
   DEFAULT_PARAMS,
   PARAM_RANGES,
@@ -114,16 +115,27 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 await document.fonts.ready;
 // `?rtl`: a right-to-left sample book in Arabic instead (and, on the shelf, two right-to-left books among the others).
 const rtl = query.has("rtl");
-const rtlBook: BookContent = {
+/** Text laid out in pages once for each page shape it is asked for. */
+const paged = new Map<string, string[]>();
+const pagedAt = (key: string, aspect: number, f: (aspect?: number) => string[]): string[] => {
+  const k = `${key}:${aspect}`;
+  let pages = paged.get(k);
+  if (!pages) paged.set(k, (pages = f(aspect === DEFAULT_ASPECT ? undefined : aspect)));
+  return pages;
+};
+const rtlPagesAt = (aspect = DEFAULT_ASPECT) => pagedAt("rtl", aspect, (a) => paginate(RTL_TEXT, { style: RTL_STYLE, lang: "ar", dir: "rtl", aspect: a }));
+const rtlBook = (aspect?: number): BookContent => ({
   title: RTL_TITLE,
   author: RTL_AUTHOR,
   lang: "ar",
   dir: "rtl",
-  pages: paginate(RTL_TEXT, { style: RTL_STYLE, lang: "ar", dir: "rtl" }),
+  pages: rtlPagesAt(aspect),
   pageStyle: RTL_STYLE,
-};
-// The demo book: its front matter, then the text laid out in pages (both start on a right-hand page).
-const demoPages = [...FRONT, ...paginate(TEXT, { style: STYLE })];
+});
+// The demo book: its front matter, then the text laid out in pages (both start on a right-hand page),
+// for a page of `aspect`.
+const demoPagesAt = (aspect = DEFAULT_ASPECT) => pagedAt("demo", aspect, (a) => [...FRONT, ...paginate(TEXT, { style: STYLE, aspect: a })]);
+const demoPages = demoPagesAt();
 const pageOut = $<HTMLOutputElement>("page");
 // `?read` forces the phone's read mode (otherwise it is on for a coarse pointer on a narrow screen).
 const readMode = query.has("read") ? true : "auto";
@@ -201,7 +213,9 @@ const coverArt = (): Cover | undefined => {
   return look.material ? { material: look.material } : undefined;
 };
 const demo = (): BookContent =>
-  rtl ? { ...rtlBook, coverArt: coverArt() } : { title: TITLE, author: AUTHOR, pages: demoPages, pageStyle: STYLE, coverArt: coverArt() };
+  rtl
+    ? { ...rtlBook(design.aspect), coverArt: coverArt() }
+    : { title: TITLE, author: AUTHOR, pages: demoPagesAt(design.aspect), pageStyle: STYLE, coverArt: coverArt() };
 const shown = (): BookContent => (content.demo ? demo() : { coverArt: coverArt() });
 // Pages given, the book takes as many leaves as they need; the panel's count is for the placeholder.
 // The demo book opens at its title page, after its front matter.
@@ -224,6 +238,10 @@ const shelfBooks: ShelfBook[] = (
     ["#456f8f", "#d4d8de", 3.1, 140, "Anna Karenina", "Leo Tolstoy"],
     ["#9a4a3a", "#f2dcae", 2.3, 96, "Treasure Island", "Robert Louis Stevenson"],
     ["#1d1d22", "#c8a25a", 3.0, 160, TITLE, AUTHOR],
+    // Books of other shapes beside it: a landscape book, a square one and a tall, narrow one.
+    ["#4a6a3a", "#e8d8a0", 2.2, 90, "The Wind in the Willows", "Kenneth Grahame", { aspect: 1.35 }],
+    ["#2f5a7a", "#f0d890", 1.9, 70, "Peter Pan", "J. M. Barrie", { aspect: 1 }],
+    ["#5a4632", "#d8b878", 2.6, 120, "Leaves of Grass", "Walt Whitman", { aspect: 0.5 }],
     ["#8a5a3c", "#f1dfb0", 1.95, 70, "Walden", "Henry David Thoreau"],
     ["#3d5a7a", "#e8d9a8", 3.0, 130, "The Odyssey", "Homer"],
     ["#d8d2c4", "#8e1a20", 2.3, 90, "Dracula", "Bram Stoker"],
@@ -235,7 +253,7 @@ const shelfBooks: ShelfBook[] = (
     ["#30303a", "#a51d24", 2.1, 88, "The Scarlet Letter", "Nathaniel Hawthorne"],
     ["#7d8fa0", "#b8c0c8", 2.2, 92, "Persuasion", "Jane Austen"],
   ] as const
-).map(([cover, accent, thickness, leaves, title, author], i) => ({
+).map(([cover, accent, thickness, leaves, title, author, kind], i) => ({
   ...design,
   cover,
   accent,
@@ -248,9 +266,10 @@ const shelfBooks: ShelfBook[] = (
   author,
   coverArt: coverFor(title, author, i + 1),
   ...(i === 10 ? { pages: demoPages, pageStyle: STYLE, leaves: undefined } : {}),
+  ...kind,
 }));
 if (rtl) {
-  shelfBooks.splice(13, 0, { ...design, cover: "#1f4a4a", accent: "#e0c07a", thickness: 2.0, open: false, ...rtlBook, leaves: undefined });
+  shelfBooks.splice(13, 0, { ...design, cover: "#1f4a4a", accent: "#e0c07a", thickness: 2.0, open: false, ...rtlBook(), leaves: undefined });
   shelfBooks.splice(16, 0, {
     ...design,
     cover: "#4a2f2a",
@@ -369,11 +388,18 @@ view.href = (() => {
 // Changes.
 
 const single = (): Book | null => (asShelf ? null : (target as Book));
+/** The page shape the book's pages were last laid out for. */
+let pagedFor = design.aspect;
 const redesign = () => {
   theme();
   const b = single();
   if (b) {
     b.setDesign(designFor());
+    // A page of another shape: the text is laid out again for it.
+    if (design.aspect !== pagedFor) {
+      pagedFor = design.aspect;
+      b.setContent(shown());
+    }
     showPage();
   } else void rebuildShelf();
   save();
@@ -852,6 +878,14 @@ if (!asShelf) {
   const thickness = bookFolder.addBinding(design, "thickness", { min: 0.3, max: 6 });
   explain(thickness, "thickness", DESIGN.thickness ?? "", "thickness");
   onChange(thickness, () => {
+    redesign();
+    edited();
+  });
+  const shape = section("Shape", true, bookFolder);
+  presets(shape, "shape");
+  const aspect = shape.addBinding(design, "aspect", { label: "page shape", min: 0.4, max: 1.6, step: 0.01, format: (v: number) => v.toFixed(2) });
+  explain(aspect, "page shape", DESIGN.aspect ?? "", "aspect");
+  onChange(aspect, () => {
     redesign();
     edited();
   });

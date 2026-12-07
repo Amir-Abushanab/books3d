@@ -15,7 +15,12 @@ export interface Look extends CoverLook {
 }
 
 /** A design's colours. */
-export const lookOf = (d: { ink: string; cover: string; accent: string }): Look => ({ ink: d.ink, cover: d.cover, accent: d.accent });
+export const lookOf = (d: { ink: string; cover: string; accent: string; aspect?: number }): Look => ({
+  ink: d.ink,
+  cover: d.cover,
+  accent: d.accent,
+  aspect: d.aspect,
+});
 
 // `BookView.pointer` kinds.
 const KIND_DOWN = 0;
@@ -529,7 +534,8 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       looks[i] = look;
       covers.set(i, content, look);
       // Only a change to what the pages show draws them again (not a new cover).
-      const samePages = (["pages", "pageStyle", "pageSize", "fonts", "lang", "dir"] as const).every((k) => was?.[k] === content[k]) && ink === look.ink;
+      const samePages =
+        (["pages", "pageStyle", "pageSize", "fonts", "lang", "dir", "aspect"] as const).every((k) => was?.[k] === content[k]) && ink === look.ink;
       if (i === selected && !samePages) pages.setBook(i, content, look.ink);
       settled();
       wake();

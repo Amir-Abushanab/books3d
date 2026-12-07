@@ -139,6 +139,8 @@ pub struct Row {
     pub count: usize,
     pub selected: usize,
     widths: Vec<f32>,
+    /// The room each takes face-out, where it isn't `FACE_WIDTH` (a book of another shape): see `face`.
+    faces: Vec<f32>,
     /// Each spine's middle, packed from the first (the row unparted, world).
     slot_x: Vec<f32>,
     /// Where the row is (the packed row's origin, world x), and its speed.
@@ -196,6 +198,7 @@ impl Row {
             count,
             selected,
             offset: -slot_x.get(selected).copied().unwrap_or(0.0),
+            faces: Vec::new(),
             widths,
             slot_x,
             vel: 0.0,
@@ -223,6 +226,19 @@ impl Row {
             centre: 0.0,
             px: 1.0,
         }
+    }
+
+    /// The room each book takes face-out, where they aren't all the reference's (`FACE_WIDTH`).
+    pub fn with_faces(mut self, faces: Vec<f32>) -> Self {
+        if faces.len() == self.count {
+            self.faces = faces;
+        }
+        self
+    }
+
+    /// The room book `i` takes face-out.
+    fn face(&self, i: usize) -> f32 {
+        self.faces.get(i).copied().unwrap_or(FACE_WIDTH)
     }
 
     /// The view at the row's plane: half its width and its middle (world x), and CSS pixels per world
@@ -284,9 +300,9 @@ impl Row {
         if self.half <= 0.0 || self.free {
             return (m, false);
         }
-        let part = 0.5 * (FACE_WIDTH - self.widths[to]).max(0.0);
-        let left = if to == 0 { self.slot_x[0] - 0.5 * FACE_WIDTH } else { self.slot_x[0] - 0.5 * self.widths[0] - part };
-        let right = if to == n - 1 { self.slot_x[n - 1] + 0.5 * FACE_WIDTH } else { self.slot_x[n - 1] + 0.5 * self.widths[n - 1] + part };
+        let part = 0.5 * (self.face(to) - self.widths[to]).max(0.0);
+        let left = if to == 0 { self.slot_x[0] - 0.5 * self.face(0) } else { self.slot_x[0] - 0.5 * self.widths[0] - part };
+        let right = if to == n - 1 { self.slot_x[n - 1] + 0.5 * self.face(n - 1) } else { self.slot_x[n - 1] + 0.5 * self.widths[n - 1] + part };
         let hi = self.centre - self.half + self.widths[0] + EDGE_EXTRA - left;
         let lo = self.centre + self.half - self.widths[n - 1] - EDGE_EXTRA - right;
         let c = if lo >= hi { self.centre - 0.5 * (left + right) } else { within(m, lo, hi) };
@@ -572,7 +588,7 @@ impl Row {
         if n == 0 {
             return 900.0;
         }
-        (self.slot_x[n - 1] - self.slot_x[0] + 0.5 * (self.widths[0] + self.widths[n - 1]) + FACE_WIDTH) * self.px
+        (self.slot_x[n - 1] - self.slot_x[0] + 0.5 * (self.widths[0] + self.widths[n - 1]) + self.face(self.selected)) * self.px
     }
 
     /// Glides to the target: a quintic from where the row is, at the speed it has, over 0.3 s plus up
@@ -754,7 +770,7 @@ impl Row {
     /// it, a hovered spine a little nearer.
     pub fn layout(&self, out: &mut Vec<Shelved>) {
         out.clear();
-        let part = |j: usize| 0.5 * (FACE_WIDTH - self.widths[j]).max(0.0) * self.yaws[j];
+        let part = |j: usize| 0.5 * (self.face(j) - self.widths[j]).max(0.0) * self.yaws[j];
         let total: f32 = (0..self.count).map(part).sum();
         let mut before = 0.0;
         for i in 0..self.count {

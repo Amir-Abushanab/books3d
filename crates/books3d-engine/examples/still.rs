@@ -34,10 +34,16 @@ fn main() {
     // `zine`: a twelve-leaf zine instead of the book.
     let zine = args.iter().any(|a| a == "zine");
     let rtl = args.iter().any(|a| a == "rtl");
+    // `aspect=X`: a page X wide over its height (1.4 a landscape book, 1 a square one).
+    let aspect: Option<f32> = args.iter().find_map(|a| a.strip_prefix("aspect=")).and_then(|n| n.parse().ok());
     let design = if zine {
         Design { dark, page, open: !closed, zine, rtl, leaves: 12, thickness: 0.35, ..Design::default() }
     } else {
         Design { dark, page, open: !closed, rtl, ..Design::default() }
+    };
+    let design = match aspect {
+        Some(a) => design.with_aspect(a),
+        None => design,
     };
     // `shelf`: twenty-one books in a row, the middle one face-out; `seconds` after a step along it.
     let mut stage = if mode == "shelf" {

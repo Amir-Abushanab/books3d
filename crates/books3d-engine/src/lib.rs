@@ -48,13 +48,20 @@ pub struct Design {
     /// (the hosts hand it pages and covers drawn mirrored, so they read the right way round); the
     /// physics and the pointer stay in the left-to-right book's frame.
     pub rtl: bool,
+    /// The page's shape: its height over the reference's portrait page's (the physics keeps the page's
+    /// width across from the spine; the book is drawn stretched up the page by this), and the book's
+    /// scale, which keeps the page's area, so books of other shapes stand among the others at their
+    /// sizes (`Design::with_aspect` sets both from the page's width over its height).
+    pub stretch: f32,
+    pub size: f32,
 }
 
 impl Design {
     /// The fields in a fixed order, for hosts that pass numbers: leaves, page, thickness, dark (0 or
     /// 1), then the cover, paper, ink, endpaper and accent colours (sRGB, 0…1), then open, zine and
-    /// rtl (0 or 1). `@books3d/core` writes the same.
-    pub const FIELDS: usize = 22;
+    /// rtl (0 or 1), then the page's stretch and the book's scale (see `with_aspect`). `@books3d/core`
+    /// writes the same.
+    pub const FIELDS: usize = 24;
 
     /// Reads that layout; missing or non-finite values keep the defaults.
     pub fn from_slice(v: &[f32]) -> Self {
@@ -77,7 +84,17 @@ impl Design {
             endpaper: rgb(13, d.endpaper),
             accent: rgb(16, d.accent),
             rtl: at(21, 0.0) > 0.5,
+            stretch: at(22, 1.0).clamp(0.2, 4.0),
+            size: at(23, 1.0).clamp(0.3, 3.0),
         }
+    }
+
+    /// The design for a page `aspect` wide over its height: its height in the physics' frame, and the
+    /// scale that keeps its area (the reference's page, `PAGE_WIDTH / PAGE_HEIGHT`, exactly as it is).
+    pub fn with_aspect(self, aspect: f32) -> Self {
+        let a0 = PAGE_WIDTH / PAGE_HEIGHT;
+        let (stretch, size) = if (aspect - a0).abs() < 1e-4 { (1.0, 1.0) } else { (a0 / aspect, (aspect / a0).sqrt()) };
+        Self { stretch, size, ..self }
     }
 }
 
@@ -97,6 +114,8 @@ impl Default for Design {
             endpaper: hex(0xff_ffff),
             accent: hex(0xb8_9450),
             rtl: false,
+            stretch: 1.0,
+            size: 1.0,
         }
     }
 }
@@ -438,8 +457,12 @@ impl Stage {
         }
         let slots: Vec<Slot> = designs.into_iter().map(|d| Slot::new(Design { open: false, ..d }, params, false)).collect();
         // Packed by their spines' widths.
-        let widths = slots.iter().map(|s| 2.0 * (s.book.stack_half() + BOARD_GAP + BOARD) * MODEL_SCALE).collect();
-        let row = parts::shelf().map(|new_row| new_row(widths, selected));
+        let (mut widths, mut faces) = (Vec::new(), Vec::new());
+        for s in &slots {
+            widths.push(2.0 * (s.book.stack_half() + BOARD_GAP + BOARD) * MODEL_SCALE * s.design.size);
+            faces.push(books3d_sim::FACE_WIDTH * s.design.size);
+        }
+        let row = parts::shelf().map(|new_row| new_row(widths, faces, selected));
         Ok(Self::with(device, queue, format, slots, row, selected))
     }
 
@@ -494,7 +517,7 @@ impl Stage {
     /// A book for `design`, open at `page` (or closed), landing there at once. A zine is a book until
     /// its rules are loaded (`Part::Zine`).
     fn make_book(design: &Design, page: usize, params: Params, reduced: bool) -> Book {
-        let mut book = Book::new(design.leaves, page.min(design.leaves - 1), design.thickness / books3d_sim::MODEL_THICKNESS, params);
+        let mut book = Book::new(design.leaves, page.min(design.leaves - 1), design.thickness / books3d_sim::MODEL_THICKNESS / design.size, params);
         book.set_zine(if design.zine { parts::zine() } else { None });
         if !design.open {
             book.set_instant(true);
@@ -803,28 +826,43 @@ impl Stage {
         let tilt = Quat::from_rotation_y(tilt.0) * Quat::from_rotation_x(tilt.1);
         for (i, slot) in self.slots.iter_mut().enumerate() {
             let t = if i == active { t_active } else { 0.0 };
+            // A book of another shape: on the shelf at its own size, standing on the row's seat; on its
+            // own and open, fitted to the reference's page in width or height. Its pages are the
+            // reference's stretched up the page (`Design::stretch`).
+            let fit = (slot.design.size * slot.design.size).min(1.0);
+            let drop = 0.5 * MODEL_SCALE * (PAGE_HEIGHT + 2.0 * BOARD_SQUARE) * (1.0 - slot.design.stretch * slot.design.size);
             let (closed, mirror) = match self.shelved.get(i) {
                 // On the shelf: spine to the camera, turned face-out as far as it is, tilted a little
                 // after the mouse.
-                Some(b) => (Pose { pos: Vec3::new(b.x, ROW_Y, b.z), rot: tilt * Quat::from_rotation_y(0.5 * PI * (1.0 - b.turn)), scale: MODEL_SCALE }, t),
+                Some(b) => (
+                    Pose {
+                        pos: Vec3::new(b.x, ROW_Y - drop, b.z),
+                        rot: tilt * Quat::from_rotation_y(0.5 * PI * (1.0 - b.turn)),
+                        scale: MODEL_SCALE * slot.design.size,
+                    },
+                    t,
+                ),
                 // On its own: the presentation tilt with the hand's turn, nearer the camera and smaller,
                 // so it looks the same size with a stronger perspective.
                 None => (
                     Pose {
                         pos: near,
                         rot: Quat::from_rotation_z(CLOSED_LEAN) * Quat::from_rotation_x(CLOSED_PITCH + spin.0) * Quat::from_rotation_y(CLOSED_TURN + spin.1),
-                        scale: MODEL_SCALE * (EYE.z - near.z) / (EYE.z - BOOK_Z),
+                        scale: MODEL_SCALE * (EYE.z - near.z) / (EYE.z - BOOK_Z) * fit,
                     },
                     1.0,
                 ),
             };
             slot.mirror = closed.pos.x + (EYE.x - closed.pos.x) * mirror;
-            let pose = closed.mix(open, t);
+            let pose = closed.mix(Pose { scale: open.scale * fit, ..open }, t);
             // Closed, a book turns about its middle; open, about the spine.
             let centre = Vec3::new(-0.5 * (PAGE_WIDTH + BOARD_OVERHANG - SPINE_BULGE) * (1.0 - t), 0.0, 0.0);
             let yaw = Mat4::from_rotation_y(-slot.book.frame_yaw());
-            slot.model =
-                Mat4::from_translation(pose.pos) * Mat4::from_quat(pose.rot) * Mat4::from_scale(Vec3::splat(pose.scale)) * Mat4::from_translation(centre) * yaw;
+            slot.model = Mat4::from_translation(pose.pos)
+                * Mat4::from_quat(pose.rot)
+                * Mat4::from_scale(Vec3::new(pose.scale, pose.scale * slot.design.stretch, pose.scale))
+                * Mat4::from_translation(centre)
+                * yaw;
             slot.rot = Mat4::from_quat(pose.rot) * yaw;
         }
     }

@@ -18,6 +18,8 @@ export interface PaginateOptions {
   lang?: string;
   /** The book's direction (its `dir`; default `ltr`). In a right-to-left book the right-hand pages are the versos, so `break-before: right` starts a verso. */
   dir?: "ltr" | "rtl";
+  /** The page's width over its height (the book's `design.aspect`; default the reference's portrait page). */
+  aspect?: number;
 }
 
 /** Room left at the foot when measuring, so a page drawn as an image never loses its last line. */
@@ -94,7 +96,7 @@ function unmark(root: ParentNode): void {
 }
 
 function layout(html: string, options: PaginateOptions, sizes: Sizes): string[] {
-  const box = pageBox(options.pageSize ?? DEFAULT_PAGE_WIDTH);
+  const box = pageBox(options.pageSize ?? DEFAULT_PAGE_WIDTH, options.aspect);
   // A page off screen, in a shadow root so the page's styles touch nothing else.
   const host = document.createElement("div");
   host.style.cssText = "position:absolute;left:-100000px;top:0;visibility:hidden;pointer-events:none;";

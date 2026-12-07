@@ -24,7 +24,7 @@
 import type { BookView } from "../wasm/pkg/books3d_web.js";
 import type { Content } from "./content.ts";
 import type { Animator, Caught } from "./motion.ts";
-import { SERIF } from "./page.ts";
+import { DEFAULT_ASPECT, SERIF, shapeOf } from "./page.ts";
 
 /** What a book's case is made of and how it takes the light. */
 export interface CoverMaterial {
@@ -174,6 +174,13 @@ export interface CoverLayout {
   front: CoverRect;
   /** The spine's width over its height: to draw in its own proportions, scale x by `spine.width / (spineAspect * height)` within `spine`. */
   spineAspect: number;
+  /**
+   * Each board's width over its height (0.65 for the reference's page, which fills its region as it
+   * is). A book of another shape has its boards squeezed or stretched across into their regions: draw a
+   * board in its own proportions with `onBoard`, as the spine with `onSpine`. Placed sources (`fit:
+   * "cover"` or `"contain"`) are fitted to the boards' own proportions.
+   */
+  boardAspect: number;
   /** The book's design colours (CSS): the board's and the foil's. */
   cover: string;
   accent: string;
@@ -209,11 +216,23 @@ export interface Cover {
   animate?: boolean;
 }
 
-/** A book's design colours its default cover is drawn in. */
+/** A book's design colours its default cover is drawn in, and its page's shape (`Design.aspect`). */
 export interface CoverLook {
   cover: string;
   accent: string;
+  aspect?: number;
 }
+
+/** A board's region's width over the atlas's height. */
+const BOARD_REGION = 0.65;
+
+/** A board's width over its height for a page of `aspect` (the reference's board, stretched up the page with it). */
+function boardAspect(aspect = DEFAULT_ASPECT): number {
+  return BOARD_REGION / shapeOf(aspect)[0];
+}
+
+/** How much a board's region squeezes it across (1: drawn as it is). */
+const squeeze = (L: CoverLayout) => (Math.abs(L.boardAspect - BOARD_REGION) < 1e-9 ? 1 : BOARD_REGION / L.boardAspect);
 
 /** The atlas's regions, in units of its height. */
 const REGIONS = { swatch: [0, 0.05], back: [0.05, 0.7], spine: [0.7, 0.85], front: [0.85, 1.5] } as const;
@@ -251,6 +270,36 @@ export function regionOf(L: CoverLayout, region: Region): CoverRect {
   return region ? L[region] : { x: 0, y: 0, width: L.width, height: L.height };
 }
 
+/**
+ * Where a `w` × `h` source placed by `p` goes, part by part: each part of its region with the source's
+ * whole rectangle (in atlas pixels) for that part, the boards in their own proportions. The source is
+ * fitted to the region as the book has it (the boards at their shape, the spine as its strip).
+ */
+export function placeParts(L: CoverLayout, p: Placed, w: number, h: number): { dest: CoverRect; frame: CoverRect }[] {
+  const r = regionOf(L, p.region);
+  const s = squeeze(L);
+  const board = p.region === "front" || p.region === "back";
+  if (s === 1 || p.fit === "fill" || !(board || p.region === "case")) return [{ dest: r, frame: fitIn(r, w, h, p) }];
+  // The region laid out at the boards' own widths, the source fitted to that, and each part mapped back.
+  const bw = L.boardAspect * L.height;
+  const parts: [CoverRect, number][] = board
+    ? [[L[p.region as "front"], bw]]
+    : [
+        [L.back, bw],
+        [L.spine, L.spine.width],
+        [L.front, bw],
+      ];
+  const real = parts.reduce((a, [, len]) => a + len, 0);
+  const frame = fitIn({ x: 0, y: r.y, width: real, height: r.height }, w, h, p);
+  let at = 0;
+  return parts.map(([dest, len]) => {
+    const k = dest.width / len;
+    const out = { dest, frame: { x: dest.x + (frame.x - at) * k, y: frame.y, width: frame.width * k, height: frame.height } };
+    at += len;
+    return out;
+  });
+}
+
 /** Where a `w` × `h` source goes for placement `p` in `r` (its whole rectangle, which may run past `r`). */
 export function fitIn(r: CoverRect, w: number, h: number, p: Pick<Placed, "fit" | "x" | "y">): CoverRect {
   if (p.fit === "fill" || !w || !h) return r;
@@ -268,6 +317,7 @@ function sizeOf(s: CanvasImageSource): [number, number] {
 }
 
 export function coverLayout(height: number, spineAspect: number, look: CoverLook): CoverLayout {
+  const board = boardAspect(look.aspect);
   const rect = ([a, b]: readonly [number, number]): CoverRect => ({ x: a * height, y: 0, width: (b - a) * height, height });
   return {
     width: 1.5 * height,
@@ -276,7 +326,9 @@ export function coverLayout(height: number, spineAspect: number, look: CoverLook
     back: rect(REGIONS.back),
     spine: rect(REGIONS.spine),
     front: rect(REGIONS.front),
-    spineAspect,
+    // The engine's spine is the reference page's, stretched up the page with it.
+    spineAspect: spineAspect / shapeOf(look.aspect)[0],
+    boardAspect: board,
     cover: look.cover,
     accent: look.accent,
   };
@@ -408,14 +460,15 @@ async function drawImage(g: CanvasRenderingContext2D, img: CoverImage, layout: C
       g.drawImage(src, r.x, r.y, r.width, r.height);
       continue;
     }
-    const at = fitIn(r, ...sizeOf(src), p);
-    g.save();
-    g.beginPath();
-    g.rect(r.x, r.y, r.width, r.height);
-    g.clip();
-    g.imageSmoothingQuality = "high";
-    g.drawImage(src, at.x, at.y, at.width, at.height);
-    g.restore();
+    for (const { dest, frame: at } of placeParts(layout, p, ...sizeOf(src))) {
+      g.save();
+      g.beginPath();
+      g.rect(dest.x, dest.y, dest.width, dest.height);
+      g.clip();
+      g.imageSmoothingQuality = "high";
+      g.drawImage(src, at.x, at.y, at.width, at.height);
+      g.restore();
+    }
   }
 }
 
@@ -488,7 +541,14 @@ function fit(
  */
 function letter(g: CanvasRenderingContext2D, L: CoverLayout, title: string, author: string, rtl: boolean): void {
   const H = L.height;
-  const F = L.front;
+  // The front in its own proportions (a book of another shape has it squeezed into its region).
+  const s = squeeze(L);
+  const F = s === 1 ? L.front : { ...L.front, x: 0, width: L.boardAspect * H };
+  const was = s === 1 ? null : g.getTransform();
+  if (was) {
+    g.translate(L.front.x, 0);
+    g.scale(s, 1);
+  }
   g.fillStyle = "#fff";
   g.strokeStyle = "#fff";
   g.textAlign = "center";
@@ -501,6 +561,7 @@ function letter(g: CanvasRenderingContext2D, L: CoverLayout, title: string, auth
     g.fillRect(F.x + 0.22 * F.width, 0.19 * H, 0.64 * F.width, 0.04 * H);
     g.fillRect(F.x + 0.22 * F.width, 0.25 * H, 0.46 * F.width, 0.02 * H);
     g.fillRect(F.x + 0.22 * F.width, 0.81 * H, 0.28 * F.width, 0.015 * H);
+    if (was) g.setTransform(was);
     const s = L.spine;
     g.fillRect(s.x + 0.44 * s.width, 0.14 * H, 0.12 * s.width, 0.4 * H);
     return;
@@ -521,6 +582,7 @@ function letter(g: CanvasRenderingContext2D, L: CoverLayout, title: string, auth
     const a = fit(g, author.toUpperCase(), H * 0.032, F.width * 0.72, 2, (px) => spaced(px, "500"));
     a.lines.forEach((line, i) => g.fillText(line, cx, H * 0.82 + i * a.px * 1.3));
   }
+  if (was) g.setTransform(was);
   // The spine, drawn in its own proportions and squeezed into its region.
   onSpine(g, L, (across) => {
     g.textBaseline = "middle";
@@ -548,6 +610,22 @@ export function onSpine(g: CanvasRenderingContext2D, L: CoverLayout, f: (across:
   g.translate(across / 2, 0);
   g.rotate(Math.PI / 2);
   f(across);
+  g.restore();
+}
+
+/**
+ * Runs `f` with the context set to draw a board (`side`, seen from outside) in its own proportions:
+ * x across from its left edge (the front board's spine joint, the back board's fore-edge) to
+ * `width`, y down from its head's square (0 to the layout's height). For the reference's page the
+ * board fills its region as it is; another shape's board is squeezed or stretched into it.
+ */
+export function onBoard(g: CanvasRenderingContext2D, L: CoverLayout, side: "front" | "back", f: (width: number) => void): void {
+  const r = L[side];
+  const width = squeeze(L) === 1 ? r.width : L.boardAspect * L.height;
+  g.save();
+  g.translate(r.x, 0);
+  g.scale(r.width / width, 1);
+  f(width);
   g.restore();
 }
 

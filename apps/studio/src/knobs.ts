@@ -307,4 +307,6 @@ export const DESIGN: { [K in keyof Design]?: string } = {
   paper: "The pages' colour.",
   ink: "The text's colour, and the small mark printed on the endpapers.",
   endpaper: "The sheets pasted inside the boards, and the first and last leaves.",
+  aspect:
+    "The page's width over its height: 0.66 is a novel's, 1 square, above 1 landscape. The page keeps its area, so on the shelf a wide book stands shorter; the text and the cover are laid out again.",
 };

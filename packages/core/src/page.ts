@@ -5,7 +5,20 @@
  */
 
 /** The 3D page's height over its width (`books3d_sim::PAGE_HEIGHT / PAGE_WIDTH`). */
-export const PAGE_ASPECT = (21.45 * 1.07) / (15.6 * 0.96 + 0.07);
+const PAGE_ASPECT = (21.45 * 1.07) / (15.6 * 0.96 + 0.07);
+/** Its width over its height: a design's default `aspect`. */
+export const DEFAULT_ASPECT = (15.6 * 0.96 + 0.07) / (21.45 * 1.07);
+
+/**
+ * A page `aspect` wide over its height as the engine takes it: its height over the reference's page's
+ * (the engine keeps a page's width and stretches it up the page) and the scale that keeps its area;
+ * the reference's own page exactly `[1, 1]`.
+ */
+export function shapeOf(aspect = DEFAULT_ASPECT): [number, number] {
+  if (Math.abs(aspect - DEFAULT_ASPECT) < 1e-4) return [1, 1];
+  const a = Math.min(3, Math.max(0.3, aspect));
+  return [DEFAULT_ASPECT / a, Math.sqrt(a / DEFAULT_ASPECT)];
+}
 
 /** A page's default width in CSS pixels: 5½ inches at 96 to the inch. */
 export const DEFAULT_PAGE_WIDTH = 528;
@@ -13,9 +26,9 @@ export const DEFAULT_PAGE_WIDTH = 528;
 /** A serif without naming any font: the platform's UI serif where there is one, else its default. */
 export const SERIF = "ui-serif, serif";
 
-/** A page's height in CSS pixels for a width. */
-function pageHeight(width: number): number {
-  return Math.round(width * PAGE_ASPECT);
+/** A page's height in CSS pixels for a width, at a page's `aspect` (width over height). */
+export function pageHeight(width: number, aspect = DEFAULT_ASPECT): number {
+  return Math.round(aspect === DEFAULT_ASPECT ? width * PAGE_ASPECT : width / aspect);
 }
 
 /** The page's layout at `width` CSS pixels: its height, and the type block's place on it. */
@@ -33,9 +46,9 @@ export interface PageBox {
   lead: number;
 }
 
-export function pageBox(width: number = DEFAULT_PAGE_WIDTH): PageBox {
+export function pageBox(width: number = DEFAULT_PAGE_WIDTH, aspect = DEFAULT_ASPECT): PageBox {
   const k = width / DEFAULT_PAGE_WIDTH;
-  const height = pageHeight(width);
+  const height = pageHeight(width, aspect);
   const size = 15 * k;
   const lead = Math.round(size * 1.45 * 100) / 100;
   // Margins as a printed octavo's: the gutter narrowest, the foot deepest; the block holds a whole

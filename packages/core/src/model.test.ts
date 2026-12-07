@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+const PAGE_WIDTH = 15.6 * 0.96 + 0.07;
+const PAGE_HEIGHT = 21.45 * 1.07;
 import { DEFAULT_PARAMS, PARAM_KEYS, PARAM_RANGES, designArray, paramsArray, rgb } from "./model.ts";
 
 describe("model", () => {
@@ -25,13 +27,21 @@ describe("model", () => {
     expect(rgb("#000000")).toEqual([0, 0, 0]);
     expect(rgb("#808080")[0]).toBeCloseTo(128 / 255, 5);
   });
-  it("writes a design in the engine's 22 fields", () => {
-    expect(designArray({})).toHaveLength(22);
+  it("writes a design in the engine's 24 fields", () => {
+    expect(designArray({})).toHaveLength(24);
     expect(designArray({ zine: true })[20]).toBe(1);
     expect(designArray({}, true)[21]).toBe(1);
     expect(designArray({})[21]).toBe(0);
     expect(designArray({ dark: true })[3]).toBe(1);
     expect(designArray({ open: false })[19]).toBe(0);
     expect(designArray({ page: 7 })[1]).toBe(7);
+  });
+  it("writes the reference's page shape exactly, and keeps a page's area", () => {
+    expect(Array.from(designArray({}).subarray(22))).toEqual([1, 1]);
+    const [stretch, size] = designArray({ aspect: 1.4 }).slice(22);
+    // Stretched up the page from the reference's width: height over width is 1 / 1.4.
+    expect((PAGE_HEIGHT * stretch) / PAGE_WIDTH).toBeCloseTo(1 / 1.4, 5);
+    // The area: width × height scaled by size² is the reference's.
+    expect(size * size * stretch).toBeCloseTo(1, 5);
   });
 });

@@ -964,6 +964,36 @@ fn the_selected_book_turns_face_out_in_the_row_and_the_row_parts_around_it() {
 }
 
 #[test]
+fn a_wider_book_parts_the_row_by_its_own_face_and_stays_on_screen_at_the_ends() {
+    // Book 10 is a landscape book: half as wide again face-out.
+    let faces: Vec<f32> = (0..21).map(|i| if i == 10 { 1.5 * FACE_WIDTH } else { FACE_WIDTH }).collect();
+    let w = |i: usize| [2.2, 1.7, 2.9, 2.5][i % 4];
+    let mut row = Row::new((0..21).map(w).collect(), 10).with_faces(faces);
+    row.view(16.75 * 1.6, 0.11, 800.0 / 33.5);
+    let p = placed(&row);
+    for i in [9, 10] {
+        let d = 0.5 * (w(i) + w(i + 1)) + GAP + 0.5 * (1.5 * FACE_WIDTH - w(10));
+        assert!((p[i + 1].x - p[i].x - d).abs() < 1e-4, "{i}: {} vs {d}", p[i + 1].x - p[i].x);
+    }
+    // A mismatched list is ignored: every book takes the reference's room.
+    let mut plain = Row::new((0..21).map(w).collect(), 10).with_faces(vec![1.0; 3]);
+    plain.view(16.75 * 1.6, 0.11, 800.0 / 33.5);
+    assert_eq!(placed(&plain), placed(&shelf(21, 10)));
+    // At either end the wide book's face stays inside the view.
+    for sel in [0, 20] {
+        let mut faces = vec![FACE_WIDTH; 21];
+        faces[sel] = 1.5 * FACE_WIDTH;
+        let mut row = Row::new((0..21).map(w).collect(), sel).with_faces(faces);
+        row.view(16.75 * 1.6, 0.11, 800.0 / 33.5);
+        let mut now = 1000.0;
+        row_for(&mut row, &mut now, 2.0);
+        let p = placed(&row);
+        let half = 0.5 * 1.5 * FACE_WIDTH;
+        assert!(p[sel].x - half >= 0.11 - 16.75 * 1.6 - 1e-3 && p[sel].x + half <= 0.11 + 16.75 * 1.6 + 1e-3, "{sel}: {}", p[sel].x);
+    }
+}
+
+#[test]
 fn a_key_step_follows_without_overshoot_and_steps_queue_one_per_150_ms() {
     for hz in [30.0, 60.0, 144.0] {
         let mut row = shelf(21, 10);

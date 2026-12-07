@@ -5,7 +5,7 @@
  */
 
 import type { Cover } from "./covers.ts";
-import { DEFAULT_PAGE_WIDTH, defaultLang, escapeHtml } from "./page.ts";
+import { DEFAULT_ASPECT, DEFAULT_PAGE_WIDTH, defaultLang, escapeHtml } from "./page.ts";
 
 /** One page: HTML (trusted author markup), `{ text }` for plain text, or nothing for a blank page. */
 export type PageContent = string | { html: string } | { text: string } | null | undefined;
@@ -63,6 +63,8 @@ export interface Content {
   fonts: PageFont[];
   lang: string;
   dir: "ltr" | "rtl";
+  /** The page's width over its height (the design's `aspect`). */
+  aspect: number;
 }
 
 export function textHtml(text: string): string {
@@ -80,7 +82,7 @@ function pageHtml(p: PageContent): string {
   return "html" in p ? p.html : textHtml(p.text);
 }
 
-export function resolveContent(c: BookContent): Content {
+export function resolveContent(c: BookContent, aspect = DEFAULT_ASPECT): Content {
   return {
     title: c.title?.trim() ?? "",
     author: c.author?.trim() ?? "",
@@ -91,6 +93,7 @@ export function resolveContent(c: BookContent): Content {
     fonts: c.fonts ?? [],
     lang: c.lang ?? defaultLang(),
     dir: c.dir === "rtl" ? "rtl" : "ltr",
+    aspect,
   };
 }
 

@@ -156,7 +156,7 @@ export class TextLayer {
     if (this.destroyed) return;
     const pages = content.pages;
     if (!open || !pages) return this.hide();
-    const box = pageBox(content.pageSize);
+    const box = pageBox(content.pageSize, content.aspect);
     const { left, right } = spread(split, leaves);
     const shown = (
       [
@@ -166,7 +166,7 @@ export class TextLayer {
     ).filter(([, n]) => n != null && pages[n - 1]?.trim()) as [boolean, number][];
     if (!shown.length) return this.hide();
     this.place();
-    const key = `${content.lang}\u0000${content.dir}\u0000${content.pageSize}\u0000${content.pageStyle}\u0000${content.title}\u0000${content.author}\u0000${shown.map(([, n]) => `${n}\u0000${pages[n - 1]}`).join("\u0000")}`;
+    const key = `${content.lang}\u0000${content.dir}\u0000${content.pageSize}\u0000${content.aspect}\u0000${content.pageStyle}\u0000${content.title}\u0000${content.author}\u0000${shown.map(([, n]) => `${n}\u0000${pages[n - 1]}`).join("\u0000")}`;
     if (key !== this.key || this.dirty) this.build(content, box, shown, key);
     let any = false;
     // A right-to-left book is drawn mirrored, its page images mirrored with it; the engine places

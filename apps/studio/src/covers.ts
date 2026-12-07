@@ -6,7 +6,7 @@
  * stamped in foil, printed in ink, pressed blind into the cloth or varnished.
  */
 
-import { metalSwatch, onSpine, type Cover, type CoverLayout, type CoverMaterial, type CoverPass, type CoverRect } from "@books3d/core";
+import { metalSwatch, onBoard, onSpine, type Cover, type CoverLayout, type CoverMaterial, type CoverPass, type CoverRect } from "@books3d/core";
 
 type G = CanvasRenderingContext2D;
 
@@ -1195,6 +1195,23 @@ function swatch(g: G, L: CoverLayout, holo: boolean): void {
   else metalSwatch(g, L.swatch, L.accent);
 }
 
+/**
+ * Runs a board's drawing in the board's own proportions: as it is for the reference's page, else with
+ * the context squeezed or stretched into the board's region (`onBoard`) and the board's rectangle
+ * (`F` or `B`) at its own width from 0.
+ */
+function onBoards(g: G, c: Ctx, front: (c: Ctx) => void, back: (c: Ctx) => void): void {
+  const L = c.L;
+  if (Math.abs(L.boardAspect - L.front.width / L.height) < 1e-9) {
+    front(c);
+    back(c);
+    return;
+  }
+  const at = (width: number): CoverRect => ({ x: 0, y: 0, width, height: L.height });
+  onBoard(g, L, "front", (w) => front({ ...c, F: at(w) }));
+  onBoard(g, L, "back", (w) => back({ ...c, B: at(w) }));
+}
+
 /** Book Studio's cover for a classic (by its title), number `no` in the series. */
 export function coverFor(title: string, author: string, no: number, look: CoverLook = {}): Cover {
   const design = designs[title] ?? plain;
@@ -1205,8 +1222,7 @@ export function coverFor(title: string, author: string, no: number, look: CoverL
       const metal = L.accent;
       const c: Ctx = { d: new Pen(g, pass, L, metal), L, F: L.front, B: L.back, S: L.spine, H: L.height, title, author, ground: L.cover, metal, no };
       if (pass === "art") swatch(g, L, holo);
-      design.front(c);
-      (design.back ?? seriesBack)(c);
+      onBoards(g, c, design.front, design.back ?? seriesBack);
       spine(c, design.spine);
       if (look.varnish && pass === "gloss") {
         g.fillStyle = "#fff";
@@ -1220,6 +1236,6 @@ export function coverFor(title: string, author: string, no: number, look: CoverL
 export function letterSeries(g: G, pass: CoverPass, L: CoverLayout, title: string, author: string, no: number, holo: boolean): void {
   const c: Ctx = { d: new Pen(g, pass, L, L.accent), L, F: L.front, B: L.back, S: L.spine, H: L.height, title, author, ground: L.cover, metal: L.accent, no };
   if (pass === "art") swatch(g, L, holo);
-  frontType(c);
+  onBoards(g, c, frontType, () => {});
   spine(c);
 }

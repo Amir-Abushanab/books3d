@@ -192,11 +192,11 @@ fn new_hand() -> Box<dyn Hand> {
     Box::<Spin>::default()
 }
 
-/// A shelf's row: books this wide (world units), `selected` face-out.
-pub(crate) type NewRow = fn(Vec<f32>, usize) -> Box<dyn Shelf>;
+/// A shelf's row: books this wide (world units), taking this much room face-out, `selected` face-out.
+pub(crate) type NewRow = fn(Vec<f32>, Vec<f32>, usize) -> Box<dyn Shelf>;
 
-fn new_row(widths: Vec<f32>, selected: usize) -> Box<dyn Shelf> {
-    Box::new(Row::new(widths, selected))
+fn new_row(widths: Vec<f32>, faces: Vec<f32>, selected: usize) -> Box<dyn Shelf> {
+    Box::new(Row::new(widths, selected).with_faces(faces))
 }
 
 #[wasm_split_helpers::wasm_split(shelf, fallible)]

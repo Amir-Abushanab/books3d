@@ -1,3 +1,7 @@
+import { DEFAULT_ASPECT, shapeOf } from "./page.ts";
+
+export { DEFAULT_ASPECT };
+
 /**
  * The book's feel: the engine's tuning values (`books3d_sim::Params`). Angles in radians unless the
  * name says degrees; "per frame" constants are per 60 Hz frame; lengths in scene units (a page is
@@ -190,6 +194,14 @@ export interface Design {
   endpaper: string;
   /** The foil on the boards (and a zine's cover print). */
   accent: string;
+  /**
+   * The page's width over its height (`DEFAULT_ASPECT`, about 0.656, is a portrait octavo): above 1 a
+   * landscape book, 1 a square one, below 0.5 a tall, narrow one. The page keeps its area, so a book
+   * of another shape stands on a shelf at its own height and width; on its own it is fitted to the
+   * view. Its pages are laid out at its proportions (pass the same `aspect` to `paginate()`), and its
+   * cover's boards are drawn in them (`CoverLayout.boardAspect`).
+   */
+  aspect: number;
 }
 
 export const DEFAULT_DESIGN: Design = {
@@ -204,6 +216,7 @@ export const DEFAULT_DESIGN: Design = {
   ink: "#2a2824",
   endpaper: "#ffffff",
   accent: "#b89450",
+  aspect: DEFAULT_ASPECT,
 };
 
 export function paramsArray(p: Partial<Params>): Float32Array {
@@ -239,5 +252,6 @@ export function designArray(d: Partial<Design>, rtl = false): Float32Array {
     full.open ? 1 : 0,
     full.zine ? 1 : 0,
     rtl ? 1 : 0,
+    ...shapeOf(full.aspect),
   ]);
 }

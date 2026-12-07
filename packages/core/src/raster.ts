@@ -136,7 +136,7 @@ export class PageRaster {
     private readonly content: Content,
     ink: string,
   ) {
-    this.box = pageBox(content.pageSize);
+    this.box = pageBox(content.pageSize, content.aspect);
     const css = pageCss(this.box, ink, content.pageStyle);
     this.css = content.fonts.length ? fontRules(content.fonts).then((f) => `${f}\n${css}`) : Promise.resolve(css);
   }

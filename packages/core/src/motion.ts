@@ -18,11 +18,10 @@
 import type { BookView } from "../wasm/pkg/books3d_web.js";
 import {
   canvas,
-  fitIn,
   metalSwatch,
   mirrorParts,
   PARTS,
-  regionOf,
+  placeParts,
   sourcesOf,
   type Cover,
   type CoverLayout,
@@ -655,10 +654,11 @@ export class Animator {
     for (const placed of sourcesOf(art)) {
       const clip = this.clips.get(placed.source);
       if (!clip?.moving) continue;
-      const frame = fitIn(regionOf(L, placed.region), clip.width, clip.height, placed);
+      // Each part's place for the source (the boards at their own proportions, for a book of another shape).
+      const fits = placeParts(L, placed, clip.width, clip.height);
       // Every part the region holds moves (each mirrored where it is, for a right-to-left book).
       const parts = placed.region === null ? PARTS : placed.region === "case" ? (["back", "spine", "front"] as const) : [placed.region];
-      for (const part of parts) runs.push({ part, dest: L[part], frame, clip, swatch: part === "swatch" });
+      parts.forEach((part, k) => runs.push({ part, dest: L[part], frame: (fits[k] ?? fits[0]).frame, clip, swatch: part === "swatch" }));
     }
     if (!runs.length) return null;
     // `draw`'s art, painted alone (it goes over the moving runs each frame).

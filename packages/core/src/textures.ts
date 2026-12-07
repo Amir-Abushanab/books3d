@@ -19,7 +19,7 @@
 
 import type { BookView } from "../wasm/pkg/books3d_web.js";
 import type { Content } from "./content.ts";
-import { PAGE_ASPECT } from "./page.ts";
+import { pageHeight } from "./page.ts";
 import { drawLevels, levelCanvases, PageRaster } from "./raster.ts";
 
 /** Layers in the page store: the spread and its show-through, a turn either way, and the rest of what the engine draws. */
@@ -105,8 +105,9 @@ export class PageTextures {
   setBook(book: number, content: Content, ink: string): void {
     if (book === this.book && content === this.content && ink === this.ink) return;
     this.forget();
-    // Another book in hand (only ever shut): the store goes until it opens.
-    if (book !== this.book) this.release();
+    // Another book in hand (only ever shut): the store goes until it opens. A page of another shape
+    // needs a store of its own.
+    if (book !== this.book || content.aspect !== this.content?.aspect) this.release();
     this.book = book;
     this.content = content;
     this.ink = ink;
@@ -145,7 +146,7 @@ export class PageTextures {
   private ensureStore(): void {
     const width = this.wantedWidth();
     if (this.size.width && width <= this.size.width * 1.3) return;
-    this.size = { width, height: Math.round(width * PAGE_ASPECT) };
+    this.size = { width, height: pageHeight(width, this.content?.aspect) };
     this.levels = levelCanvases(this.size.width, this.size.height, this.pixels);
     // The engine unmaps everything when it makes a new store.
     this.host.view.make_store(false, this.size.width, this.size.height, LAYERS, this.levels.length);

@@ -5,7 +5,7 @@
  * knobs are as it sets them, and as modified once one of them is turned after.
  */
 
-import { coverMaterial, DEFAULT_DESIGN, DEFAULT_PARAMS, PARAM_KEYS, type CoverMaterial, type Design, type Params } from "@books3d/core";
+import { coverMaterial, DEFAULT_ASPECT, DEFAULT_DESIGN, DEFAULT_PARAMS, PARAM_KEYS, type CoverMaterial, type Design, type Params } from "@books3d/core";
 
 /** What the cover is made of beyond its colours: none of it set, the book's own drawn cover as it is. */
 export interface Look {
@@ -20,7 +20,7 @@ export interface Look {
 export const PLAIN_LOOK: Look = { material: null, swatch: "auto", varnish: false };
 
 /** The panel's preset sets, by the section they sit at the top of. */
-export type Group = "book" | "feel" | "motion" | "curl" | "cover" | "material" | "paper";
+export type Group = "book" | "shape" | "feel" | "motion" | "curl" | "cover" | "material" | "paper";
 
 export interface Preset {
   id: string;
@@ -76,7 +76,7 @@ export const PRESETS: Preset[] = [
     group: "book",
     name: "Studio",
     description: "The studio's own book: its drawn cover, white paper, the hardback feel.",
-    parts: ["hardcover", "drawn", "white"],
+    parts: ["hardcover", "drawn", "white", "shape-octavo"],
     bookOnly: true,
   },
   {
@@ -84,7 +84,7 @@ export const PRESETS: Preset[] = [
     group: "book",
     name: "Library hardback",
     description: "Navy cloth and gold over cream pages, turning like a sewn hardback.",
-    parts: ["hardcover", "navy-gold", "cream"],
+    parts: ["hardcover", "navy-gold", "cream", "shape-octavo"],
     bookOnly: true,
   },
   {
@@ -92,7 +92,7 @@ export const PRESETS: Preset[] = [
     group: "book",
     name: "Pocket paperback",
     description: "A glossy printed cover over grey stock, floppy pages that whip over.",
-    parts: ["paperback", "glossy", "recycled"],
+    parts: ["paperback", "glossy", "recycled", "shape-octavo"],
     bookOnly: true,
   },
   {
@@ -100,7 +100,7 @@ export const PRESETS: Preset[] = [
     group: "book",
     name: "Antique tome",
     description: "A thick leather book of yellowed pages that swing over slowly.",
-    parts: ["tome", "leather", "aged"],
+    parts: ["tome", "leather", "aged", "shape-octavo"],
     bookOnly: true,
   },
   {
@@ -108,7 +108,7 @@ export const PRESETS: Preset[] = [
     group: "book",
     name: "Night edition",
     description: "Black cloth and silver foil, charcoal pages with pale ink.",
-    parts: ["hardcover", "silver", "night"],
+    parts: ["hardcover", "silver", "night", "shape-octavo"],
     bookOnly: true,
   },
   {
@@ -116,8 +116,62 @@ export const PRESETS: Preset[] = [
     group: "book",
     name: "Art zine",
     description: "A stapled booklet in a dull printed cover, on white paper.",
-    parts: ["zine", "matte", "white"],
+    parts: ["zine", "matte", "white", "shape-octavo"],
     bookOnly: true,
+  },
+
+  {
+    id: "book-landscape",
+    group: "book",
+    name: "Landscape art book",
+    description: "A wide hardback for pictures: half as wide again as it is tall, in leather and gold on white paper.",
+    parts: ["hardcover", "leather", "white", "shape-landscape"],
+    bookOnly: true,
+  },
+  {
+    id: "book-square",
+    group: "book",
+    name: "Square picture book",
+    description: "A square hardback with a glossy printed cover, on white paper.",
+    parts: ["hardcover", "glossy", "white", "shape-square"],
+    bookOnly: true,
+  },
+
+  // The page's shape.
+  {
+    id: "shape-octavo",
+    group: "shape",
+    name: "Octavo",
+    description: "The usual novel's page, about two wide to three tall.",
+    design: { aspect: DEFAULT_ASPECT },
+  },
+  {
+    id: "shape-quarto",
+    group: "shape",
+    name: "Quarto",
+    description: "A broader portrait page, about four wide to five tall, as a cookbook or a catalogue.",
+    design: { aspect: 0.8 },
+  },
+  {
+    id: "shape-square",
+    group: "shape",
+    name: "Square",
+    description: "As wide as it is tall, as many picture books are.",
+    design: { aspect: 1 },
+  },
+  {
+    id: "shape-landscape",
+    group: "shape",
+    name: "Landscape",
+    description: "Wider than tall, for pictures and scores: seven wide to five tall.",
+    design: { aspect: 1.4 },
+  },
+  {
+    id: "shape-tall",
+    group: "shape",
+    name: "Tall and narrow",
+    description: "A slim page under half as wide as it is tall, as poetry and travel guides are set.",
+    design: { aspect: 0.48 },
   },
 
   // The feel: every feel knob, and the book's thickness.
