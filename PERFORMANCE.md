@@ -115,6 +115,77 @@ Not done, as each changes the picture or wasn't worth it yet:
   cover layer once it has been in hand a moment rather than at once (saves the 45 ms upload while
   scrolling, but the face-out board shows its smaller slot art meanwhile).
 
+## Moving covers
+
+A cover whose `art` is a video or an animated image (`covers.ts`, `motion.ts`). Measured in
+Chromium on a 120 Hz screen at 1280 × 800, DPR 2, in a probe of Book Studio's 21-book shelf whose
+covers take a 640 × 984, 30 fps H.264 clip on the front board and the spine, `draw`'s lettering over
+it.
+
+What a frame of a moving cover costs. The whole cover is drawn into the store once, as a still is, at
+the frame the clip is at; after that only the moving regions are drawn again, as strips (the regions
+widened to whole 64-pixel blocks, the smallest mip's, so every mip of a strip is exact): 832 × 1024
+for the front and the spine of a 1024-high layer, 192 × 1024 for a spine.
+
+- On the main thread, the strip is drawn on a GPU canvas (about 0.2 ms) and its levels written into
+  the store (about 1.5 ms on WebGPU for the 832-wide strip with its mips, 4.5 MB; on WebGL the upload
+  lands in the next frame's submit, which grows by well under a millisecond).
+- In a worker: reading the strip back (about 3.5 ms), the foil into its alpha (about 1 ms) and the mips
+  (about 0.9 ms, two channels to a 32-bit word, the same rounded box filter as a still's).
+- Done on the main thread first, a frame took 15 ms there (7 ms of it drawing the video onto a canvas
+  that is read back, 3.3 ms the mips byte by byte), 400 ms a second at 30 frames a second; on WebGL a
+  read-back waits for the GPU, which is busy drawing the scene, and the key-scrolled shelf with every
+  cover moving had 37 long tasks (3.4 s) in 8 s. A whole cover drawn again while its clip plays (a book
+  coming into hand) reads its video frame back in the worker too, for the same reason.
+- The mips are made for every strip rather than sampling a moving region's base level: that needs a
+  shader that knows which texels move, and the shelf's spines are drawn from small mips (a spine 154
+  texels across is 30 to 50 pixels on screen), which would keep showing the first frame.
+
+At rest (a closed shelf, nothing else moving):
+
+| | WebGPU | WebGL |
+| --- | --- | --- |
+| Video on the book in hand: frames drawn | 28 a second | 30 to 36 a second |
+| Main thread for them (frames, strips, uploads) | 60 ms a second | 43 ms a second |
+| Animated GIF (12 fps) on the book in hand | 12 frames, 22 ms a second | |
+| Video on 8 other books' spines (10 fps) | 10 frames, 35 ms a second | 9 frames, 16 ms a second |
+| No moving cover | no frames | no frames |
+
+Scrolling the row end to end and back with the wheel, frame interval median (p95), against the same
+shelf with no moving cover in the same session (WebGL's figures move a few milliseconds from run to
+run on this machine, with other work on it):
+
+| | WebGPU | WebGL |
+| --- | --- | --- |
+| No moving cover | 8.3 ms (9.3) | 17.4 ms (27.3) |
+| A video on the book in hand | 8.3 ms (9.2) | 18.8 ms (33.6) |
+| A video on all 21 | 8.3 ms (9.3) | 16.7 ms (26.2) |
+
+Stepping with the keys (34 steps in 7 s) the main thread has one long task (50 to 78 ms) with moving
+covers where it had none, a whole cover drawn as a moving book comes into hand; the p95 frame is 9.4 to
+11.2 ms on WebGPU (9.4 without) and 33 to 42 ms on WebGL (29 without). While the row moves, a shelf's
+other moving covers hold still (on WebGL they took the scene from 17 to 25 ms a frame), and the frame
+loop asks for one frame for each batch of strips that come back together.
+
+Browsers, checked on this Mac: Chromium 158 and Firefox 161 play videos and decode GIF, animated
+WebP, APNG and animated AVIF with ImageDecoder (Firefox at the image's own 12 frames a second and the
+video's 25 to 30); Safari 27.2 plays videos (a URL, a Blob or a `<video>`, on WebGPU and WebGL) and,
+with no ImageDecoder, shows an animated image's first frame. All three have requestVideoFrameCallback
+and OffscreenCanvas in workers.
+
+Memory: no GPU textures are added (strips are written into the store's own layers). A moving book in
+hand keeps three canvases the size of its strip (the strip as painted, `draw`'s art and the strip being
+drawn, on the GPU: 3.4 MB each for 832 × 1024), the foil (0.85 MB, and a copy in the worker) and the
+worker's read-back canvas (3.4 MB, one per strip size); a moving spine 0.8 MB a canvas. With the spine
+strip of its whole layer and its slot, that is about 17 MB for the book in hand and 2.6 MB for each
+other moving book, besides the video itself (its decoder, and a 2.5 MB snapshot of a frame for drawing
+whole covers). A video the engine made, its snapshot and an image decoder go when no cover uses them,
+and all of it when the store is replaced or the book destroyed.
+
+Size: the moving side is a chunk of its own (`dist/motion.js`, 23.5 KB, 8 KB gzipped), loaded the
+first time a cover has a video or an image that may be animated; `covers.js` is 10.6 KB gzipped, up 1.6 KB
+from the first of these changes for the sources, the placement and the hooks. The wasm modules are unchanged.
+
 ## Options not taken
 
 Each would change what is drawn, or is a trade not yet worth making; savings are per canvas as above.
