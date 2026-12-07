@@ -185,7 +185,8 @@ export interface Design {
    * - `"case"` (the default): a hardcover, its boards hinged at the spine, endpapers inside;
    * - `"paperback"`: a soft cover glued flush to the block's spine (no boards, no overhang, no
    *   endpapers): its first and last leaves are the cover, which turns as a stiffer leaf does, curling
-   *   less than the pages under the hand and as it opens, and shows its art as printed paper;
+   *   less than the pages under the hand and as it opens, and shows its art printed on coated card,
+   *   with the cover's foil, varnish and (shallow) emboss as a hardcover's case has them;
    * - `"spiral"`: wire-bound: a coil through holes along the spine edge, the leaves turning rigidly
    *   round it with no gutter curve (a gap where the coil is), its covers paper or board (`covers`);
    *   its left-hand side folds all the way round behind it (`Book.fold()`, or dragging a left-hand

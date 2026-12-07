@@ -65,7 +65,9 @@ struct Book {
     ink: vec4<f32>,
     cover: vec4<f32>,
     endpaper: vec4<f32>,
-    // x: the page bounce's strength (0 for raw paper), y: show-through scale, w: 1 under a dust jacket.
+    // x: the page bounce's strength (0 for raw paper), y: show-through scale, z: 1 for a zine's raw
+    // paper, −1 for a paperback's coated covers (their foil, varnish and emboss), w: 1 under a dust
+    // jacket.
     look: vec4<f32>,
     // x: its cover art's slot in the cover store (layer × 4 + slot; −1: none yet), y: 1 when the book
     // has pages of its own (blank paper where no page texture is up, instead of the placeholder art),
@@ -643,10 +645,27 @@ fn fs_page(in: PageOut) -> @location(0) vec4<f32> {
     let h0 = bs * textureSampleGrad(bump_tex, linear_sampler, bump_uv, duvx, duvy).r;
     let hx = bs * textureSampleGrad(bump_tex, linear_sampler, bump_uv + duvx, duvx, duvy).r - h0;
     let hy = bs * textureSampleGrad(bump_tex, linear_sampler, bump_uv + duvy, duvx, duvy).r - h0;
+    var hxy = vec2<f32>(hx, hy);
     let sx = dpdx(in.world);
     let sy = dpdy(in.world);
     let tdx = dpdx(in.uv);
     let tdy = dpdy(in.uv);
+    // A paperback's cover, outside: coated card printed with the cover's art, its foil, varnish and
+    // (a little of) its emboss, as a hardcover's case is.
+    let bk = books[u32(in.misc.w)];
+    let coated = in.page.x < -1.5 && bk.look.z < -0.5 && max(bk.content.x, bk.content.w) >= 0.0;
+    var foil = 0.0;
+    var gloss = 0.0;
+    if (coated) {
+        let c = cover_uv(bk, vec2<f32>(select(0.85, 0.05, in.page.x < -2.5) + 0.65 * in.uv.x, in.uv.y));
+        let gx = vec2<f32>(0.65 * tdx.x / 1.5, tdx.y) * c.w;
+        let gy = vec2<f32>(0.65 * tdy.x / 1.5, tdy.y) * c.w;
+        foil = textureSampleGrad(cover_tex, linear_sampler, c.xy, i32(c.z + 0.5), gx, gy).a * bk.mat[1].z;
+        let mk = cover_masks(bk, c, gx * 0.5, gy * 0.5);
+        gloss = mk.x;
+        // Varnish smooths the paper's grain; the emboss is shallow in card.
+        hxy = hxy * (1.0 - 0.8 * gloss) + 0.3 * bk.mat[0].w * (mk.zw - mk.y);
+    }
     // Screen directions as GL sees them (its y is up; ours runs down).
     let edge_t = normalize(-sx + vec3<f32>(1e-9));
     let edge_b = normalize(sy + vec3<f32>(1e-9));
@@ -657,7 +676,7 @@ fn fs_page(in: PageOut) -> @location(0) vec4<f32> {
     let r1 = cross(sy, n_geo);
     let r2 = cross(n_geo, sx);
     let det = dot(sx, r1);
-    let n = normalize(abs(det) * n_geo - sign(det) * (hx * r1 + hy * r2));
+    let n = normalize(abs(det) * n_geo - sign(det) * select(hx * r1 + hy * r2, hxy.x * r1 + hxy.y * r2, coated));
 
     // 2-3. The page, and the back page showing through.
     let p = in.page.w;
@@ -683,15 +702,28 @@ fn fs_page(in: PageOut) -> @location(0) vec4<f32> {
         albedo = mix(albedo, ghost, (0.0672 + 0.126 * sin(PI * p)) * bleed_scale * 0.6);
     }
 
-    // 6. Light: the key's shadow comes back as a warm tint.
-    let spec = g.page_spec.rgb;
-    let shin = g.page_spec.w;
-    let refl = g.misc.x;
+    // A paperback's foil takes the swatch's colour.
+    var sw = array<vec3<f32>, 2>(vec3<f32>(1.0), vec3<f32>(1.0));
+    if (coated) {
+        sw = foil_swatch(bk, n, g.eye.xyz - in.world);
+        albedo = mix(albedo, srgb_to_linear(sw[0]), saturate(foil));
+    }
+
+    // 6. Light: the key's shadow comes back as a warm tint; foil and varnish shine (varnish sharper).
+    let spec = select(g.page_spec.rgb, mix(g.page_spec.rgb, vec3<f32>(1.0), saturate(foil + gloss)), coated);
+    let shin = select(g.page_spec.w, g.page_spec.w + 40.0 * gloss, coated);
+    let refl = select(g.misc.x, g.misc.x + foil * bk.mat[1].x + gloss * bk.mat[2].z, coated);
     let tint = page_shadow_tint(in.world, n_geo, in.clip.xy);
     var c = g.ambient.rgb * albedo / PI;
     c += blinn_phong(n, v, Light(g.key_dir.xyz, g.key_color.rgb * tint), albedo, spec, shin, refl, 0.0);
     c += blinn_phong(n, v, paper_sun(), albedo, spec, shin, refl, 0.0);
     c += blinn_phong(n, v, shadowed_spot(in.world, n_geo, in.clip.xy), albedo, spec, shin, refl, 0.0);
+    // Silver foil takes its swatch's colours where it glints in the key light.
+    if (coated && bk.mat[2].x > 0.0) {
+        let kh = saturate(dot(n, normalize(g.key_dir.xyz + v)));
+        let glint = pow(kh, 8.0) * saturate(dot(n, g.key_dir.xyz)) * luma(g.key_color.rgb);
+        c *= mix(vec3<f32>(1.0), sw[1] / max(sw[0], vec3<f32>(0.05)), smoothstep(0.15, 1.5, glint) * saturate(foil));
+    }
 
     // 7. Light bounced into the gutter.
     let spine = mix(page_uv.x, 1.0 - page_uv.x, in.page.z);
@@ -878,6 +910,34 @@ fn cloth_height(uv: vec2<f32>) -> f32 {
     return 0.5 * (warp + weft);
 }
 
+// A cover's masks at store point `c` (`cover_uv`), with the mask's gradients: its gloss, then the
+// emboss's height there and a step along each gradient. Four art layers' masks to a group, in the
+// quarters of a mask layer: the first group (with the whole layers) alone, the rest two to a mask
+// layer, the second in blue and alpha.
+fn cover_masks(b: Book, c: vec4<f32>, hx: vec2<f32>, hy: vec2<f32>) -> vec4<f32> {
+    let g = floor(c.z / 4.0);
+    let q = c.z - 4.0 * g;
+    let qy = floor(q / 2.0);
+    let mu = 0.5 * (c.xy + vec2<f32>(q - 2.0 * qy, qy));
+    let ml = i32(b.mat[4].w + ceil(g / 2.0) + 0.5);
+    let second = g > 0.5 && fract(g / 2.0) < 0.25;
+    let m0k = textureSampleGrad(cover_tex, linear_sampler, mu, ml, hx, hy);
+    let mk = select(m0k.xy, m0k.zw, second);
+    let e1 = textureSampleGrad(cover_tex, linear_sampler, mu + hx, ml, hx, hy);
+    let e2 = textureSampleGrad(cover_tex, linear_sampler, mu + hy, ml, hx, hy);
+    return vec4<f32>(mk, select(e1.g, e1.a, second), select(e2.g, e2.a, second));
+}
+
+// Foil's colour: the swatch looked up by the surface's turn (`n`) and its place in view (`vp`); silver
+// foil (`mat[2].x`) keeps the swatch's colours for its glints (returned second).
+fn foil_swatch(b: Book, n: vec3<f32>, vp: vec3<f32>) -> array<vec3<f32>, 2> {
+    let fd = b.mat[1].y;
+    let idx = 0.5 * vec2<f32>(sin(-n.y * fd + vp.y * fd / 10.0 + b.mat[1].w), cos(-n.x * fd + vp.x * fd / 10.0 + b.mat[1].w));
+    let sw = cover_uv(b, vec2<f32>(0.05 * (0.5 + 0.9 * idx.x), 0.5 + 0.98 * idx.y));
+    let swatch = textureSampleLevel(cover_tex, linear_sampler, sw.xy, i32(sw.z + 0.5), 1.0).rgb;
+    return array<vec3<f32>, 2>(mix(swatch, vec3<f32>(0.86, 0.88, 0.92), b.mat[2].x), swatch);
+}
+
 @fragment
 fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
     let uv = in.uv;
@@ -927,22 +987,9 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
         let t = textureSampleGrad(cover_tex, linear_sampler, c.xy, i32(c.z + 0.5), gx, gy);
         albedo = t.rgb;
         foil = t.a;
-        // Four art layers' masks to a group, in the quarters of a mask layer: the first group (with the
-        // whole layers) alone, the rest two to a mask layer, the second in blue and alpha.
-        let g = floor(c.z / 4.0);
-        let q = c.z - 4.0 * g;
-        let qy = floor(q / 2.0);
-        let mu = 0.5 * (c.xy + vec2<f32>(q - 2.0 * qy, qy));
-        let ml = i32(m4.w + ceil(g / 2.0) + 0.5);
-        let second = g > 0.5 && fract(g / 2.0) < 0.25;
-        let hx = gx * 0.5;
-        let hy = gy * 0.5;
-        let m0k = textureSampleGrad(cover_tex, linear_sampler, mu, ml, hx, hy);
-        let mk = select(m0k.xy, m0k.zw, second);
+        let mk = cover_masks(b, c, gx * 0.5, gy * 0.5);
         gloss = mk.x;
-        let e1 = textureSampleGrad(cover_tex, linear_sampler, mu + hx, ml, hx, hy);
-        let e2 = textureSampleGrad(cover_tex, linear_sampler, mu + hy, ml, hx, hy);
-        emboss = vec3<f32>(mk.y, select(e1.g, e1.a, second), select(e2.g, e2.a, second));
+        emboss = mk.yzw;
     }
     // The ribbon and the headbands (kind 6): their own colour, the headbands' wound with a pale thread.
     if (kind > 5.5) {
@@ -981,17 +1028,13 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
     var plain = vec3<f32>(1.0);
     var foil_mask = 0.0;
     if (art) {
-        let fd = m1.y;
-        let idx = 0.5 * vec2<f32>(sin(-n.y * fd + vp.y * fd / 10.0 + m1.w), cos(-n.x * fd + vp.x * fd / 10.0 + m1.w));
-        let sw = cover_uv(b, vec2<f32>(0.05 * (0.5 + 0.9 * idx.x), 0.5 + 0.98 * idx.y));
-        var swatch = textureSampleLevel(cover_tex, linear_sampler, sw.xy, i32(sw.z + 0.5), 1.0).rgb;
+        let sw = foil_swatch(b, n, vp);
         if (m2.x > 0.0) {
-            rainbow = swatch;
-            swatch = mix(swatch, vec3<f32>(0.86, 0.88, 0.92), m2.x);
-            plain = swatch;
+            rainbow = sw[1];
+            plain = sw[0];
             foil_mask = saturate(foil * m1.z);
         }
-        albedo = mix(albedo, swatch, foil * m1.z);
+        albedo = mix(albedo, sw[0], foil * m1.z);
     }
     // 4-6. Gloss shines where it is varnished; glitter flakes catch the light from some angles.
     var strength = m0.y + foil * m1.x + gloss * m2.z + glit * step(0.7, fract(flake * 91.7 + 3.0 * (v.x + v.y))) * 6.0;

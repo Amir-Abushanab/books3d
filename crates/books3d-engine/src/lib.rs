@@ -1603,9 +1603,21 @@ impl Stage {
                 ink: rgb(s.design.ink, d[1]),
                 cover: rgb(s.design.cover, d[2]),
                 endpaper: rgb(s.design.endpaper, d[3]),
-                // A zine's pages take their colour raw.
+                // A zine's pages take their colour raw (z 1); a paperback's covers are coated card,
+                // printed with the cover's foil, varnish and emboss (z −1).
                 // w: a jacket over the case (its art is the jacket's; the case is plain cloth).
-                look: [1.0, 1.0, if s.design.zine { 1.0 } else { 0.0 }, d[7]],
+                look: [
+                    1.0,
+                    1.0,
+                    if s.design.zine {
+                        1.0
+                    } else if s.design.binding == PAPERBACK {
+                        -1.0
+                    } else {
+                        0.0
+                    },
+                    d[7],
+                ],
                 content: [s.cover[0] as f32, if s.content { 1.0 } else { 0.0 }, if s.design.rtl { 1.0 } else { -d[8] }, s.cover[1] as f32],
                 mat: bytemuck::cast(s.material),
             })
