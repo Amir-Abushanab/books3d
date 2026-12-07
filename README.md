@@ -37,7 +37,7 @@ book.goTo(60);
 book.close();
 ```
 
-A book that never opens (a cover to show, or a link) takes `openable: false`: it leans after the pointer, catches the light and turns over when dragged, but a click, Enter or `open()` leave it shut, `design.open` is taken as `false` and read mode stays off, so its pages are never drawn. `onClick` is called for a click or tap on the closed book (not a drag that turns it) and for Enter on it, whether or not it opens:
+A book that never opens (a cover to show, or a link) takes `openable: false`: it leans after the pointer, catches the light and turns over when dragged, but a click, Enter or `open()` leave it shut, `design.open` is taken as `false` and read mode stays off, so its pages are never drawn, nor the code that draws them (and the text over them) downloaded: a book that opens fetches that in idle time after its first frame, or as soon as the pointer comes over it (sound's code loads when sound is turned on). `onClick` is called for a click or tap on the closed book (not a drag that turns it) and for Enter on it, whether or not it opens:
 
 ```ts
 await createBook(canvas, { title: "Walden", author: "Henry David Thoreau", openable: false, onClick: () => location.assign("/writing") });

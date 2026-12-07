@@ -2,10 +2,10 @@ import type { BookView } from "../wasm/pkg/books3d_web.js";
 import { Announcer, focusRing, label, Mirror, type Books, type ReadState } from "./a11y.ts";
 import type { Content } from "./content.ts";
 import { designFlag } from "./model.ts";
-import { Sound } from "./sound.ts";
-import { TextLayer } from "./text-layer.ts";
+import type { Sound } from "./sound.ts";
+import type { TextLayer } from "./text-layer.ts";
 import { CoverStore, type CoverLook } from "./covers.ts";
-import { PageTextures } from "./textures.ts";
+import type { PageTextures } from "./textures.ts";
 
 export type Backend = "webgpu" | "webgl";
 
@@ -250,8 +250,23 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   if (!openable) view.set_openable(false);
   let destroyed = false;
   const now = () => performance.now() / 1000;
-  const sound = new Sound();
-  sound.set(o.sound === true);
+  // Sound's code loads when it is first turned on.
+  let sound: Sound | null = null;
+  let soundOn = false;
+  const setSound = (on: boolean) => {
+    soundOn = on;
+    if (sound) sound.set(on);
+    else if (on)
+      import("./sound.ts").then(
+        ({ Sound }) => {
+          if (destroyed) return;
+          sound ??= new Sound();
+          sound.set(soundOn);
+        },
+        (e: unknown) => console.error(`books3d: no sound: ${(e as Error)?.message ?? e}`),
+      );
+  };
+  setSound(o.sound === true);
 
   if (backend === "webgl") {
     // The engine's own texture uploads at start leave WebGL's unpack row length and image height set
@@ -283,19 +298,38 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     },
     o.shelf,
   );
-  const pages = new PageTextures({
-    view,
-    get canvas() {
-      return canvas;
-    },
-    get readMode() {
-      return readMode;
-    },
-    webgl: backend === "webgl",
-    busy: () => frame !== 0,
-    wake,
-  });
-  pages.setBook(selected, contents[selected], looks[selected].ink);
+  // The open book's page images and the text over them (to select and find, at rest) load apart
+  // from the closed book: with it when it starts open, else in idle time after the first frame or at
+  // the first pointer or key on it, whichever is sooner; never for a book that doesn't open.
+  let pages: PageTextures | null = null;
+  let text: TextLayer | null = null;
+  let inside: Promise<void> | null = null;
+  const loadInside = (): Promise<void> =>
+    (inside ??= Promise.all([import("./textures.ts"), import("./text-layer.ts")]).then(
+      ([{ PageTextures }, { TextLayer }]) => {
+        if (destroyed) return;
+        pages = new PageTextures({
+          view,
+          get canvas() {
+            return canvas;
+          },
+          get readMode() {
+            return readMode;
+          },
+          webgl: backend === "webgl",
+          busy: () => frame !== 0,
+          wake,
+        });
+        pages.setBook(selected, contents[selected], looks[selected].ink);
+        pages.update();
+        text = new TextLayer(canvas, () => wake());
+        wake();
+      },
+      (e: unknown) => {
+        inside = null;
+        console.error(`books3d: ${(e as Error)?.message ?? e}`);
+      },
+    ));
 
   // Accessibility: the label, description, live region and the open spread's text beside the canvas.
   const fields = o.designs.length / Math.max(1, contents.length);
@@ -306,8 +340,6 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   };
   const state = (): ReadState => ({ selected, open: isOpen, split: page });
   const mirror = new Mirror(canvas, o.shelf, openable);
-  // The spread's text over the pages, to select and find (at rest).
-  const text = new TextLayer(canvas, () => wake());
   const announcer = new Announcer(state());
   let speaker: ReturnType<typeof setTimeout> | undefined;
   // The label and the page text follow the book once it settles, with the announcement, so a chunk
@@ -337,7 +369,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       selected = s;
       page = view.opened();
       isOpen = view.is_open();
-      pages.setBook(selected, contents[selected], looks[selected].ink);
+      pages?.setBook(selected, contents[selected], looks[selected].ink);
       covers.setFocus(selected);
       changed();
       o.onSelect?.(s);
@@ -353,6 +385,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       isOpen = open;
       // Closing: a closed book on its own will turn in the hand; its part loads while the boards swing shut.
       if (!open && !o.shelf) want("spin");
+      if (open) void loadInside();
       changed();
       // Closed, a vertical swipe still scrolls the page; open, the book takes every gesture.
       canvas.style.touchAction = open ? "none" : "pan-y";
@@ -360,7 +393,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       covers.refresh();
       o.onOpen?.(open);
     }
-    pages.update();
+    pages?.update();
   };
   // Snapshots wanted: taken from the next frame, in its own task (neither build keeps a frame's
   // pixels after it is shown, so a copy made later reads blank).
@@ -391,7 +424,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     frame = 0;
     if (destroyed) return;
     moving = view.advance(now());
-    if (sound.enabled) sound.frame(view.cues());
+    if (sound?.enabled) sound.frame(view.cues());
     if (!view.render()) {
       console.error(`books3d: ${view.failure() ?? "the GPU failed"}`);
       if (shots.length) shoot(new Error(`books3d: ${view.failure() ?? "the GPU failed"}`));
@@ -404,12 +437,12 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     }
     sync();
     if (moving || held.size > 0) {
-      text.hide();
+      text?.hide();
       // Through `wake`: the frame's own work (a new book in hand, a cover up) may have asked for the
       // next one already, and a second request would draw the scene twice a frame from then on.
       wake();
     } else {
-      text.show(view, contents[selected], page, books.leaves(selected), isOpen);
+      text?.show(view, contents[selected], page, books.leaves(selected), isOpen);
       // At rest: a settled turn is announced now.
       speak();
       // Idle: sleep, unless the engine will start moving on its own (a book left upside down rights itself).
@@ -455,7 +488,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   };
   const onLeave = (e: PointerEvent) => {
     // Onto the text over the pages (Alt held): still over the book.
-    if (held.size > 0 || e.relatedTarget === text.host) return;
+    if (held.size > 0 || (text && e.relatedTarget === text.host)) return;
     view.pointer(KIND_LEAVE, 0, 0, now(), false, 0);
     wake();
   };
@@ -508,6 +541,9 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   });
   resize.observe(canvas);
 
+  // A book that starts open (or in read mode) has its inside from the first frame.
+  if (openable && (isOpen || readMode)) await loadInside();
+
   const m: Mounted = {
     view,
     get canvas() {
@@ -531,13 +567,14 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       const apply = () => {
         if (destroyed || readMode !== on) return;
         view.set_read_mode(on);
-        pages.update();
+        if (on) void loadInside();
+        pages?.update();
         wake();
       };
       if (on && !loaded.has("read")) need("read").then(apply, (e: unknown) => console.error(`books3d: ${(e as Error)?.message ?? e}`));
       else apply();
     },
-    setSound: (on) => sound.set(on),
+    setSound,
     need,
     snapshot(width) {
       if (destroyed) return Promise.reject(new Error("books3d: destroyed"));
@@ -555,7 +592,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       // Only a change to what the pages show draws them again (not a new cover).
       const samePages =
         (["pages", "pageStyle", "pageSize", "fonts", "lang", "dir", "aspect", "top"] as const).every((k) => was?.[k] === content[k]) && ink === look.ink;
-      if (i === selected && !samePages) pages.setBook(i, content, look.ink);
+      if (i === selected && !samePages) pages?.setBook(i, content, look.ink);
       settled();
       wake();
     },
@@ -565,10 +602,10 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       cancelAnimationFrame(frame);
       clearTimeout(sleeper);
       clearTimeout(speaker);
-      pages.destroy();
+      pages?.destroy();
       covers.destroy();
-      sound.destroy();
-      text.destroy();
+      sound?.destroy();
+      text?.destroy();
       mirror.destroy(canvas);
       delete canvas.dataset.books3d;
       resize.disconnect();
@@ -580,6 +617,9 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       canvas.removeEventListener("pointerleave", onLeave);
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("keydown", onKey);
+      canvas.removeEventListener("pointerover", early);
+      canvas.removeEventListener("focus", early);
+      if (idle) cancelIdle(idle);
       view.free();
     },
   };
@@ -587,5 +627,23 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   wake();
   // Covers are drawn once the frame loop is in place (they ask for frames as they go up).
   covers.setAll(contents, looks, selected);
+  // A book that opens has its inside in hand before it is opened: when the page is idle, or as soon
+  // as the pointer comes over it or it takes focus.
+  const early = () => void loadInside();
+  let idle = 0;
+  if (openable && !inside) {
+    canvas.addEventListener("pointerover", early, { once: true });
+    canvas.addEventListener("focus", early, { once: true });
+    idle = onIdle(early);
+  }
   return m;
+}
+
+/** Calls `f` when the browser is idle (within 2 s), or 1 s from now where it can't say. */
+function onIdle(f: () => void): number {
+  return typeof requestIdleCallback === "function" ? requestIdleCallback(f, { timeout: 2000 }) : -setTimeout(f, 1000);
+}
+function cancelIdle(id: number): void {
+  if (id > 0) cancelIdleCallback(id);
+  else clearTimeout(-id);
 }

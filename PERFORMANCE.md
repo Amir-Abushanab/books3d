@@ -186,6 +186,24 @@ Size: the moving side is a chunk of its own (`dist/motion.js`, 23.5 KB, 8 KB gzi
 first time a cover has a video or an image that may be animated; `covers.js` is 10.6 KB gzipped, up 1.6 KB
 from the first of these changes for the sources, the placement and the hooks. The wasm modules are unchanged.
 
+## A closed book's download
+
+A closed book (on its own or on a shelf) downloads, gzipped: the WebGPU main module (about 114 KB)
+and its spin or shelf chunk, the wasm's JS glue (16 KB), and the package's own JS. The open book's
+part of that JS (the page images, `textures.js`; the text over the pages, `text-layer.js`; the
+rasteriser both use, `raster.js`) and sound (`sound.js`) used to load with it: `createBook`'s static
+graph was 41.6 KB gzipped (the files' sizes added up). They now load when wanted: the inside of a book
+that opens in idle time after its first frame, or at the first pointer over it or focus on it, or at
+once when it starts open or in read mode; sound when it is turned on; neither for a book that doesn't
+open (`openable: false`). `createBook`'s static graph is 27.1 KB gzipped (14.5 KB less), the rest
+(22.9 KB with `motion.js`) loaded later or not at all.
+
+What a closed-only book still carries that it doesn't use is in the main wasm module: the live leaves'
+physics, the page store's mapping, turning and read mode's hooks. A rough count of the unsplit build's
+code by crate puts it near 10 to 15 KB gzipped, but it is woven through the engine's frame (`advance`
+steps the leaves inline), so taking it out into a chunk is a refactor of the frame, not a split point;
+not done.
+
 ## Options not taken
 
 Each would change what is drawn, or is a trade not yet worth making; savings are per canvas as above.
