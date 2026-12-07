@@ -82,20 +82,24 @@ function inverse([a, b, c, d, e, f]: number[]): number[] {
 
 /**
  * A word in its own box: where the page image prints it (CSS px of the page), and where its box is
- * laid out (across, that can differ: a justified line of words in boxes is spread only at its spaces,
- * and a line of Chinese or Japanese, which is spread between its characters, not at all).
+ * laid out (along its line, that can differ: a justified line of words in boxes is spread only at its
+ * spaces, and a line of Chinese or Japanese, which is spread between its characters, not at all).
  */
 interface Word {
   el: HTMLElement;
   /** A block whose words couldn't be boxed (it takes a fit of its own). */
   block?: boolean;
+  /** Set vertically (`writing-mode: vertical-rl` or `-lr`): its line runs down the page. */
+  v?: boolean;
   x: number;
   y: number;
   w: number;
   h: number;
-  /** The box's own left and width. */
+  /** The box's own left and width (along a line set across), or top and height (down). */
   bx: number;
   bw: number;
+  by: number;
+  bh: number;
 }
 
 export class TextLayer {
@@ -207,10 +211,15 @@ export class TextLayer {
         const n = w.block ? fx * fy : 4;
         for (let k = 0; k < n; k++) {
           const [X, Y] = [to[at0 + 2 * k], to[at0 + 2 * k + 1]];
-          // The box's own corner, from where the word is printed (only across can they differ).
-          const lx = w.block ? from[at0 + 2 * k] - w.x : ((from[at0 + 2 * k] - w.x) * w.bw) / (w.w || 1);
-          local.push(lx, from[at0 + 2 * k + 1] - w.y);
-          at.push(a * X + c * Y + e - w.bx, b * X + d * Y + f - w.y);
+          // The box's own corner, from where the word is printed (only along its line can they differ).
+          const [px, py] = [from[at0 + 2 * k] - w.x, from[at0 + 2 * k + 1] - w.y];
+          if (w.v) {
+            local.push(px, (py * w.bh) / (w.h || 1));
+            at.push(a * X + c * Y + e - w.x, b * X + d * Y + f - w.by);
+          } else {
+            local.push(w.block ? px : (px * w.bw) / (w.w || 1), py);
+            at.push(a * X + c * Y + e - w.bx, b * X + d * Y + f - w.y);
+          }
         }
         at0 += 2 * n;
         const t = fitAffine(local, at);
@@ -374,17 +383,24 @@ function boxWords(sheet: HTMLElement): Word[] {
   const walk = document.createTreeWalker(sheet, NodeFilter.SHOW_TEXT);
   for (let t = walk.nextNode(); t; t = walk.nextNode()) texts.push(t as Text);
   // Measure every word first, then box them (boxing as it goes would lay the page out again each time).
-  const found: { text: Text; start: number; end: number; x: number; w: number; y: number }[] = [];
+  // Each is measured along its line (across, or down a vertical one), with the middle of its line.
+  const found: { text: Text; start: number; end: number; v: boolean; along: number; len: number; mid: number }[] = [];
   const range = document.createRange();
   const rects = (text: Text, start: number, end: number) => {
     range.setStart(text, start);
     range.setEnd(text, end);
     return range.getClientRects();
   };
+  let v = false;
   const add = (text: Text, start: number, end: number, r: DOMRect) =>
-    found.push({ text, start, end, x: r.left - origin.left, w: r.width, y: r.top + r.height / 2 });
+    found.push(
+      v
+        ? { text, start, end, v, along: r.top - origin.top, len: r.height, mid: r.left + r.width / 2 }
+        : { text, start, end, v, along: r.left - origin.left, len: r.width, mid: r.top + r.height / 2 },
+    );
   for (const text of texts) {
     const lang = text.parentElement?.closest<HTMLElement>("[lang]")?.lang ?? "";
+    v = text.parentElement ? /^(vertical|sideways)/.test(getComputedStyle(text.parentElement).writingMode) : false;
     for (const [start, end] of wordSpans(text.data, lang)) {
       const r = rects(text, start, end);
       if (r.length === 1 && r[0].width > 0) add(text, start, end, r[0]);
@@ -404,9 +420,11 @@ function boxWords(sheet: HTMLElement): Word[] {
           const at = start + g.index;
           const c = rects(text, at, at + g.segment.length)[0];
           if (!c || c.height === 0) continue;
-          if (!Number.isNaN(line) && Math.abs(c.top - line) > height / 2) part(at);
-          line = c.top;
-          height = c.height;
+          // A new line: a row lower down, or a vertical line's column further over.
+          const [pos, size] = v ? [c.left, c.width] : [c.top, c.height];
+          if (!Number.isNaN(line) && Math.abs(pos - line) > height / 2) part(at);
+          line = pos;
+          height = size;
         }
         part(end);
       }
@@ -427,15 +445,16 @@ function boxWords(sheet: HTMLElement): Word[] {
   // Boxed, a line that only just fitted can break differently: where a word has moved to another
   // line, its block goes unboxed again (its words follow the page's transform alone), never broken
   // otherwise than its image. Unboxing can move later blocks back, so it looks again.
-  const was = new Map(boxes.map((el, i) => [el, found[found.length - 1 - i].y]));
+  const was = new Map(boxes.map((el, i) => [el, found[found.length - 1 - i]]));
   let left = boxes;
   const unboxed = new Set<Element>();
   for (let pass = 0; pass < 4; pass++) {
     const moved = new Set<Element>();
     for (const el of left) {
       const r = el.getBoundingClientRect();
-      if (Math.abs(r.top + r.height / 2 - (was.get(el) ?? 0)) > r.height / 2)
-        moved.add(el.parentElement?.closest("p, h1, h2, h3, h4, h5, h6, li, blockquote, div") ?? sheet);
+      const f = was.get(el);
+      const [mid, size] = f?.v ? [r.left + r.width / 2, r.width] : [r.top + r.height / 2, r.height];
+      if (Math.abs(mid - (f?.mid ?? 0)) > size / 2) moved.add(el.parentElement?.closest("p, h1, h2, h3, h4, h5, h6, li, blockquote, div") ?? sheet);
     }
     if (!moved.size) break;
     left = left.filter((el) => {
@@ -454,8 +473,11 @@ function boxWords(sheet: HTMLElement): Word[] {
   const printed = new Map(boxes.map((el, i) => [el, found[found.length - 1 - i]]));
   return [...left, ...blocks].map((el) => {
     const r = el.getBoundingClientRect();
-    const box = { el, x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height, bx: r.left - origin.left, bw: r.width };
+    const [x, y] = [r.left - origin.left, r.top - origin.top];
+    const box = { el, x, y, w: r.width, h: r.height, bx: x, bw: r.width, by: y, bh: r.height };
     const at = printed.get(el);
-    return blocks.includes(el) ? { ...box, block: true } : at ? { ...box, x: at.x, w: at.w } : box;
+    if (blocks.includes(el)) return { ...box, block: true };
+    if (!at) return box;
+    return at.v ? { ...box, v: true, y: at.along, h: at.len } : { ...box, x: at.along, w: at.len };
   });
 }
