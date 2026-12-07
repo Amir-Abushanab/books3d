@@ -2045,3 +2045,69 @@ fn a_paperbacks_pages_turn_as_a_hardcovers() {
         assert_eq!(r.leaf(10).nodes, c.leaf(10).nodes, "{binding:?}");
     }
 }
+
+/// A spiral book of `leaves`, open at `split`, stepped at `hz`.
+fn spiral(leaves: usize, split: usize, hz: f32) -> Run {
+    let mut r = Run::new(leaves, split, hz);
+    r.book.set_binding(Binding::Spiral);
+    r.book.set_bound(Some(&SPIRAL));
+    r.seconds(1.0);
+    r
+}
+
+#[test]
+fn a_spiral_leaf_turns_flat_round_the_coil_with_no_gutter_curve() {
+    let mut r = spiral(30, 10, 60.0);
+    assert!(r.book.flip(1));
+    for _ in 0..40 {
+        r.frame();
+        for l in r.book.live() {
+            let d = (l.nodes[NODES - 1] - l.nodes[0]).normalize();
+            for p in &l.nodes {
+                assert!((*p - l.nodes[0]).perp_dot(d).abs() < 1e-3, "leaf {} bends", l.leaf);
+            }
+        }
+    }
+    r.settle(5.0);
+    assert_eq!(r.book.split(), 11);
+    // Open, the two sides lie level in the world (the page frame's turn taken back), a gap between them
+    // where the coil is.
+    let (l, rt) = (r.book.block(0), r.book.block(1));
+    let yaw = r.book.frame_yaw();
+    let level = |a: Vec2, b: Vec2| (b - a).to_angle() + yaw;
+    assert!(level(rt.layers[0][0], rt.layers[0][BLOCK_NODES - 1]).abs() < 1e-3);
+    assert!((level(l.layers[0][0], l.layers[0][BLOCK_NODES - 1]).abs() - PI).abs() < 1e-3);
+    let gap = (rt.layers[0][0] - l.layers[0][0]).length();
+    assert!(gap > 0.5, "gap {gap}");
+}
+
+#[test]
+fn a_spiral_folds_its_left_side_all_the_way_round_behind_and_back_at_any_frame_rate() {
+    for hz in [30.0, 60.0, 144.0] {
+        let mut r = spiral(30, 10, hz);
+        assert!(r.book.set_folded(true));
+        let t = r.settle(5.0);
+        assert!((0.3..2.0).contains(&t), "{hz} Hz: {t} s");
+        assert_eq!(r.book.fold(), (1.0, true));
+        // The left side lies behind the right-hand stack, under its bottom, turned right round.
+        let (l, rt) = (r.book.block(0), r.book.block(1));
+        // In the world, where the page frame's turn is taken back.
+        let rot = Vec2::from_angle(r.book.frame_yaw());
+        let up = |p: &Vec2| rot.rotate(*p).y;
+        let bottom = rt.layers[2].iter().map(up).fold(f32::MAX, f32::min);
+        let top = l.layers.iter().flatten().filter(|p| rot.rotate(**p).x > 1.0).map(up).fold(f32::MIN, f32::max);
+        assert!(top < bottom, "{hz} Hz: folded side reaches {top}, the right stack's bottom is {bottom}");
+        // Turning on lays the leaf round behind with the rest.
+        assert!(r.book.flip(1));
+        r.settle(5.0);
+        assert_eq!(r.book.split(), 11);
+        let rot = Vec2::from_angle(r.book.frame_yaw());
+        assert!(r.book.live().iter().filter(|x| x.leaf < 11).all(|x| rot.rotate(x.nodes[NODES - 1]).x > 1.0));
+        assert!(r.book.set_folded(false));
+        r.settle(5.0);
+        assert_eq!(r.book.fold(), (0.0, false));
+        // A hardcover doesn't fold.
+        let mut c = Run::new(30, 10, hz);
+        assert!(!c.book.set_folded(true));
+    }
+}

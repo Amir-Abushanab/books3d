@@ -44,6 +44,10 @@ describe("model", () => {
     expect(designFlag(designArray({ binding: "paperback" }), 0, "extras")).toBe(true);
     expect(designFlag(designArray({}), 0, "extras")).toBe(false);
     expect(designFlag(designArray({ zine: true }), 0, "extras")).toBe(false);
+    expect(designArray({ binding: "spiral" })[24]).toBe(3);
+    expect(designArray({ binding: "spiral", covers: "board" })[24]).toBe(4);
+    expect(designArray({ covers: "board" })[24]).toBe(0);
+    expect(designFlag(designArray({ binding: "spiral" }), 0, "extras")).toBe(true);
   });
   it("writes the details: the edges' finish and colour, the ribbon and headbands packed, the spine's rounding", () => {
     expect(Array.from(designArray({}).subarray(25))).toEqual([0, ...rgb("#c9a24a").map(Math.fround), 0, 0, 1]);

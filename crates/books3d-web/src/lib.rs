@@ -269,6 +269,11 @@ impl BookView {
         self.stage.set_design(Design::from_slice(design));
     }
 
+    /// Folds a spiral book's left-hand side round behind it, or back. Returns whether it moves.
+    pub fn fold(&mut self, folded: bool) -> bool {
+        self.stage.fold(folded)
+    }
+
     pub fn set_reduced_motion(&mut self, on: bool) {
         self.stage.set_reduced_motion(on);
     }

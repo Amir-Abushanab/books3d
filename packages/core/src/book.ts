@@ -66,6 +66,8 @@ export interface Book {
   prev(): boolean;
   /** Goes to a page (leaves on the left): more than three leaves away, they turn over together. Returns whether it changes. */
   goTo(page: number): boolean;
+  /** A spiral book's left-hand side folded all the way round behind it (`true`, the default), or back. Returns whether it moves. */
+  fold(folded?: boolean): boolean;
   setParams(p: Partial<Params>): void;
   /** Read mode on or off. */
   setReadMode(on: boolean): void;
@@ -131,6 +133,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     next: () => book.flip(1),
     prev: () => book.flip(-1),
     goTo: (p) => act(() => m.view.go_to(Math.max(0, Math.round(p)))),
+    fold: (folded = true) => act(() => m.view.fold(folded)),
     setParams(p) {
       params = { ...params, ...p };
       act(() => m.view.set_params(paramsArray(params)));

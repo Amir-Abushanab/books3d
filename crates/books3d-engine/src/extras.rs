@@ -1,10 +1,10 @@
 //! What other bindings and a book's details add to its mesh, after the boards: a paperback's spine,
-//! the ribbon bookmark and the headbands. It is in the `binding` part of the engine (`crate::parts`),
+//! a spiral's coil and boards, the ribbon bookmark and the headbands. It is in the `binding` part of the engine (`crate::parts`),
 //! loaded only for a book that needs it, so a plain hardcover carries none of it.
 
 use crate::mesh::{at, quad, slab, spine_curve, vtx, Vertex};
-use crate::{Design, PAPERBACK};
-use books3d_sim::{Blocks, Book, BLOCK_NODES, BOARD_GAP, PAGE_HEIGHT, PAGE_WIDTH};
+use crate::{Design, PAPERBACK, SPIRAL_BOARDS};
+use books3d_sim::{Blocks, Book, BLOCK_NODES, BOARD_GAP, NODES, PAGE_HEIGHT, PAGE_WIDTH};
 use glam::{Vec2, Vec3};
 use std::f32::consts::PI;
 
@@ -12,8 +12,8 @@ use std::f32::consts::PI;
 const COVER: f32 = 0.05;
 const BULGE: f32 = 0.06;
 /// The ribbon: its width, where it lies across the page from the spine, and how far it hangs out.
-const RIBBON_WIDTH: f32 = 0.42;
-const RIBBON_AT: f32 = 0.95;
+const RIBBON_WIDTH: f32 = 0.32;
+const RIBBON_AT: f32 = 0.42;
 const RIBBON_TAIL: f32 = 3.4;
 /// A headband's radius.
 const BAND: f32 = 0.11;
@@ -25,6 +25,10 @@ const DETAIL: f32 = 6.0;
 pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
     if design.binding == PAPERBACK {
         paperback_spine(book, out);
+    }
+    coil(book, out);
+    if design.binding == SPIRAL_BOARDS {
+        spiral_boards(book, out);
     }
     let [.., ribbon_colour, bands, _] = design.details;
     if bands > 0.0 {
@@ -60,6 +64,76 @@ fn paperback_spine(book: &Book, out: &mut Vec<Vertex>) {
     slab(out, &inner, &outer, PAGE_HEIGHT, [3.0, 5.0, 2.0], [false, false], true);
 }
 
+/// A spiral's wire: a coil round the leaves' holes from near the head to near the foot, a loop each
+/// `PITCH`, its wire `WIRE` thick, three-sided, in the details' material, steel grey.
+const PITCH: f32 = 0.55;
+const WIRE: f32 = 0.04;
+const STEEL: [f32; 4] = [0.6, 0.62, 0.66, 0.0];
+
+fn coil(book: &Book, out: &mut Vec<Vertex>) {
+    let Some(bound) = book.bound() else { return };
+    let r = bound.radius(book.stack_half());
+    let h = 0.5 * PAGE_HEIGHT - 0.3;
+    let turns = (2.0 * h / PITCH) as usize;
+    const SEG: usize = 8;
+    let at = |i: usize| {
+        let t = i as f32 / SEG as f32;
+        let a = t * 2.0 * PI;
+        Vec3::new(-r + r * a.cos(), -h + t * PITCH, r * a.sin())
+    };
+    for i in 0..turns * SEG {
+        let (p, q) = (at(i), at(i + 1));
+        let t = (q - p).normalize_or(Vec3::Y);
+        let u = t.cross(Vec3::Y).normalize_or(Vec3::X);
+        let w = t.cross(u);
+        let ring = |c: Vec3, k: usize| {
+            let a = k as f32 * 2.0 * PI / 3.0;
+            let nrm = u * a.cos() + w * a.sin();
+            vtx(c + nrm * WIRE, DETAIL, nrm, 0.0, Vec2::ZERO, STEEL)
+        };
+        for k in 0..3 {
+            quad(out, ring(p, k), ring(q, k), ring(p, k + 1), ring(q, k + 1));
+        }
+    }
+}
+
+/// A spiral's board covers: card 0.12 thick over its first and last leaves (wherever those lie),
+/// a square past the head and foot, the art outside and the endpaper's stock inside.
+fn spiral_boards(book: &Book, out: &mut Vec<Vertex>) {
+    const THICK: f32 = 0.12;
+    let last = book.leaf_count() - 1;
+    let (l, r) = (book.block(0), book.block(1));
+    // The book's middle, which a board's outside faces away from.
+    let mid = |b: &books3d_sim::Block| b.layers[1][BLOCK_NODES / 2];
+    let centre = match (l.hi > l.lo, r.hi > r.lo) {
+        (true, true) => 0.5 * (mid(l) + mid(r)),
+        (true, false) => mid(l),
+        (false, true) => mid(r),
+        _ => Vec2::new(0.5 * PAGE_WIDTH, 0.0),
+    };
+    for (leaf, kind) in [(0usize, 0.0), (last, 4.0)] {
+        let live = book.live().iter().find(|x| x.leaf == leaf && x.visible());
+        let profile: Vec<Vec2> = if let Some(x) = live {
+            x.nodes[..NODES].to_vec()
+        } else if l.hi > l.lo && (l.lo == leaf || l.hi == leaf + 1) {
+            l.layers[if l.lo == leaf { 2 } else { 0 }].to_vec()
+        } else if r.hi > r.lo && (r.lo == leaf || r.hi == leaf + 1) {
+            r.layers[if r.hi == leaf + 1 { 2 } else { 0 }].to_vec()
+        } else {
+            continue;
+        };
+        let n = profile.len();
+        let t = (profile[n - 1] - profile[0]).normalize_or(Vec2::X);
+        let mut nrm = Vec2::new(-t.y, t.x);
+        let p = profile[n / 2];
+        if (p + nrm - centre).length() < (p - nrm - centre).length() {
+            nrm = -nrm;
+        }
+        let outer: Vec<Vec2> = profile.iter().map(|q| *q + nrm * THICK).collect();
+        slab(out, &profile, &outer, PAGE_HEIGHT + 0.4, [1.0, kind, 2.0], [true, true], false);
+    }
+}
+
 /// The headbands: a two-tone bead of thread across the spine at the head and the foot, half out of
 /// the block, following the back of the block from one side to the other.
 fn headbands(book: &Book, packed: f32, out: &mut Vec<Vertex>) {
@@ -92,56 +166,75 @@ fn headbands(book: &Book, packed: f32, out: &mut Vec<Vertex>) {
 
 /// The ribbon bookmark: from the head of the spine down the gutter of the page it marks (the reading
 /// position) and out past the foot, where its tail hangs, swinging a little as the cursor pushes the
-/// book.
+/// book. Across, it follows the page's curve into the gutter, a little off it (clear of the leaves'
+/// depth bias, which draws them over what lies on them), its colour deepening toward its edges as a
+/// ribbon's satin rounds into them.
 fn ribbon(book: &Book, packed: f32, out: &mut Vec<Vertex>) {
     let split = book.split();
     let n = book.leaf_step();
-    let k = ((RIBBON_AT / PAGE_WIDTH) * (BLOCK_NODES - 1) as f32) as usize;
-    // Where it lies across the page: on the right page at the reading position (a live leaf, else
-    // the right block's top, else the left's), or between the leaves where a shut book is open.
+    // The page it lies on: the right page at the reading position (a live leaf, else the right
+    // block's top, else the left's, reversed), or between the leaves where a shut book is open.
     let live = book.leaves_shown().then(|| book.live().iter().find(|l| l.leaf == split && l.visible())).flatten();
     let (right, left) = (book.block(1), book.block(0));
-    let (base, up) = if let Some(l) = live {
-        let i = ((RIBBON_AT / PAGE_WIDTH) * (books3d_sim::NODES - 1) as f32) as usize;
-        let t = (l.nodes[i + 1] - l.nodes[i]).normalize_or(Vec2::X);
-        (l.nodes[i], t)
-    } else if book.blocks_mode() != Blocks::Halves && right.hi > right.lo && right.lo == split {
-        let t = (right.layers[0][k + 1] - right.layers[0][k]).normalize_or(Vec2::X);
-        (right.layers[0][k], t)
-    } else if book.blocks_mode() != Blocks::Halves && left.hi > left.lo && left.hi == split {
-        let t = (left.layers[0][k + 1] - left.layers[0][k]).normalize_or(Vec2::X);
-        (left.layers[0][k], -t)
+    let open = book.blocks_mode() != Blocks::Halves;
+    let page: Vec<Vec2> = if let Some(l) = live {
+        l.nodes.to_vec()
+    } else if open && right.hi > right.lo && right.lo == split {
+        right.layers[0].to_vec()
+    } else if open && left.hi > left.lo && left.hi == split {
+        left.layers[0].to_vec()
     } else {
-        // Shut: between the leaves it marks, flat.
         let z = ((book.leaf_count() as f32 - 1.0) * 0.5 - split as f32 + 0.5) * n;
-        (Vec2::new(RIBBON_AT, z), Vec2::X)
+        vec![Vec2::new(0.0, z), Vec2::new(PAGE_WIDTH, z)]
     };
-    // Along the page there (`tan`), and off it toward the reader.
-    let tan = up;
-    let up = Vec2::new(-tan.y, tan.x);
-    // Clear of the leaves' depth bias, which draws them over what lies on them.
-    let base = base + up * 0.07;
-    let c = colour(packed);
-    let extra = [c[0], c[1], c[2], 0.0];
+    // A point `s` across the page from the spine, and the page's normal there (toward the reader).
+    let seg = PAGE_WIDTH / (page.len() - 1) as f32;
+    let on = |s: f32, lift: f32| {
+        let k = ((s / seg) as usize).min(page.len() - 2);
+        let f = s / seg - k as f32;
+        let t = (page[k + 1] - page[k]).normalize_or(Vec2::X);
+        page[k].lerp(page[k + 1], f) + Vec2::new(-t.y, t.x) * lift
+    };
     let h = 0.5 * PAGE_HEIGHT;
     // The tail swings with the cursor's push, and falls back behind the book.
     let swing = 2.2 * (book.pushed() - book.progress()).clamp(-0.3, 0.3);
-    let mut pts: Vec<Vec3> = vec![Vec3::new(base.x, h + 0.05, base.y), Vec3::new(base.x, -h, base.y)];
-    for j in 1..=6 {
-        let t = j as f32 / 6.0;
-        let s = t * RIBBON_TAIL;
-        let d = Vec3::new(swing * t * t, -s, -0.5 * t * t);
-        pts.push(Vec3::new(base.x, -h, base.y) + d);
-    }
-    let nrm = Vec3::new(up.x, 0.0, up.y);
-    let side = Vec3::new(tan.x, 0.0, tan.y) * (0.5 * RIBBON_WIDTH);
-    let mut along = 0.0;
-    for w in pts.windows(2) {
-        let (p, q) = (w[0], w[1]);
-        let l = (q - p).length();
-        let v = |o: Vec3, s: f32, u: f32| vtx(o + side * s, DETAIL, nrm, 0.0, Vec2::new(0.5 + 0.5 * s, u * 0.1), extra);
-        quad(out, v(p, -1.0, along), v(p, 1.0, along), v(q, -1.0, along + l), v(q, 1.0, along + l));
-        along += l;
+    let c = colour(packed);
+    let (lift, width) = (0.075, RIBBON_WIDTH);
+    {
+        // Across: three points on the page's curve; down: from the head to the foot, then the tail.
+        let across: [Vec2; 3] = std::array::from_fn(|i| on(RIBBON_AT + (i as f32 - 1.0) * 0.5 * width, lift));
+        let mid = across[1];
+        let mut rows: Vec<(f32, Vec3)> = vec![(h + 0.05, Vec3::ZERO), (-h, Vec3::ZERO)];
+        for j in 1..=6 {
+            let t = j as f32 / 6.0;
+            rows.push((-h, Vec3::new(swing * t * t, -t * RIBBON_TAIL, -0.5 * t * t)));
+        }
+        let point = |i: usize, (y, d): (f32, Vec3)| {
+            // The tail hangs flat (as the middle of the band at the foot), the rest lies on the page.
+            let p = if d == Vec3::ZERO { across[i] } else { mid + (across[i] - mid).normalize_or(Vec2::X) * (i as f32 - 1.0).abs() * 0.5 * width };
+            Vec3::new(p.x, y, p.y) + d
+        };
+        let mut along = 0.0;
+        for w in rows.windows(2) {
+            let l = (point(1, w[1]) - point(1, w[0])).length();
+            for i in 0..2 {
+                let nrm = |p: Vec3, q: Vec3, r: Vec3| (q - p).cross(r - p).normalize_or(Vec3::Z);
+                let (a, b, cc, d) = (point(i, w[0]), point(i + 1, w[0]), point(i, w[1]), point(i + 1, w[1]));
+                let nm = nrm(a, cc, b);
+                let v = |p: Vec3, u: f32, s: f32| {
+                    let k = 1.0 - 0.3 * (2.0 * u - 1.0).abs();
+                    vtx(p, DETAIL, nm, 0.0, Vec2::new(u, s * 0.1), [c[0] * k, c[1] * k, c[2] * k, 0.0])
+                };
+                quad(
+                    out,
+                    v(a, i as f32 * 0.5, along),
+                    v(b, (i + 1) as f32 * 0.5, along),
+                    v(cc, i as f32 * 0.5, along + l),
+                    v(d, (i + 1) as f32 * 0.5, along + l),
+                );
+            }
+            along += l;
+        }
     }
 }
 
@@ -171,7 +264,7 @@ mod tests {
         let h = 0.5 * PAGE_HEIGHT;
         assert!(ys.iter().any(|y| *y > h) && ys.iter().any(|y| *y < -h - 3.0), "lowest {}", ys.iter().copied().fold(f32::MAX, f32::min));
         // Its colour, in the vertices, as sRGB.
-        assert!((out[0].a3[0] - 0x8a as f32 / 255.0).abs() < 1e-6);
+        assert!((out.iter().map(|v| v.a3[0]).fold(0.0, f32::max) - 0x8a as f32 / 255.0).abs() < 1e-6);
         let mut bands = Vec::new();
         append(&book, &design([0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0]), &mut bands);
         assert!(bands.iter().any(|v| v.a0[1] > h - 0.2) && bands.iter().any(|v| v.a0[1] < -h + 0.2));

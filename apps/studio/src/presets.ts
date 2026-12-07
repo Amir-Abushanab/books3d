@@ -137,6 +137,14 @@ export const PRESETS: Preset[] = [
     bookOnly: true,
   },
   {
+    id: "book-spiral",
+    group: "book",
+    name: "Spiral notebook",
+    description: "A wire-bound notebook in a matte board cover over white pages, a broad quarto page.",
+    parts: ["spiral", "matte", "white", "shape-quarto", "details-plain"],
+    bookOnly: true,
+  },
+  {
     id: "book-landscape",
     group: "book",
     name: "Landscape art book",
@@ -264,6 +272,15 @@ export const PRESETS: Preset[] = [
     allParams: true,
     params: { damping: 0.3, sweepMaxDeg: 165, flop: 0.1, tipFlop: 0.3, endReverse: 0.02, curlRad: 2.2, span: 40, hoverFrac: 0.06 },
     design: { binding: "case", thickness: 4.5 },
+  },
+  {
+    id: "spiral",
+    group: "feel",
+    name: "Spiral",
+    description: "Wire-bound: leaves that turn flat round the coil and fold back behind the book, under board covers.",
+    allParams: true,
+    params: { damping: 0.28, curlRad: 5.2, span: 34, hoverFrac: 0.1 },
+    design: { binding: "spiral", covers: "board", thickness: 1.4 },
   },
   {
     id: "zine",

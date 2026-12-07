@@ -18,6 +18,7 @@
 //! reader when the book lies open at its first page), the page's height along the third axis. The
 //! whole frame turns by `frame_yaw` about the spine as reading progresses (see `Book::frame_yaw`).
 
+mod bound;
 mod chunk;
 mod cover;
 mod curve;
@@ -29,6 +30,7 @@ mod shelf;
 mod spin;
 mod zine;
 
+pub use bound::{Bound, Spiral, SPIRAL};
 pub use chunk::{duration_ms, turn_progress, Chunk, Phase};
 pub use cover::{bone_angles, BlockSpring, Cover, BOARD, BOARD_GAP, BOARD_OVERHANG, CHAIN_GAIN, COVER_NODES};
 pub use curve::{clamp01, front_relax, integrate, lerp_exp, smooth_damp, smoothstep, smoothstep01, thin_ramp, within, Curve, Thin};
@@ -100,7 +102,14 @@ pub enum Binding {
     /// A paperback: its first and last leaves are a soft cover glued to the block's spine, turning
     /// as leaves do but stiffer (`COVER_BEND` of a page's bend, `COVER_CURL` of its curl).
     Paperback,
+    /// Spiral-bound: its leaves (its first and last its covers) turn rigidly round a coil, by the
+    /// rules `Book::set_bound` gives it (`SPIRAL`), and fold all the way back behind the book.
+    Spiral,
 }
+
+/// A spiral's left-hand leaf dragged on to the left by this share of the view's width folds the side
+/// round behind the book when let go.
+const FOLD_PULL: f32 = 0.12;
 
 /// A paperback's cover bends this share of a page's bend, and curls this share of its curl.
 pub const COVER_BEND: f32 = 0.45;
@@ -202,6 +211,13 @@ pub struct Book {
     /// last leaves are covers).
     zine: Option<&'static dyn Zine>,
     binding: Binding,
+    /// Rigid leaves' rules (a spiral's), and how far its left-hand side is folded round behind (0 …
+    /// 1), where it is going, and how far left a drag of a left-hand leaf has pulled (a share of the
+    /// view's width: past `FOLD_PULL`, letting go folds it).
+    bound: Option<&'static dyn Bound>,
+    fold: f32,
+    folded: bool,
+    fold_pull: f32,
     /// The open/close timeline, and its page progress this frame (1: open).
     look: Look,
     open: f32,
@@ -278,6 +294,10 @@ impl Book {
             tip_easing: false,
             zine: None,
             binding: Binding::Case,
+            bound: None,
+            fold: 0.0,
+            folded: false,
+            fold_pull: 0.0,
             look: Look::new(true),
             open: 1.0,
             prev_open: 1.0,
@@ -669,9 +689,36 @@ impl Book {
         self.binding
     }
 
-    /// Whether its first and last leaves are its covers (a zine's or a paperback's), with no boards.
+    /// Whether its first and last leaves are its covers (a zine's, a paperback's or a spiral's), with
+    /// no boards.
     pub fn paper_covers(&self) -> bool {
-        self.zine.is_some() || self.binding == Binding::Paperback
+        self.zine.is_some() || self.binding != Binding::Case
+    }
+
+    /// Gives its leaves rigid rules (a spiral's, `SPIRAL`), or (`None`) none.
+    pub fn set_bound(&mut self, bound: Option<&'static dyn Bound>) {
+        self.bound = bound;
+        self.pose();
+    }
+
+    pub fn bound(&self) -> Option<&'static dyn Bound> {
+        self.bound
+    }
+
+    /// Folds a spiral's left-hand side all the way round behind the book (`true`), or back. Returns
+    /// whether it will move.
+    pub fn set_folded(&mut self, folded: bool) -> bool {
+        let moves = self.bound.is_some() && folded != self.folded;
+        if moves {
+            self.folded = folded;
+            self.moving = true;
+        }
+        moves
+    }
+
+    /// How far a spiral's left-hand side is folded round behind (0 … 1), and whether it is going there.
+    pub fn fold(&self) -> (f32, bool) {
+        (self.fold, self.folded)
     }
 
     fn window_first(&self) -> usize {
@@ -910,6 +957,11 @@ impl Book {
             self.eased = target;
         }
         let push_settled = self.update_push(dt);
+        // Rigid leaves (a spiral's) fold round, or back.
+        let fold_was = self.fold;
+        if let Some(b) = self.bound {
+            b.step(self, fdt);
+        }
         // The boards, the closed halves and the page frame.
         let peek_before = self.peek;
         self.peek = cover::ease_peek(self.peek, self.peek_hover && self.grip == Grip::Idle, self.look.cover, fdt);
@@ -951,6 +1003,7 @@ impl Book {
             || !push_settled
             || self.eased != target
             || self.peek != peek_before
+            || self.fold != fold_was
             || (self.zine.is_some() && !self.frame.settled(frame_target))
             || self.fans.iter().zip(fan_targets).any(|(s, t)| !s.settled(t))
             || self.leaves.iter().any(|l| l.unsettled() || l.brake_start.is_some() || l.easing())
@@ -1486,6 +1539,10 @@ impl Book {
             }
             self.blocks[2] = b;
         }
+        // Rigid leaves (a spiral's) are posed by their rules instead.
+        if let Some(b) = self.bound {
+            b.repose(self);
+        }
         // The boards, hinged either side of the stack; the hinge moves in when a side droops far.
         let half = self.stack_half() + BOARD_GAP + 0.5 * BOARD;
         let cover = self.look.cover;
@@ -1549,6 +1606,10 @@ impl Book {
     /// took hold (the host then captures the pointer).
     pub fn pointer_down(&mut self, x: f32, y: f32, hit: Option<Hit>, t: f64) -> bool {
         let Some(hit) = hit else { return false };
+        // Folded round, a press on the left-hand side brings it back.
+        if self.folded && hit.left {
+            return self.set_folded(false);
+        }
         if self.grip != Grip::Idle || !self.leaves_shown() || !self.look.opening() {
             return false;
         }
@@ -1630,6 +1691,8 @@ impl Book {
                 let Some(i) = self.slot(leaf) else { return };
                 let m = x - x0;
                 let f = 0.08 * (1.0 - (-m.abs() / 12.0).exp()) + 0.92 * (m.abs() / (width.max(1.0) * self.params.half_turn_width)).min(1.0);
+                // A spiral's left-hand leaf pulled on to the left: past `FOLD_PULL`, letting go folds round.
+                self.fold_pull = if self.bound.is_some() && left_half && angle0 > 3.0 { (-m / width.max(1.0)).max(0.0) } else { 0.0 };
                 let l = &mut self.leaves[i];
                 l.grab_u = hit.u;
                 l.grab_v = hit.v;
@@ -1640,6 +1703,9 @@ impl Book {
 
     /// The press ended at `t` ms (`cancel`: the pointer was lost).
     pub fn pointer_up(&mut self, t: f64, cancel: bool) {
+        if std::mem::take(&mut self.fold_pull) > FOLD_PULL && !cancel {
+            self.set_folded(true);
+        }
         let grip = std::mem::replace(&mut self.grip, Grip::Idle);
         self.moving = true;
         match grip {

@@ -55,8 +55,8 @@ pub struct Design {
     /// sizes (`Design::with_aspect` sets both from the page's width over its height).
     pub stretch: f32,
     pub size: f32,
-    /// How it is bound: `CASE` (a hardcover), `PAPERBACK` (a soft cover glued to the block); a zine
-    /// is `zine`.
+    /// How it is bound: `CASE` (a hardcover), `PAPERBACK` (a soft cover glued to the block), `SPIRAL`
+    /// or `SPIRAL_BOARDS` (wire through its leaves); a zine is `zine`.
     pub binding: u8,
     /// The details, as `DETAILS` lays them out.
     pub details: [f32; 7],
@@ -71,6 +71,9 @@ pub const DETAILS: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
 /// `Design::binding`'s values.
 pub const CASE: u8 = 0;
 pub const PAPERBACK: u8 = 1;
+/// Spiral-bound with paper covers, and with board covers.
+pub const SPIRAL: u8 = 3;
+pub const SPIRAL_BOARDS: u8 = 4;
 
 impl Design {
     /// The fields in a fixed order, for hosts that pass numbers: leaves, page, thickness, dark (0 or
@@ -109,7 +112,7 @@ impl Design {
 
     /// Whether it draws anything from the `extras` part (another binding's parts, or details).
     pub fn extras(&self) -> bool {
-        self.binding == PAPERBACK || self.details[4] + self.details[5] > 0.0
+        self.binding != CASE || self.details[4] + self.details[5] > 0.0
     }
 
     /// The design for a page `aspect` wide over its height: its height in the physics' frame, and the
@@ -544,8 +547,13 @@ impl Stage {
     fn make_book(design: &Design, page: usize, params: Params, reduced: bool) -> Book {
         let mut book = Book::new(design.leaves, page.min(design.leaves - 1), design.thickness / books3d_sim::MODEL_THICKNESS / design.size, params);
         book.set_zine(if design.zine { parts::zine() } else { None });
-        if design.binding == PAPERBACK {
-            book.set_binding(books3d_sim::Binding::Paperback);
+        match design.binding {
+            PAPERBACK => book.set_binding(books3d_sim::Binding::Paperback),
+            SPIRAL | SPIRAL_BOARDS => {
+                book.set_binding(books3d_sim::Binding::Spiral);
+                book.set_bound(parts::spiral());
+            }
+            _ => {}
         }
         if !design.open {
             book.set_instant(true);
@@ -1278,6 +1286,12 @@ impl Stage {
         }
         self.book_mut().set_hover(None);
         self.book_mut().set_peek(false);
+    }
+
+    /// Folds a spiral book in hand's left-hand side round behind it (`true`), or back. Returns whether it
+    /// moves.
+    pub fn fold(&mut self, folded: bool) -> bool {
+        self.book_mut().set_folded(folded)
     }
 
     /// Turns a page of the book in hand: `dir` > 0 forward, < 0 back. Returns whether one turns.

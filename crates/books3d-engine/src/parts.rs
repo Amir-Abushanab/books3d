@@ -12,7 +12,7 @@
 //! A part's code is reached only through what its split point returns (a constructor, or a trait
 //! object), so nothing in the main module calls into it directly.
 
-use books3d_sim::{Row, Shelved, Spin, Zine};
+use books3d_sim::{Bound, Row, Shelved, Spin, Zine};
 use std::sync::OnceLock;
 
 /// A lazily loaded part of the engine.
@@ -209,12 +209,13 @@ fn shelf_part() -> Result<NewRow, ChunkUnavailable> {
 #[derive(Clone, Copy)]
 pub(crate) struct Kit {
     zine: &'static dyn Zine,
+    spiral: &'static dyn Bound,
     extras: Extras,
 }
 
 #[wasm_split_helpers::wasm_split(binding, fallible)]
 fn binding_part() -> Result<Kit, ChunkUnavailable> {
-    Ok(Kit { zine: &books3d_sim::ZINE, extras: crate::extras::append })
+    Ok(Kit { zine: &books3d_sim::ZINE, spiral: &books3d_sim::SPIRAL, extras: crate::extras::append })
 }
 
 #[wasm_split_helpers::wasm_split(read, fallible)]
@@ -265,6 +266,10 @@ pub(crate) fn shelf() -> Option<NewRow> {
 
 pub(crate) fn hand() -> Option<NewHand> {
     SPIN.get().copied()
+}
+
+pub(crate) fn spiral() -> Option<&'static dyn Bound> {
+    BINDING.get().map(|k| k.spiral)
 }
 
 pub(crate) fn zine() -> Option<&'static dyn Zine> {

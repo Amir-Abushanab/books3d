@@ -186,9 +186,15 @@ export interface Design {
    * - `"paperback"`: a soft cover glued flush to the block's spine (no boards, no overhang, no
    *   endpapers): its first and last leaves are the cover, which turns as a stiffer leaf does, curling
    *   less than the pages under the hand and as it opens, and shows its art as printed paper;
+   * - `"spiral"`: wire-bound: a coil through holes along the spine edge, the leaves turning rigidly
+   *   round it with no gutter curve (a gap where the coil is), its covers paper or board (`covers`);
+   *   its left-hand side folds all the way round behind it (`Book.fold()`, or dragging a left-hand
+   *   leaf on to the left), as a notebook is held;
    * - `"zine"`: a stapled booklet (as `zine: true`).
    */
   binding: Binding;
+  /** A spiral book's covers: `"paper"` (the default; its first and last leaves) or `"board"` (card over them, its art outside). */
+  covers: "paper" | "board";
   /** A zine: a stapled booklet of at most 32 leaves with paper covers, every leaf live, stiffer paper that bends half as far; tapping a cover closes it. The same as `binding: "zine"`. */
   zine: boolean;
   /** The book's thickness in the reference book's units (3.374 is the reference). */
@@ -232,6 +238,7 @@ export const DEFAULT_DESIGN: Design = {
   page: 1,
   open: true,
   binding: "case",
+  covers: "paper",
   zine: false,
   thickness: 3.374,
   dark: false,
@@ -261,10 +268,10 @@ export function rgb(hex: string): [number, number, number] {
 }
 
 /** A design's binding (`Design.binding`). */
-export type Binding = "case" | "paperback" | "zine";
+export type Binding = "case" | "paperback" | "zine" | "spiral";
 
 /** The engine's code for a binding (`books3d_engine::Design::binding`). */
-const BINDINGS: Record<Binding, number> = { case: 0, paperback: 1, zine: 2 };
+const BINDINGS: Record<Binding, number> = { case: 0, paperback: 1, zine: 2, spiral: 3 };
 
 /** The page edges' finishes, in the engine's order. */
 const EDGES = ["plain", "gilt", "sprayed", "deckled"] as const;
@@ -280,7 +287,7 @@ export const isZine = (d: Partial<Design>): boolean => d.zine === true || d.bind
 
 /** Whether a design in `designArray`'s layout, starting at `offset`, starts open, is a zine, or draws extras (another binding's parts, or details): what parts of the engine it needs. */
 export function designFlag(designs: Float32Array, offset: number, flag: "open" | "zine" | "extras"): boolean {
-  if (flag === "extras") return [1].includes(designs[offset + 24] ?? 0) || (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) > 0;
+  if (flag === "extras") return [1, 3, 4].includes(designs[offset + 24] ?? 0) || (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) > 0;
   return (designs[offset + (flag === "open" ? 19 : 20)] ?? 0) > 0.5;
 }
 
@@ -301,7 +308,7 @@ export function designArray(d: Partial<Design>, rtl = false): Float32Array {
     isZine(full) ? 1 : 0,
     rtl ? 1 : 0,
     ...shapeOf(full.aspect),
-    isZine(full) ? BINDINGS.zine : (BINDINGS[full.binding] ?? 0),
+    isZine(full) ? BINDINGS.zine : (BINDINGS[full.binding] ?? 0) + (full.binding === "spiral" && full.covers === "board" ? 1 : 0),
     Math.max(0, EDGES.indexOf(full.edges)),
     ...rgb(full.edgeColor),
     full.ribbon ? packed(full.ribbon) + 1 : 0,

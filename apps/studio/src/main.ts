@@ -245,6 +245,9 @@ const shelfBooks: ShelfBook[] = (
     ["#4a6a3a", "#e8d8a0", 2.2, 90, "The Wind in the Willows", "Kenneth Grahame", { aspect: 1.35 }],
     ["#2f5a7a", "#f0d890", 1.9, 70, "Peter Pan", "J. M. Barrie", { aspect: 1 }],
     ["#5a4632", "#d8b878", 2.6, 120, "Leaves of Grass", "Walt Whitman", { aspect: 0.5 }],
+    // Spiral-bound: board covers and paper ones.
+    ["#3a3f44", "#e2d6b8", 1.4, 70, "The Sketch Book of Geoffrey Crayon", "Washington Irving", { binding: "spiral", covers: "board", aspect: 0.8 }],
+    ["#d9cfa6", "#2d3a4a", 1.0, 50, "A Journal of the Plague Year", "Daniel Defoe", { binding: "spiral" }],
     // Paperbacks: soft covers glued flush to the block.
     ["#c8462e", "#f4e6c8", 1.6, 110, "The Adventures of Sherlock Holmes", "Arthur Conan Doyle", { binding: "paperback" }],
     ["#e9e2d0", "#2a2a2a", 1.3, 90, "The Picture of Dorian Gray", "Oscar Wilde", { binding: "paperback" }],
@@ -866,7 +869,7 @@ if (!asShelf) {
   const openBlade = bookFolder.addBinding(design, "open", { label: "starts open" });
   explain(openBlade, "starts open", DESIGN.open ?? "", "open");
   onChange(openBlade, redesign);
-  const bindingBlade = bookFolder.addBinding(design, "binding", { options: { hardcover: "case", paperback: "paperback", zine: "zine" } });
+  const bindingBlade = bookFolder.addBinding(design, "binding", { options: { hardcover: "case", paperback: "paperback", spiral: "spiral", zine: "zine" } });
   explain(bindingBlade, "binding", DESIGN.binding ?? "", "binding");
   onChange(bindingBlade, () => {
     zineFit();
@@ -874,6 +877,18 @@ if (!asShelf) {
     refresh();
     showFeel();
   });
+  const covers = bookFolder.addBinding(design, "covers", { options: { paper: "paper", board: "board" } });
+  explain(covers, "covers", DESIGN.covers ?? "", "covers");
+  onChange(covers, () => {
+    redesign();
+    edited();
+  });
+  refreshers.push(() => (covers.hidden = design.binding !== "spiral"));
+  const foldRow = buttons(bookFolder, [
+    { label: "Fold back", title: "Fold the left-hand side round behind the book (or drag a left-hand page on to the left)", onClick: () => target.fold(true) },
+    { label: "Unfold", title: "Bring the left-hand side back", onClick: () => target.fold(false) },
+  ]);
+  refreshers.push(() => (foldRow.hidden = design.binding !== "spiral"));
   const leaves = bookFolder.addBinding(design, "leaves", { min: 4, max: 400, step: 1 });
   explain(leaves, "leaves", `${DESIGN.leaves} With the demo text, the pages set it.`, "leaves");
   onChange(leaves, () => {

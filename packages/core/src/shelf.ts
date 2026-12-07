@@ -51,6 +51,8 @@ export interface Shelf {
   close(): void;
   flip(dir: 1 | -1): boolean;
   goTo(page: number): boolean;
+  /** The book in hand, if spiral-bound: its left-hand side folded round behind it, or back (see `Book.fold`). */
+  fold(folded?: boolean): boolean;
   setParams(p: Partial<Params>): void;
   /** Read mode on or off. */
   setReadMode(on: boolean): void;
@@ -122,6 +124,7 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
     close: () => act(() => m.view.set_open(false)),
     flip: (dir) => act(() => m.view.flip(dir)),
     goTo: (p) => act(() => m.view.go_to(Math.max(0, Math.round(p)))),
+    fold: (folded = true) => act(() => m.view.fold(folded)),
     setParams(p) {
       params = { ...params, ...p };
       act(() => m.view.set_params(paramsArray(params)));
