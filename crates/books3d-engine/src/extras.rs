@@ -1,10 +1,10 @@
 //! What other bindings and a book's details add to its mesh, after the boards: a paperback's spine,
-//! a spiral's coil and boards, the ribbon bookmark and the headbands. It is in the `binding` part of the engine (`crate::parts`),
+//! a spiral's coil and boards, a dust jacket, the ribbon bookmark and the headbands. It is in the `binding` part of the engine (`crate::parts`),
 //! loaded only for a book that needs it, so a plain hardcover carries none of it.
 
 use crate::mesh::{at, quad, slab, spine_curve, vtx, Vertex};
 use crate::{Design, PAPERBACK, SPIRAL_BOARDS};
-use books3d_sim::{Blocks, Book, BLOCK_NODES, BOARD_GAP, NODES, PAGE_HEIGHT, PAGE_WIDTH};
+use books3d_sim::{Blocks, Book, BLOCK_NODES, BOARD_GAP, BOARD_OVERHANG, COVER_NODES, NODES, PAGE_HEIGHT, PAGE_WIDTH};
 use glam::{Vec2, Vec3};
 use std::f32::consts::PI;
 
@@ -30,7 +30,10 @@ pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
     if design.binding == SPIRAL_BOARDS {
         spiral_boards(book, out);
     }
-    let [.., ribbon_colour, bands, _] = design.details;
+    let [.., ribbon_colour, bands, round, jacketed] = design.details;
+    if jacketed > 0.0 && !book.paper_covers() {
+        jacket(book, round, out);
+    }
     if bands > 0.0 {
         headbands(book, bands, out);
     }
@@ -132,6 +135,71 @@ fn spiral_boards(book: &Book, out: &mut Vec<Vertex>) {
         let outer: Vec<Vec2> = profile.iter().map(|q| *q + nrm * THICK).collect();
         slab(out, &profile, &outer, PAGE_HEIGHT + 0.4, [1.0, kind, 2.0], [true, true], false);
     }
+}
+
+/// A dust jacket: printed paper this far off the case, shorter than the boards by `JACKET_SHORT` at
+/// head and foot (the cloth shows there), its flaps `FLAP` of a board's width folded round the
+/// fore-edges inside the boards. Its art face carries extra.w 1, so the shader takes the art for it
+/// and plain cloth for the case under it.
+const JACKET_LIFT: f32 = 0.025;
+const JACKET_SHORT: f32 = 0.07;
+const FLAP: f32 = 0.3;
+/// The board's reach across a page's width, and its square over a page's height (`BOARD_U` and
+/// `SQUARE_V` in book.wgsl), for mapping onto the atlas.
+const BOARD_U: f32 = 1.02326;
+const SQUARE_V: f32 = 0.015685;
+
+fn jacket(book: &Book, round: f32, out: &mut Vec<Vertex>) {
+    let hc = PAGE_HEIGHT + 2.0 * crate::BOARD_SQUARE - 2.0 * JACKET_SHORT;
+    let len = PAGE_WIDTH + BOARD_OVERHANG;
+    // The shader's atlas point from uv: across (front from its spine side, back from its own) at
+    // `0.85 + 0.65 · uv.x / BOARD_U` (or `0.7 −` it), and up from the board's square.
+    let ux = |share: f32| share * 0.5 / 0.65 * BOARD_U;
+    let uy = |y: f32| 1.0 + SQUARE_V - (1.0 + 2.0 * SQUARE_V) * (0.5 - y / hc);
+    let strip = |out: &mut Vec<Vertex>, pts: &[(Vec2, Vec2, f32)], kind: f32| {
+        for w in pts.windows(2) {
+            let v = |(p, n, u): (Vec2, Vec2, f32), y: f32| vtx(at(p, y), kind, Vec3::new(n.x, 0.0, n.y), 0.0, Vec2::new(u, uy(y)), [0.0, 0.0, 0.0, 1.0]);
+            quad(out, v(w[0], -0.5 * hc), v(w[1], -0.5 * hc), v(w[0], 0.5 * hc), v(w[1], 0.5 * hc));
+        }
+    };
+    for (side, kind) in [(0usize, 0.0), (1, 4.0)] {
+        let c = book.cover(side);
+        let normal = |k: usize| (c.outer[k] - c.inner[k]).normalize_or(Vec2::Y);
+        // The panel over the board's outside, from the spine joint to the fore-edge.
+        let mut along = 0.0;
+        let mut panel = Vec::with_capacity(COVER_NODES);
+        for k in 0..COVER_NODES {
+            if k > 0 {
+                along += (c.outer[k] - c.outer[k - 1]).length();
+            }
+            panel.push((c.outer[k] + normal(k) * JACKET_LIFT, normal(k), ux((along / len).min(1.0))));
+        }
+        strip(out, &panel, kind);
+        // The flap: round the fore-edge and back along the board's inside, facing the pages.
+        let last = COVER_NODES - 1;
+        let (n, t) = (normal(last), (c.inner[last] - c.inner[c.hinge_end]).normalize_or(Vec2::X));
+        let edge = 1.0;
+        let flap = [
+            (c.outer[last] + n * JACKET_LIFT + t * 0.012, t, ux(edge)),
+            (c.inner[last] - n * JACKET_LIFT + t * 0.012, t, ux(edge)),
+            (c.inner[last] - n * JACKET_LIFT - t * (FLAP * len), -n, ux(edge + 0.15 / 0.5)),
+        ];
+        strip(out, &flap, kind);
+    }
+    // The spine, round the case's.
+    let (l, r) = (book.cover(0), book.cover(1));
+    let back = spine_curve(l.outer[0], r.outer[0], crate::SPINE_BULGE + books3d_sim::BOARD + JACKET_LIFT, round);
+    let total: f32 = back.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+    let mut along = 0.0;
+    let mut spine = Vec::with_capacity(back.len());
+    for (k, p) in back.iter().enumerate() {
+        if k > 0 {
+            along += (*p - back[k - 1]).length();
+        }
+        let t = (back[(k + 1).min(back.len() - 1)] - back[k.saturating_sub(1)]).normalize_or(Vec2::Y);
+        spine.push((*p, Vec2::new(t.y, -t.x), along / total));
+    }
+    strip(out, &spine, 5.0);
 }
 
 /// The headbands: a two-tone bead of thread across the spine at the head and the foot, half out of
@@ -243,8 +311,33 @@ mod tests {
     use super::*;
     use books3d_sim::Params;
 
-    fn design(details: [f32; 7]) -> Design {
+    fn design(details: [f32; 8]) -> Design {
         Design { details, ..Design::default() }
+    }
+
+    #[test]
+    fn a_jacket_wraps_the_boards_and_spine_and_folds_its_flaps_inside() {
+        let book = Book::new(40, 1, 1.0, Params::default());
+        let mut out = Vec::new();
+        append(&book, &design([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0]), &mut out);
+        assert!(!out.is_empty() && out.iter().all(|v| v.a3[3] == 1.0));
+        // The cloth shows at head and foot: the jacket is shorter than the boards.
+        let top = out.iter().map(|v| v.a0[1]).fold(f32::MIN, f32::max);
+        assert!(top < 0.5 * PAGE_HEIGHT + crate::BOARD_SQUARE - 0.05);
+        // Front, spine and back: art kinds; the front's flap reaches back inside the board.
+        for kind in [0.0, 4.0, 5.0] {
+            assert!(out.iter().any(|v| v.a0[3] == kind));
+        }
+        // A paperback has no jacket.
+        let mut p = Book::new(40, 1, 1.0, Params::default());
+        p.set_binding(books3d_sim::Binding::Paperback);
+        let mut none = Vec::new();
+        jacket_only(&p, &mut none);
+        assert!(none.iter().all(|v| v.a3[3] != 1.0));
+    }
+
+    fn jacket_only(book: &Book, out: &mut Vec<Vertex>) {
+        append(book, &Design { binding: PAPERBACK, details: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0], ..Design::default() }, out);
     }
 
     #[test]
@@ -259,14 +352,14 @@ mod tests {
     fn the_ribbon_runs_from_the_head_and_hangs_out_of_the_foot_and_the_headbands_sit_at_both_ends() {
         let book = Book::new(40, 10, 1.0, Params::default());
         let mut out = Vec::new();
-        append(&book, &design([0.0, 0.0, 0.0, 0.0, 0x8a_1c2b as f32 + 1.0, 0.0, 1.0]), &mut out);
+        append(&book, &design([0.0, 0.0, 0.0, 0.0, 0x8a_1c2b as f32 + 1.0, 0.0, 1.0, 0.0]), &mut out);
         let ys: Vec<f32> = out.iter().map(|v| v.a0[1]).collect();
         let h = 0.5 * PAGE_HEIGHT;
         assert!(ys.iter().any(|y| *y > h) && ys.iter().any(|y| *y < -h - 3.0), "lowest {}", ys.iter().copied().fold(f32::MAX, f32::min));
         // Its colour, in the vertices, as sRGB.
         assert!((out.iter().map(|v| v.a3[0]).fold(0.0, f32::max) - 0x8a as f32 / 255.0).abs() < 1e-6);
         let mut bands = Vec::new();
-        append(&book, &design([0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0]), &mut bands);
+        append(&book, &design([0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0]), &mut bands);
         assert!(bands.iter().any(|v| v.a0[1] > h - 0.2) && bands.iter().any(|v| v.a0[1] < -h + 0.2));
         assert!(bands.iter().all(|v| v.a0[1].abs() > h - 2.0 * BAND));
     }

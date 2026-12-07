@@ -65,7 +65,7 @@ struct Book {
     ink: vec4<f32>,
     cover: vec4<f32>,
     endpaper: vec4<f32>,
-    // x: the page bounce's strength (0 for raw paper), y: show-through scale.
+    // x: the page bounce's strength (0 for raw paper), y: show-through scale, w: 1 under a dust jacket.
     look: vec4<f32>,
     // x: its cover art's slot in the cover store (layer × 4 + slot; −1: none yet), y: 1 when the book
     // has pages of its own (blank paper where no page texture is up, instead of the placeholder art),
@@ -916,7 +916,8 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
     var gloss = 0.0;
     var emboss = vec3<f32>(0.5);
     var c = vec4<f32>(0.0);
-    let art = max(b.content.x, b.content.w) >= 0.0 && (kind < 0.5 || (kind > 3.5 && kind < 5.5));
+    // Under a jacket (`look.w`), the case is plain cloth: the art is the jacket's (its vertices' extra.w).
+    let art = max(b.content.x, b.content.w) >= 0.0 && (kind < 0.5 || (kind > 3.5 && kind < 5.5)) && b.look.w <= in.extra.w;
     if (art) {
         c = cover_uv(b, clamp(a, vec2<f32>(0.0), vec2<f32>(1.5, 1.0)));
         let gx = vec2<f32>(dax.x / 1.5, dax.y) * c.w;

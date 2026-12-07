@@ -231,6 +231,13 @@ export interface Design {
   headbands: string | null;
   /** The spine's back: `"round"` (the default, a hardcover's rounded back) or `"flat"`. */
   spine: "round" | "flat";
+  /**
+   * A dust jacket over a hardcover: a printed paper wrapper, its flaps folded inside the boards. The
+   * cover's art goes on the jacket (its atlas gains the flaps, `CoverLayout.frontFlap` and `backFlap`,
+   * and narrower boards), and the case underneath is the design's cloth, showing at the head and foot
+   * and inside the boards past the flaps; on a shelf the jacket's spine shows.
+   */
+  jacket: boolean;
 }
 
 export const DEFAULT_DESIGN: Design = {
@@ -253,6 +260,7 @@ export const DEFAULT_DESIGN: Design = {
   ribbon: null,
   headbands: null,
   spine: "round",
+  jacket: false,
 };
 
 export function paramsArray(p: Partial<Params>): Float32Array {
@@ -287,7 +295,8 @@ export const isZine = (d: Partial<Design>): boolean => d.zine === true || d.bind
 
 /** Whether a design in `designArray`'s layout, starting at `offset`, starts open, is a zine, or draws extras (another binding's parts, or details): what parts of the engine it needs. */
 export function designFlag(designs: Float32Array, offset: number, flag: "open" | "zine" | "extras"): boolean {
-  if (flag === "extras") return [1, 3, 4].includes(designs[offset + 24] ?? 0) || (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) > 0;
+  if (flag === "extras")
+    return [1, 3, 4].includes(designs[offset + 24] ?? 0) || (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) + (designs[offset + 32] ?? 0) > 0;
   return (designs[offset + (flag === "open" ? 19 : 20)] ?? 0) > 0.5;
 }
 
@@ -314,5 +323,6 @@ export function designArray(d: Partial<Design>, rtl = false): Float32Array {
     full.ribbon ? packed(full.ribbon) + 1 : 0,
     full.headbands ? packed(full.headbands) + 1 : 0,
     full.spine === "flat" ? 0 : 1,
+    full.jacket ? 1 : 0,
   ]);
 }

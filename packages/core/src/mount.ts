@@ -15,11 +15,12 @@ export interface Look extends CoverLook {
 }
 
 /** A design's colours. */
-export const lookOf = (d: { ink: string; cover: string; accent: string; aspect?: number }): Look => ({
+export const lookOf = (d: { ink: string; cover: string; accent: string; aspect?: number; jacket?: boolean }): Look => ({
   ink: d.ink,
   cover: d.cover,
   accent: d.accent,
   aspect: d.aspect,
+  jacket: d.jacket,
 });
 
 // `BookView.pointer` kinds.

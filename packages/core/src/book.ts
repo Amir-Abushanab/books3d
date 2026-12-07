@@ -148,7 +148,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
         // A page of another shape: its pages are laid out again.
         if (next.aspect !== content.aspect) content = { ...content, aspect: next.aspect };
         // New colours, thickness or shape: the pages' ink, and the cover drawn again (its spine's width changes with the thickness, its boards' with the shape).
-        if ((["ink", "cover", "accent", "thickness", "aspect"] as const).some((k) => next[k] !== was[k])) m.setContent(0, content, lookOf(next));
+        if ((["ink", "cover", "accent", "thickness", "aspect", "jacket"] as const).some((k) => next[k] !== was[k])) m.setContent(0, content, lookOf(next));
       };
       // A zine and another binding's parts wait for their part of the engine; a closed book starts loading its hand.
       if (!next.open) void m.need("spin").then(m.wake, () => {});

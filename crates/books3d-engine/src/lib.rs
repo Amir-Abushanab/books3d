@@ -59,14 +59,14 @@ pub struct Design {
     /// or `SPIRAL_BOARDS` (wire through its leaves); a zine is `zine`.
     pub binding: u8,
     /// The details, as `DETAILS` lays them out.
-    pub details: [f32; 7],
+    pub details: [f32; 8],
 }
 
 /// `Design::details`: the page edges' finish (0 plain, 1 gilt, 2 sprayed, 3 deckled) and their colour
 /// (sRGB, 0…1), the ribbon's colour and the headbands' (each packed as `0xrrggbb + 1`, 0 for none),
-/// and the spine's rounding (1 rounded, 0 flat). The edges go to the shader; the rest is the
-/// `binding` part's.
-pub const DETAILS: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+/// the spine's rounding (1 rounded, 0 flat), and a dust jacket (1). The edges and the jacket go to
+/// the shader; the rest is the `binding` part's.
+pub const DETAILS: [f32; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
 
 /// `Design::binding`'s values.
 pub const CASE: u8 = 0;
@@ -80,7 +80,7 @@ impl Design {
     /// 1), then the cover, paper, ink, endpaper and accent colours (sRGB, 0…1), then open, zine and
     /// rtl (0 or 1), then the page's stretch and the book's scale (see `with_aspect`), the binding and
     /// the details (`DETAILS`). `@books3d/core` writes the same.
-    pub const FIELDS: usize = 32;
+    pub const FIELDS: usize = 33;
 
     /// Reads that layout; missing or non-finite values keep the defaults.
     pub fn from_slice(v: &[f32]) -> Self {
@@ -112,7 +112,7 @@ impl Design {
 
     /// Whether it draws anything from the `extras` part (another binding's parts, or details).
     pub fn extras(&self) -> bool {
-        self.binding != CASE || self.details[4] + self.details[5] > 0.0
+        self.binding != CASE || self.details[4] + self.details[5] + self.details[7] > 0.0
     }
 
     /// The design for a page `aspect` wide over its height: its height in the physics' frame, and the
@@ -1544,7 +1544,8 @@ impl Stage {
                 cover: rgb(s.design.cover, d[2]),
                 endpaper: rgb(s.design.endpaper, d[3]),
                 // A zine's pages take their colour raw.
-                look: [1.0, 1.0, if s.design.zine { 1.0 } else { 0.0 }, 0.0],
+                // w: a jacket over the case (its art is the jacket's; the case is plain cloth).
+                look: [1.0, 1.0, if s.design.zine { 1.0 } else { 0.0 }, d[7]],
                 content: [s.cover[0] as f32, if s.content { 1.0 } else { 0.0 }, if s.design.rtl { 1.0 } else { 0.0 }, s.cover[1] as f32],
                 mat: bytemuck::cast(s.material),
             })

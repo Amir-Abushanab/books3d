@@ -13,6 +13,12 @@ type G = CanvasRenderingContext2D;
 const SERIF = `"Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, ui-serif, serif`;
 
 /** A CSS hex colour mixed toward another by `t`. */
+/** A CSS hex colour's brightness, 0…1. */
+function luma(hex: string): number {
+  const n = Number.parseInt(hex.slice(1), 16);
+  return (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+}
+
 function mix(a: string, b: string, t: number): string {
   const p = (h: string) => {
     const n = Number.parseInt(h.replace("#", ""), 16);
@@ -1212,6 +1218,33 @@ function onBoards(g: G, c: Ctx, front: (c: Ctx) => void, back: (c: Ctx) => void)
   onBoard(g, L, "back", (w) => back({ ...c, B: at(w) }));
 }
 
+/**
+ * A jacket's flaps (when the layout has them): the front's with the title and a blurb set as lines,
+ * the back's with the author and the series' lozenge, printed in a colour that reads on the ground.
+ */
+function flaps(c: Ctx): void {
+  const { d, L, H } = c;
+  if (!L.frontFlap || !L.backFlap) return;
+  const ink = mix(c.ground, luma(c.ground) > 0.5 ? "#1a1a1a" : "#f4ecd8", 0.85);
+  const block = (g: G, r: CoverRect, top: number, lines: number) => {
+    for (let k = 0; k < lines; k++) g.fillRect(r.x + r.width * 0.14, H * (top + k * 0.028), r.width * (k % 5 === 4 ? 0.45 : 0.72), H * 0.008);
+  };
+  d.print(ink, (g) => {
+    const f = L.frontFlap as CoverRect;
+    text(g, c.title, f.x + f.width / 2, H * 0.1, H * 0.022, { style: "600", track: 0.1, max: f.width * 0.8 });
+    block(g, f, 0.16, 18);
+    const b = L.backFlap as CoverRect;
+    text(g, c.author, b.x + b.width / 2, H * 0.1, H * 0.022, { style: "italic 400", max: b.width * 0.8 });
+    block(g, b, 0.16, 10);
+  });
+  d.blind((g) => {
+    const b = L.backFlap as CoverRect;
+    g.lineWidth = H * 0.003;
+    lozenge(g, b.x + b.width / 2, H * 0.86, H * 0.04, H * 0.05);
+    g.stroke();
+  }, 0.4);
+}
+
 /** Book Studio's cover for a classic (by its title), number `no` in the series. */
 export function coverFor(title: string, author: string, no: number, look: CoverLook = {}): Cover {
   const design = designs[title] ?? plain;
@@ -1229,6 +1262,7 @@ export function coverFor(title: string, author: string, no: number, look: CoverL
       };
       onBoards(g, c, front, design.back ?? seriesBack);
       spine(c, design.spine);
+      flaps(c);
       if (look.varnish && pass === "gloss") {
         g.fillStyle = "#fff";
         g.fillRect(0, 0, L.width, L.height);

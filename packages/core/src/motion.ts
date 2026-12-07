@@ -20,7 +20,7 @@ import {
   canvas,
   metalSwatch,
   mirrorParts,
-  PARTS,
+  partsOf,
   placeParts,
   sourcesOf,
   type Cover,
@@ -650,15 +650,16 @@ export class Animator {
     const art = d.cover?.art;
     if (!art || this.dead) return null;
     const L = d.layout;
-    const runs: (Run & { part: (typeof PARTS)[number] })[] = [];
+    const runs: (Run & { part: ReturnType<typeof partsOf>[number] })[] = [];
     for (const placed of sourcesOf(art)) {
       const clip = this.clips.get(placed.source);
       if (!clip?.moving) continue;
       // Each part's place for the source (the boards at their own proportions, for a book of another shape).
       const fits = placeParts(L, placed, clip.width, clip.height);
       // Every part the region holds moves (each mirrored where it is, for a right-to-left book).
-      const parts = placed.region === null ? PARTS : placed.region === "case" ? (["back", "spine", "front"] as const) : [placed.region];
-      parts.forEach((part, k) => runs.push({ part, dest: L[part], frame: (fits[k] ?? fits[0]).frame, clip, swatch: part === "swatch" }));
+      const all = partsOf(L);
+      const parts = placed.region === null ? all : placed.region === "case" ? all.filter((p) => p !== "swatch") : [placed.region];
+      parts.forEach((part, k) => runs.push({ part, dest: L[part] ?? L.front, frame: (fits[k] ?? fits[0]).frame, clip, swatch: part === "swatch" }));
     }
     if (!runs.length) return null;
     // `draw`'s art, painted alone (it goes over the moving runs each frame).

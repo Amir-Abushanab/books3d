@@ -27,8 +27,8 @@ describe("model", () => {
     expect(rgb("#000000")).toEqual([0, 0, 0]);
     expect(rgb("#808080")[0]).toBeCloseTo(128 / 255, 5);
   });
-  it("writes a design in the engine's 32 fields", () => {
-    expect(designArray({})).toHaveLength(32);
+  it("writes a design in the engine's 33 fields", () => {
+    expect(designArray({})).toHaveLength(33);
     expect(designArray({ zine: true })[20]).toBe(1);
     expect(designArray({}, true)[21]).toBe(1);
     expect(designArray({})[21]).toBe(0);
@@ -50,7 +50,9 @@ describe("model", () => {
     expect(designFlag(designArray({ binding: "spiral" }), 0, "extras")).toBe(true);
   });
   it("writes the details: the edges' finish and colour, the ribbon and headbands packed, the spine's rounding", () => {
-    expect(Array.from(designArray({}).subarray(25))).toEqual([0, ...rgb("#c9a24a").map(Math.fround), 0, 0, 1]);
+    expect(Array.from(designArray({}).subarray(25))).toEqual([0, ...rgb("#c9a24a").map(Math.fround), 0, 0, 1, 0]);
+    expect(designArray({ jacket: true })[32]).toBe(1);
+    expect(designFlag(designArray({ jacket: true }), 0, "extras")).toBe(true);
     const d = designArray({ edges: "deckled", ribbon: "#8a1c2b", headbands: "#000000", spine: "flat" });
     expect(d[25]).toBe(3);
     expect(d[29]).toBe(0x8a1c2b + 1);

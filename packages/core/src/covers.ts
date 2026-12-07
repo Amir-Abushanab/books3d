@@ -153,7 +153,9 @@ export type CoverPart = CoverSource | CoverPlacement;
  * An image of the whole atlas, or of its parts, each over its region: `case` is the back board, the
  * spine and the front board as one (the swatch left as it is), drawn before the parts.
  */
-export type CoverImage = CoverPart | { front?: CoverPart; spine?: CoverPart; back?: CoverPart; swatch?: CoverPart; case?: CoverPart };
+export type CoverImage =
+  | CoverPart
+  | { front?: CoverPart; spine?: CoverPart; back?: CoverPart; swatch?: CoverPart; case?: CoverPart; frontFlap?: CoverPart; backFlap?: CoverPart };
 /** What is being drawn: the art (colour), or where the foil, the gloss and the emboss go. */
 export type CoverPass = "art" | "foil" | "gloss" | "emboss";
 
@@ -172,6 +174,14 @@ export interface CoverLayout {
   back: CoverRect;
   spine: CoverRect;
   front: CoverRect;
+  /**
+   * A jacketed book's flaps (`Design.jacket`), folded inside its boards: the back's at the atlas's
+   * left beside the swatch, the front's at its right. With a jacket the boards' regions are narrower
+   * (half the atlas's height each, the flaps 0.15), and its art is the jacket's: the case under it is
+   * its design's cloth.
+   */
+  backFlap?: CoverRect;
+  frontFlap?: CoverRect;
   /** The spine's width over its height: to draw in its own proportions, scale x by `spine.width / (spineAspect * height)` within `spine`. */
   spineAspect: number;
   /**
@@ -221,6 +231,8 @@ export interface CoverLook {
   cover: string;
   accent: string;
   aspect?: number;
+  /** A dust jacket over the case (`Design.jacket`): the atlas gains its flaps. */
+  jacket?: boolean;
 }
 
 /** A board's region's width over the atlas's height. */
@@ -232,12 +244,21 @@ function boardAspect(aspect = DEFAULT_ASPECT): number {
 }
 
 /** How much a board's region squeezes it across (1: drawn as it is). */
-const squeeze = (L: CoverLayout) => (Math.abs(L.boardAspect - BOARD_REGION) < 1e-9 ? 1 : BOARD_REGION / L.boardAspect);
+const squeeze = (L: CoverLayout) => {
+  const region = L.front.width / L.height;
+  return Math.abs(L.boardAspect - region) < 1e-9 ? 1 : region / L.boardAspect;
+};
 
 /** The atlas's regions, in units of its height. */
 const REGIONS = { swatch: [0, 0.05], back: [0.05, 0.7], spine: [0.7, 0.85], front: [0.85, 1.5] } as const;
-export const PARTS = ["swatch", "back", "spine", "front"] as const;
-type Part = (typeof PARTS)[number];
+/** A jacketed book's: the flaps beside the swatch and at the right, the boards narrower. */
+const JACKET = { swatch: [0, 0.05], backFlap: [0.05, 0.2], back: [0.2, 0.7], spine: [0.7, 0.85], front: [0.85, 1.35], frontFlap: [1.35, 1.5] } as const;
+const PARTS = ["swatch", "back", "spine", "front"] as const;
+/** The parts a layout has, left to right (a jacket's flaps too). */
+export const partsOf = (L: CoverLayout): Part[] => (L.frontFlap ? ["swatch", "backFlap", "back", "spine", "front", "frontFlap"] : [...PARTS]);
+type Part = (typeof PARTS)[number] | "backFlap" | "frontFlap";
+/** A board's flap's width over the board's. */
+const FLAP = 0.3;
 
 /** Where an image's source goes: the whole atlas (null), the case, or a part. */
 export type Region = Part | "case" | null;
@@ -258,16 +279,20 @@ const placed = (region: Region, p: CoverPart): Placed =>
 
 /** An image's sources in the order they are drawn: one over the whole atlas, or the case's and each part's. */
 export function sourcesOf(img: CoverImage): Placed[] {
-  if (typeof img === "string" || !("front" in img || "spine" in img || "back" in img || "swatch" in img || "case" in img))
+  if (typeof img === "string" || !(["front", "spine", "back", "swatch", "case", "frontFlap", "backFlap"] as const).some((k) => k in img))
     return [placed(null, img as CoverPart)];
   const parts = img as Partial<Record<Part | "case", CoverPart>>;
-  return (["case", ...PARTS] as const).flatMap((r) => (parts[r] ? [placed(r, parts[r])] : []));
+  return (["case", ...PARTS, "backFlap", "frontFlap"] as const).flatMap((r) => (parts[r] ? [placed(r, parts[r])] : []));
 }
 
 /** A region's rectangle in the layout. */
 export function regionOf(L: CoverLayout, region: Region): CoverRect {
-  if (region === "case") return { x: L.back.x, y: 0, width: L.front.x + L.front.width - L.back.x, height: L.height };
-  return region ? L[region] : { x: 0, y: 0, width: L.width, height: L.height };
+  if (region === "case") {
+    // A jacket's case is the whole jacket, flaps and all.
+    const [a, b] = [L.backFlap ?? L.back, L.frontFlap ?? L.front];
+    return { x: a.x, y: 0, width: b.x + b.width - a.x, height: L.height };
+  }
+  return region ? (L[region] ?? L.front) : { x: 0, y: 0, width: L.width, height: L.height };
 }
 
 /**
@@ -278,17 +303,15 @@ export function regionOf(L: CoverLayout, region: Region): CoverRect {
 export function placeParts(L: CoverLayout, p: Placed, w: number, h: number): { dest: CoverRect; frame: CoverRect }[] {
   const r = regionOf(L, p.region);
   const s = squeeze(L);
-  const board = p.region === "front" || p.region === "back";
-  if (s === 1 || p.fit === "fill" || !(board || p.region === "case")) return [{ dest: r, frame: fitIn(r, w, h, p) }];
-  // The region laid out at the boards' own widths, the source fitted to that, and each part mapped back.
+  const board = p.region === "front" || p.region === "back" || p.region === "frontFlap" || p.region === "backFlap";
+  if ((s === 1 && !L.frontFlap) || p.fit === "fill" || !(board || p.region === "case")) return [{ dest: r, frame: fitIn(r, w, h, p) }];
+  // The region laid out at the boards' (and flaps') own widths, the source fitted to that, and each
+  // part mapped back.
   const bw = L.boardAspect * L.height;
+  const own = (part: Part): [CoverRect, number] => [L[part] as CoverRect, part === "spine" ? L.spine.width : part.endsWith("Flap") ? FLAP * bw : bw];
   const parts: [CoverRect, number][] = board
-    ? [[L[p.region as "front"], bw]]
-    : [
-        [L.back, bw],
-        [L.spine, L.spine.width],
-        [L.front, bw],
-      ];
+    ? [own(p.region as Part)]
+    : (L.frontFlap ? (["backFlap", "back", "spine", "front", "frontFlap"] as const) : (["back", "spine", "front"] as const)).map(own);
   const real = parts.reduce((a, [, len]) => a + len, 0);
   const frame = fitIn({ x: 0, y: r.y, width: real, height: r.height }, w, h, p);
   let at = 0;
@@ -319,6 +342,21 @@ function sizeOf(s: CanvasImageSource): [number, number] {
 export function coverLayout(height: number, spineAspect: number, look: CoverLook): CoverLayout {
   const board = boardAspect(look.aspect);
   const rect = ([a, b]: readonly [number, number]): CoverRect => ({ x: a * height, y: 0, width: (b - a) * height, height });
+  if (look.jacket)
+    return {
+      width: 1.5 * height,
+      height,
+      swatch: rect(JACKET.swatch),
+      backFlap: rect(JACKET.backFlap),
+      back: rect(JACKET.back),
+      spine: rect(JACKET.spine),
+      front: rect(JACKET.front),
+      frontFlap: rect(JACKET.frontFlap),
+      spineAspect: spineAspect / shapeOf(look.aspect)[0],
+      boardAspect: board,
+      cover: look.cover,
+      accent: look.accent,
+    };
   return {
     width: 1.5 * height,
     height,
@@ -647,8 +685,8 @@ export function mirrorParts(g: CanvasRenderingContext2D, layout: CoverLayout, k:
   g.setTransform(1, 0, 0, 1, 0, 0);
   const copy = canvas(g.canvas.width, g.canvas.height);
   copy.drawImage(g.canvas, 0, 0);
-  for (const part of PARTS) {
-    const r = layout[part];
+  for (const part of partsOf(layout)) {
+    const r = layout[part] as CoverRect;
     const [x, w, h] = [r.x * k, r.width * k, r.height * k];
     g.setTransform(-1, 0, 0, 1, 2 * x + w, 0);
     g.drawImage(copy.canvas, x, 0, w, h, x, 0, w, h);
@@ -1011,7 +1049,7 @@ export class CoverStore {
     }
     const slot = this.slotOf(i);
     const sw = 0.375 * H;
-    const place = this.slotPlace(i);
+    const place = this.slotPlace();
     const r = this.regions(p, sw, H, place);
     this.writeArt(slot >> 2, (slot & 3) * sw, sw, H, r);
     this.caught = anim?.capture({ ...drawn, art: r.art, layer: slot >> 2, x: (slot & 3) * sw, place }) ?? null;
@@ -1024,7 +1062,7 @@ export class CoverStore {
     let theirs = other ? (this.pending.get(j) ?? null) : null;
     if (!theirs && other?.slotDone) {
       await this.paintBook(j, p);
-      theirs = this.regions(p, sw, H, this.slotPlace(j)).masks;
+      theirs = this.regions(p, sw, H, this.slotPlace()).masks;
     }
     this.writeMasks(slot >> 2, (slot & 3) * sw, sw, H, r.masks, theirs);
     this.pending.delete(j);
@@ -1057,12 +1095,14 @@ export class CoverStore {
     return this.motion;
   }
 
-  /** How book `i`'s slot is drawn from its painted canvases at scale `k`: the spine as it is, the front board, the back board and the swatch at a third. */
-  private slotPlace(i: number): Place {
+  /** How a book's slot is drawn from its painted canvases at scale `k`: the spine as it is, the front board, the back board and the swatch at a third (a jacket's flaps with their boards). */
+  private slotPlace(): Place {
     const H = this.H;
     const W = 1.5 * H;
     const third = H / 3;
-    const layout = coverLayout(H, this.host.view.spine_aspect(i), this.books[i].look);
+    // The atlas's regions as the shader takes them (a jacket's flaps go with their boards).
+    const rect = ([a, b]: readonly [number, number]): CoverRect => ({ x: a * H, y: 0, width: (b - a) * H, height: H });
+    const layout = { swatch: rect(REGIONS.swatch), back: rect(REGIONS.back), spine: rect(REGIONS.spine), front: rect(REGIONS.front) };
     return (g, src, k) => {
       const s = src.width / W;
       const from = (r: CoverRect): [number, number, number, number] => [r.x * s, r.y * s, r.width * s, r.height * s];

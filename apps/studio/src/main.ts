@@ -245,6 +245,8 @@ const shelfBooks: ShelfBook[] = (
     ["#4a6a3a", "#e8d8a0", 2.2, 90, "The Wind in the Willows", "Kenneth Grahame", { aspect: 1.35 }],
     ["#2f5a7a", "#f0d890", 1.9, 70, "Peter Pan", "J. M. Barrie", { aspect: 1 }],
     ["#5a4632", "#d8b878", 2.6, 120, "Leaves of Grass", "Walt Whitman", { aspect: 0.5 }],
+    // Dust-jacketed hardbacks.
+    ["#2f3d2c", "#e8d9a8", 2.4, 90, "The Great Gatsby", "F. Scott Fitzgerald", { jacket: true, headbands: "#e8d9a8" }],
     // Spiral-bound: board covers and paper ones.
     ["#3a3f44", "#e2d6b8", 1.4, 70, "The Sketch Book of Geoffrey Crayon", "Washington Irving", { binding: "spiral", covers: "board", aspect: 0.8 }],
     ["#d9cfa6", "#2d3a4a", 1.0, 50, "A Journal of the Plague Year", "Daniel Defoe", { binding: "spiral" }],
@@ -255,7 +257,7 @@ const shelfBooks: ShelfBook[] = (
     ["#3d5a7a", "#e8d9a8", 3.0, 130, "The Odyssey", "Homer", { edges: "gilt", ribbon: "#b8483a", headbands: "#3d5a7a" }],
     ["#d8d2c4", "#8e1a20", 2.3, 90, "Dracula", "Bram Stoker"],
     ["#5a2f4f", "#e6c98a", 2.7, 110, "Little Women", "Louisa May Alcott"],
-    ["#24403f", "#d6b36a", 3.2, 140, "Bleak House", "Charles Dickens"],
+    ["#24403f", "#d6b36a", 3.2, 140, "Bleak House", "Charles Dickens", { jacket: true }],
     ["#7a6a3a", "#1d1c1a", 1.92, 84, "The Time Machine", "H. G. Wells"],
     ["#b8573a", "#f4e4c0", 3.5, 160, "Don Quixote", "Miguel de Cervantes", { edges: "deckled", headbands: "#f4e4c0" }],
     ["#5d6b4a", "#efe0b0", 2.6, 104, "Emma", "Jane Austen"],
@@ -936,6 +938,13 @@ if (!asShelf) {
   const bandColor = details.addBinding(detailUi, "headbandColor", { label: "headband colour" });
   explain(bandColor, "headband colour", "The headbands' thread, wound with a pale one.", "headbandColor");
   for (const b of [ribbonOn, ribbonColor, bandsOn, bandColor]) onChange(b, writeDetails);
+  const jacketBlade = details.addBinding(design, "jacket", { label: "dust jacket" });
+  explain(jacketBlade, "dust jacket", DESIGN.jacket ?? "", "jacket");
+  onChange(jacketBlade, () => {
+    redesign();
+    edited();
+  });
+  refreshers.push(() => (jacketBlade.hidden = design.binding !== "case"));
   const spineBlade = details.addBinding(design, "spine", { options: { round: "round", flat: "flat" } });
   explain(spineBlade, "spine", DESIGN.spine ?? "", "spine");
   onChange(spineBlade, () => {
@@ -1065,12 +1074,14 @@ const code = (): string => {
     "leaves",
     "open",
     "binding",
+    "covers",
     "aspect",
     "edges",
     "edgeColor",
     "ribbon",
     "headbands",
     "spine",
+    "jacket",
     "thickness",
     "dark",
     "cover",

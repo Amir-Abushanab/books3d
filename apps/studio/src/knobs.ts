@@ -315,6 +315,8 @@ export const DESIGN: { [K in keyof Design]?: string } = {
   ribbon:
     "A ribbon bookmark: from the head of the spine down the gutter of the page the book is open at, its tail hanging out of the foot and swinging as the book leans.",
   headbands: "Headbands: a bead of thread in two colours at the head and foot of the spine, seen at the top and bottom of the gutter and the spine.",
+  jacket:
+    "A dust jacket: printed paper over the case, its flaps folded inside the boards. The cover's art goes on it; the cloth underneath shows at the head and foot and inside the boards.",
   spine: "Round: a hardcover's rounded back, bulging with the book's thickness. Flat: a square back.",
   aspect:
     "The page's width over its height: 0.66 is a novel's, 1 square, above 1 landscape. The page keeps its area, so on the shelf a wide book stands shorter; the text and the cover are laid out again.",
