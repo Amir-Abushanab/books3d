@@ -97,8 +97,14 @@ function materialArray(m: Partial<CoverMaterial> = {}, masks = 0): Float32Array 
   ]);
 }
 
-/** An image: anything the 2D canvas draws, or a URL (same-origin, or served with CORS). */
-export type CoverSource = CanvasImageSource | string;
+/**
+ * An image: anything the 2D canvas draws, a `Blob` or `File` (a photo, a video or an animated image),
+ * or a URL (same-origin, or served with CORS; fetched once). A video (a `<video>`, or a URL or Blob of
+ * a video type) and an animated image (GIF, animated WebP, APNG or animated AVIF, as a URL or Blob)
+ * play as a cover's `art` (see `Cover.animate`); anywhere else they show their first frame (a
+ * `<video>` given: the frame it shows).
+ */
+export type CoverSource = CanvasImageSource | Blob | string;
 /** An image of the whole atlas, or of its parts, each stretched over its region. */
 export type CoverImage = CoverSource | { front?: CoverSource; spine?: CoverSource; back?: CoverSource; swatch?: CoverSource };
 /** What is being drawn: the art (colour), or where the foil, the gloss and the emboss go. */
@@ -141,6 +147,13 @@ export interface Cover {
   emboss?: CoverImage;
   draw?: (g: CanvasRenderingContext2D, pass: CoverPass, layout: CoverLayout) => void;
   material?: Partial<CoverMaterial>;
+  /**
+   * Whether video and animated images in `art` play (default `true`). They play while the book is on
+   * screen and shut, the book in hand at up to 30 frames a second and a shelf's other books slower,
+   * never while the page is hidden; with reduced motion, or `false`, they show their first frame. A
+   * `<video>` given is played and paused by you: its frames are shown as they come.
+   */
+  animate?: boolean;
 }
 
 /** A book's design colours its default cover is drawn in. */
@@ -168,22 +181,114 @@ export function coverLayout(height: number, spineAspect: number, look: CoverLook
   };
 }
 
+function decoded(url: string): Promise<HTMLImageElement> {
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.src = url;
+  return img.decode().then(() => img);
+}
+
 /** Fetches and decodes a URL as an image, once. */
 const loaded = new Map<string, Promise<HTMLImageElement>>();
 function image(url: string): Promise<HTMLImageElement> {
   let p = loaded.get(url);
   if (!p) {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.src = url;
-    p = img.decode().then(() => img);
+    p = decoded(url);
     loaded.set(url, p);
   }
   return p;
 }
 
+/** A Blob decoded as an image, once (an animated image: its first frame). */
+const blobs = new WeakMap<Blob, Promise<HTMLImageElement>>();
+function blobImage(b: Blob): Promise<HTMLImageElement> {
+  let p = blobs.get(b);
+  if (!p) {
+    const url = URL.createObjectURL(b);
+    p = decoded(url).finally(() => URL.revokeObjectURL(url));
+    blobs.set(b, p);
+  }
+  return p;
+}
+
+/** What a source is: a video, an image that may be animated, or a still image (null). */
+type MotionKind = "video" | "image" | null;
+
+const VIDEO = /\.(mp4|m4v|mov|webm|ogv)$/i;
+const ANIMATED = /\.(gif|apng|webp|avif)$/i;
+const ANIMATED_TYPE = /^image\/(gif|apng|webp|avif)$/i;
+
+/** A URL's kind: by its type (a `data:` URL) or its path's extension. */
+function urlKind(url: string): MotionKind {
+  const data = /^data:([^;,]*)/i.exec(url);
+  if (data) return data[1].startsWith("video/") ? "video" : ANIMATED_TYPE.test(data[1]) ? "image" : null;
+  const path = url.split(/[?#]/)[0];
+  return VIDEO.test(path) ? "video" : ANIMATED.test(path) ? "image" : null;
+}
+
+const ascii = (b: Uint8Array, at: number, n: number) => String.fromCharCode(...b.subarray(at, at + n));
+
+/**
+ * A file's kind from its first bytes: a video (MP4, QuickTime or WebM), an image that may be animated
+ * (any GIF; a PNG with an animation chunk, an animated WebP or an AVIF image sequence), or neither.
+ */
+export function sniff(b: Uint8Array): MotionKind {
+  const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (ascii(b, 0, 4) === "GIF8") return "image";
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return "video";
+  if (ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 4) === "WEBP") return ascii(b, 12, 4) === "VP8X" && b[20] & 2 ? "image" : null;
+  if (b[0] === 0x89 && ascii(b, 1, 3) === "PNG") {
+    for (let at = 8; at + 8 <= b.length; at += 12 + view.getUint32(at)) {
+      const type = ascii(b, at + 4, 4);
+      if (type === "acTL") return "image";
+      if (type === "IDAT") break;
+    }
+    return null;
+  }
+  if (b.length >= 12 && ascii(b, 4, 4) === "ftyp") {
+    const end = Math.min(b.length, view.getUint32(0));
+    const brands: string[] = [];
+    for (let at = 8; at + 4 <= end; at += 4) if (at !== 12) brands.push(ascii(b, at, 4));
+    if (brands.includes("avis")) return "image";
+    return brands.some((x) => /^(avif|heic|heix|mif1|msf1)$/.test(x)) ? null : "video";
+  }
+  return null;
+}
+
+const kinds = new WeakMap<object, Promise<MotionKind>>();
+/** A source's kind (a Blob's from its type, else from its first bytes; a URL's from its extension). */
+function kindOf(s: CoverSource): Promise<MotionKind> {
+  if (typeof s === "string") return Promise.resolve(urlKind(s));
+  if (typeof HTMLVideoElement !== "undefined" && s instanceof HTMLVideoElement) return Promise.resolve("video");
+  if (!(s instanceof Blob)) return Promise.resolve(null);
+  let k = kinds.get(s);
+  if (!k) {
+    const type = s.type.toLowerCase();
+    k = type.startsWith("video/")
+      ? Promise.resolve("video")
+      : /^image\/(gif|apng)$/.test(type)
+        ? Promise.resolve("image")
+        : // A PNG's animation chunk comes before its image data, after any colour profile.
+          s
+            .slice(0, 1 << 18)
+            .arrayBuffer()
+            .then(
+              (a) => sniff(new Uint8Array(a)),
+              () => null,
+            );
+    kinds.set(s, k);
+  }
+  return k;
+}
+
+/** The video and animated-image side, loaded the first time a cover has one (a chunk of its own). */
+let motionModule: Promise<typeof import("./motion.ts")> | null = null;
+const motion = () => (motionModule ??= import("./motion.ts"));
+
+/** A source as the canvas draws it: a video's first frame, an animated image's first frame. */
 async function source(s: CoverSource): Promise<CanvasImageSource> {
-  if (typeof s === "string") return image(s);
+  if (typeof s === "string") return (await kindOf(s)) === "video" ? (await motion()).videoStill(s) : image(s);
+  if (s instanceof Blob) return (await kindOf(s)) === "video" ? (await motion()).videoStill(s) : blobImage(s);
   if (s instanceof HTMLImageElement && !s.complete) await s.decode();
   return s;
 }
