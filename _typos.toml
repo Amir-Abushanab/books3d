@@ -1,13 +1,14 @@
 # typos (https://github.com/crate-ci/typos): spelling for the whole repository (scripts/check-rust.sh).
 [files]
 # Book Studio's famous books: third-party text, data and fonts, kept verbatim (the Quran's, the
-# Analects').
+# Analects'), and Byrne's Euclid as transcribed, with its 1847 spellings, long s and point names.
 extend-exclude = [
     "Cargo.lock",
     "pnpm-lock.yaml",
     "**/LICENSE",
     "apps/studio/public/quran/**",
     "apps/studio/public/analects/**",
+    "apps/studio/src/byrne/book1.ts",
 ]
 
 [default.extend-words]
