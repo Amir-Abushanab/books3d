@@ -1473,6 +1473,12 @@ impl Stage {
         let far = p.far + SHADOW_BACK;
         let light_proj = glam::camera::rh::proj::directx::orthographic(-p.half, p.half, -p.half, p.half, p.near, far);
         let range = far - p.near;
+        // A top-bound book in hand is lit as the side-bound one it is drawn turned from (its paper
+        // takes the same light, not the glare of a light it now faces), its shadow left where the
+        // room's light casts it.
+        let slot = &self.slots[self.active];
+        let lit = if slot.turned && (self.row.is_none() || self.is_open()) { glam::Mat3::from_mat4(slot.view_rot) } else { glam::Mat3::IDENTITY };
+        let (key_dir, sun_dir) = (lit * key_dir, lit * sun_dir);
         let spot_dir = (self.spot_pos - self.spot_target).normalize();
         let spot_view = glam::camera::rh::view::look_at_mat4(self.spot_pos, self.spot_target, Vec3::Y);
         let spot_proj = glam::camera::rh::proj::directx::perspective(2.0 * p.spot_angle, 1.0, 1.0, 275.0);
