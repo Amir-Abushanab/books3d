@@ -1,6 +1,8 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   // Lints every JS/TS file in the workspace (packages, apps, scripts, the web crate's test page). Not type-aware: oxlint's type-aware mode (oxlint-tsgolint) isn't marked stable yet.
+  // Book Studio's public files are third-party data kept verbatim (the Quran's metadata is a .js file).
+  "ignorePatterns": ["apps/studio/public/**"],
   "plugins": ["eslint", "typescript", "unicorn", "import", "oxc"],
   "categories": {
     "correctness": "error",

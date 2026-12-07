@@ -1,6 +1,7 @@
 # typos (https://github.com/crate-ci/typos): spelling for the whole repository (scripts/check-rust.sh).
 [files]
-extend-exclude = ["Cargo.lock", "pnpm-lock.yaml", "**/LICENSE"]
+# Book Studio's Quran: third-party text, data and a font, kept verbatim.
+extend-exclude = ["Cargo.lock", "pnpm-lock.yaml", "**/LICENSE", "apps/studio/public/quran/**"]
 
 [default.extend-words]
 # Short names in shaders and maths.

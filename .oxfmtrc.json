@@ -2,5 +2,14 @@
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
   "printWidth": 160,
   "sortPackageJson": false,
-  "ignorePatterns": ["crates/*/**", "!crates/books3d-web/web/**", "packages/core/wasm/pkg*/**", "pnpm-lock.yaml", "**/*.md", "**/*.html", "**/*.toml"]
+  "ignorePatterns": [
+    "crates/*/**",
+    "!crates/books3d-web/web/**",
+    "packages/core/wasm/pkg*/**",
+    "pnpm-lock.yaml",
+    "**/*.md",
+    "**/*.html",
+    "**/*.toml",
+    "apps/studio/public/**"
+  ]
 }
