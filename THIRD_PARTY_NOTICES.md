@@ -635,7 +635,8 @@ authorization of the copyright holder.
 
 Book Studio (`apps/studio`, not published) shows the Holy Quran as one of its famous books, made from
 these files in `apps/studio/public/quran/`, each kept byte for byte as downloaded and fetched only when
-that book is picked. None of them is part of any `@books3d/*` package.
+that book is picked. None of them is part of any `@books3d/*` package. Book Studio credits them, with
+links, under the book's tile in its Famous books section.
 
 - `quran-uthmani.txt`: Tanzil Quran Text (Uthmani, version 1.1), Copyright (C) 2007-2026 Tanzil
   Project, Creative Commons Attribution 3.0, from https://tanzil.net/download/ (pause marks, sajdah

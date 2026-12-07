@@ -13,9 +13,9 @@ import type { Place, Quran } from "./data.ts";
 import { folio, marginMark, ORN, openingFrame, pageFrame, suraHeader, svgUrl, titleCartouche, type Opening } from "./ornament.ts";
 
 /** The font the text is set in (Amiri Quran). */
-const FAMILY = "Amiri Quran";
+export const FAMILY = "Amiri Quran";
 /** The size text is measured at, in pixels. */
-const REF = 100;
+export const REF = 100;
 /** Lines on a page. */
 const ROWS = 15;
 
@@ -296,7 +296,7 @@ function quarterMark(i: number): string[] {
   return [["الحزب"], ["ربع", "الحزب"], ["نصف", "الحزب"], ["ثلاثة", "أرباع", "الحزب"]][i % 4]?.concat(hizb) ?? [];
 }
 
-interface QuranBook {
+export interface QuranBook {
   /** The book's pages: a title page, the 604 pages of the mushaf (on the spread the print has them), the index of suras. */
   pages: string[];
   style: string;

@@ -126,3 +126,14 @@ export function quranFrom(textFile: string, metaFile: string): Quran {
   if (!Array.isArray(end) || end[0] !== SURAS + 1) throw new Error("quran metadata: the pages don't end after the last sura");
   return q;
 }
+
+/** Fetches the text and the metadata from `base` (a folder URL ending in `/`). */
+export async function loadQuran(base: string): Promise<Quran> {
+  const get = async (name: string) => {
+    const r = await fetch(new URL(name, base));
+    if (!r.ok) throw new Error(`${name}: ${r.status}`);
+    return r.text();
+  };
+  const [text, meta] = await Promise.all([get("quran-uthmani.txt"), get("quran-data.js")]);
+  return quranFrom(text, meta);
+}

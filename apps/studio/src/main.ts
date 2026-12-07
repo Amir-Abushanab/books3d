@@ -22,6 +22,7 @@ import { Pane, type FolderApi } from "tweakpane";
 import { coverFor } from "./covers.ts";
 import { AUTHOR, FRONT, OPENS_AT, STYLE, TEXT, TITLE } from "./demo.ts";
 import { RTL_AUTHOR, RTL_STYLE, RTL_TEXT, RTL_TITLE } from "./demo-rtl.ts";
+import { FAMOUS, famousById, type Famous, type FamousBook } from "./famous.ts";
 import { DESIGN, FEEL, GRAIN_HINT, MATERIAL } from "./knobs.ts";
 import { History } from "./history.ts";
 import { HistoryControls } from "./history-ui.ts";
@@ -48,6 +49,8 @@ type Saved = {
   params: Params;
   design: Design;
   demo: boolean;
+  /** The famous book shown (its id), if one is. */
+  famous: string | null;
   sound: boolean;
   look: Look;
   /** The preset last picked in each set. */
@@ -70,8 +73,8 @@ const params: Params = { ...DEFAULT_PARAMS, ...saved.params };
 const design: Design = { ...DEFAULT_DESIGN, ...saved.design };
 // A zine saved before bindings: its binding says so now.
 if (design.zine) Object.assign(design, { zine: false, binding: "zine" });
-// The demo book's text (or, off, the placeholder pages the engine draws).
-const content = { demo: saved.demo ?? true };
+// The demo book's text (or, off, the placeholder pages the engine draws), or a famous book's.
+const content: { demo: boolean; famous: string | null } = { demo: saved.demo ?? true, famous: famousById(saved.famous) ? (saved.famous ?? null) : null };
 // Paper and board sounds (off until turned on in the panel).
 const audio = { sound: saved.sound ?? false };
 // What the cover is made of beyond its colours (none: the drawn cover's own).
@@ -91,6 +94,7 @@ const save = () => {
         params,
         design,
         demo: content.demo,
+        famous: content.famous,
         sound: audio.sound,
         look,
         presets: ui.presets,
@@ -147,6 +151,31 @@ const reading = readMode === true || (matchMedia("(pointer: coarse)").matches &&
 const asShelf = query.has("shelf");
 
 // ---------------------------------------------------------------------------------------------
+// Famous books, loaded when first shown (their text, fonts and code fetched then).
+
+const famousLoaded = new Map<string, Famous>();
+const famousLoading = new Map<string, Promise<Famous>>();
+const loadFamous = (b: FamousBook): Promise<Famous> => {
+  let p = famousLoading.get(b.id);
+  if (!p) {
+    p = b.load().then((f) => (famousLoaded.set(b.id, f), f));
+    famousLoading.set(b.id, p);
+    p.catch(() => famousLoading.delete(b.id));
+  }
+  return p;
+};
+/** The famous book shown, once it is loaded. */
+const famousNow = (): Famous | undefined => (content.famous ? famousLoaded.get(content.famous) : undefined);
+if (content.famous && !asShelf) {
+  try {
+    await loadFamous(famousById(content.famous) as FamousBook);
+  } catch (e) {
+    console.error(e);
+    content.famous = null;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Cover pictures: the book's own ("book"), or each shelf book's ("shelf:<title>").
 
 const pictures = new Map<string, { id: string; file: MediaFile; decoded: Decoded }>();
@@ -188,6 +217,8 @@ async function restorePicture(key: string): Promise<void> {
 
 /** The material the drawn cover of `title` has (the series' own), or the engine's default. */
 const ownMaterial = (title?: string): Partial<CoverMaterial> => (title ? (coverFor(title, "", 0).material ?? {}) : {});
+/** The material the book's own cover has now: a famous book's, the series' (the demo's), or the engine's default. */
+const bookMaterial = (): Partial<CoverMaterial> => famousNow()?.cover({}).material ?? ownMaterial(content.demo && !rtl ? TITLE : undefined);
 
 // ---------------------------------------------------------------------------------------------
 // The book being designed.
@@ -196,7 +227,8 @@ const demoCover = (): Cover => coverFor(TITLE, AUTHOR, 11, look);
 /** The book's cover: its picture, the drawn one in the look, or (no demo text) the engine's lettered one in the look's material. */
 const coverArt = (): Cover | undefined => {
   const pic = pictures.get("book");
-  const titled = content.demo && !rtl;
+  const famous = famousNow();
+  const titled = content.demo && !rtl && !famous;
   if (pic) {
     const p = placement("book");
     return mediaCover(
@@ -207,11 +239,12 @@ const coverArt = (): Cover | undefined => {
         title: TITLE,
         author: AUTHOR,
         no: 11,
-        material: look.material ?? ownMaterial(titled ? TITLE : undefined),
+        material: look.material ?? bookMaterial(),
         holo: look.swatch === "rainbow",
       },
     );
   }
+  if (famous) return famous.cover(look);
   if (titled) return demoCover();
   return look.material ? { material: look.material } : undefined;
 };
@@ -226,10 +259,18 @@ const demo = (): BookContent =>
         pageStyle: STYLE,
         coverArt: coverArt(),
       };
-const shown = (): BookContent => (content.demo ? demo() : { coverArt: coverArt() });
+const shown = (): BookContent => {
+  const famous = famousNow();
+  if (famous) return { ...famous.content(design.aspect), coverArt: coverArt() };
+  return content.demo ? demo() : { coverArt: coverArt() };
+};
 // Pages given, the book takes as many leaves as they need; the panel's count is for the placeholder.
-// The demo book opens at its title page, after its front matter.
-const designFor = (): Partial<Design> => (content.demo ? { ...design, leaves: undefined, ...(rtl || isZine(design) ? {} : { page: OPENS_AT }) } : design);
+// The demo book opens at its title page, after its front matter; a famous book where it opens.
+const designFor = (): Partial<Design> => {
+  const famous = famousNow();
+  if (famous) return { ...design, leaves: undefined, ...(isZine(design) ? {} : { page: famous.opensAt }) };
+  return content.demo ? { ...design, leaves: undefined, ...(rtl || isZine(design) ? {} : { page: OPENS_AT }) } : design;
+};
 
 // ---------------------------------------------------------------------------------------------
 // The shelf: classics in the public domain, each with a cover of its own in one series (covers.ts);
@@ -503,7 +544,7 @@ const placed = () => {
 type FullMaterial = CoverMaterial;
 const full = (m: Partial<CoverMaterial>): FullMaterial => coverMaterial(m);
 /** The material the cover has now. */
-const materialNow = (): FullMaterial => full(look.material ?? ownMaterial(content.demo && !rtl ? TITLE : undefined));
+const materialNow = (): FullMaterial => full(look.material ?? bookMaterial());
 const mat: FullMaterial = materialNow();
 
 // ---------------------------------------------------------------------------------------------
@@ -659,6 +700,90 @@ refreshers.push(() => {
 
 if (!asShelf) presets(section("Whole book", true), "book");
 
+// Famous books ----------------------------------------------------------------------------------
+
+/** Shows famous book `b` (loading it first): its pages, its design, feel and cover, as one change. */
+const applyFamous = async (b: FamousBook, tile: HTMLElement) => {
+  history.flush();
+  tile.setAttribute("aria-busy", "true");
+  famousError.hidden = true;
+  try {
+    await loadFamous(b);
+  } catch (e) {
+    console.error(e);
+    famousError.textContent = `${b.name} couldn't be loaded.`;
+    famousError.hidden = false;
+    return;
+  } finally {
+    tile.removeAttribute("aria-busy");
+  }
+  Object.assign(params, DEFAULT_PARAMS, b.params);
+  target.setParams(params);
+  Object.assign(design, b.design);
+  look = { ...PLAIN_LOOK };
+  content.famous = b.id;
+  content.demo = true;
+  zineFit();
+  theme();
+  const book = single();
+  if (book) {
+    book.setDesign(designFor());
+    book.setContent(shown());
+    pagedFor = design.aspect;
+  }
+  refresh();
+  showFeel();
+  showPicture();
+  showPlacement();
+  save();
+  history.commit(b.name);
+};
+const famousError = h("p.b3-error", { role: "alert" });
+famousError.hidden = true;
+if (!asShelf) {
+  const folder = section("Famous books", true);
+  const tiles = h("div.b3-tiles", { role: "group", "aria-label": "Famous books" });
+  const items = FAMOUS.map((b) => {
+    const tile = h(
+      "button.b3-tile",
+      { type: "button", "data-famous": b.id, title: b.description, "aria-description": b.description, "aria-pressed": "false" },
+      h("span.b3-tile-sw", { "aria-hidden": "true", style: `background: ${b.swatch}` }),
+      h("span.b3-tile-name", { text: b.name }),
+    );
+    tile.addEventListener("click", () => void applyFamous(b, tile));
+    return { b, tile };
+  });
+  tiles.replaceChildren(...items.map((i) => i.tile));
+  // The shown book's sources, credited with links.
+  const credits = h("div.b3-credits");
+  mount(folder, h("div", {}, tiles, famousError, credits));
+  let credited: string | null = null;
+  presetMarks.push(() => {
+    if (credited === content.famous) return;
+    credited = content.famous;
+    const b = famousById(content.famous);
+    credits.replaceChildren(...(b?.credits ?? []).map((c) => h("p.b3-note", {}, h("a", { href: c.href, target: "_blank", rel: "noopener", text: c.text }))));
+  });
+  // Lit while it is shown and its design and feel are as it set them; marked once one is changed.
+  presetMarks.push(() => {
+    for (const { b, tile } of items) {
+      const on = content.famous === b.id;
+      // The page shape's slider steps from where it started, so its shape is taken within a step.
+      const { aspect, ...rest } = b.design;
+      const now =
+        on &&
+        Math.abs(design.aspect - (aspect ?? design.aspect)) < 0.01 &&
+        matches({ id: b.id, group: "book", name: b.name, description: "", allParams: true, params: b.params, design: rest }, params, design, look);
+      tile.classList.toggle("is-on", on);
+      tile.classList.toggle("is-modified", on && !now);
+      tile.setAttribute("aria-pressed", String(on));
+      const desc = on && !now ? `${b.description} Modified since.` : b.description;
+      tile.title = desc;
+      tile.setAttribute("aria-description", desc);
+    }
+  });
+}
+
 // Cover ---------------------------------------------------------------------------------------
 
 const coverFolder = section(asShelf ? "Cover of the book in hand" : "Cover", true);
@@ -792,7 +917,7 @@ const showPlacement = () => {
   Object.assign(placementNow, placement(pictureKey()));
   const has = pictures.has(pictureKey());
   for (const b of pictureBlades) b.hidden = !has;
-  stamp.hidden = !has || (!asShelf && (!content.demo || rtl));
+  stamp.hidden = !has || (!asShelf && (!content.demo || rtl || !!content.famous));
   fitRow.refresh();
   wrapRow.refresh();
   across.refresh();
@@ -878,12 +1003,24 @@ if (!asShelf) {
 if (!asShelf) {
   const bookFolder = section("Book", true);
   const demoBlade = bookFolder.addBinding(content, "demo", { label: "demo text" });
-  explain(demoBlade, "demo text", "The sample book's pages and its drawn cover. Off: blank placeholder pages and the engine's lettered cover.");
+  explain(
+    demoBlade,
+    "demo text",
+    "The sample book's pages and its drawn cover (a famous book's, while one is shown: turning this goes back to the sample book). Off: blank placeholder pages and the engine's lettered cover.",
+  );
   onChange(demoBlade, () => {
+    // Leaving a famous book: on, the sample book; off, the placeholder pages.
+    const left = !!content.famous;
+    if (left) {
+      content.famous = null;
+      look = { ...PLAIN_LOOK };
+    }
     const b = single();
     if (!b) return;
-    if (!content.demo) b.setDesign(design);
+    if (left) b.setDesign(designFor());
+    else if (!content.demo) b.setDesign(design);
     b.setContent(shown());
+    pagedFor = design.aspect;
     showPage();
     showPlacement();
     refresh();
@@ -1123,10 +1260,28 @@ const code = (): string => {
   if (content.demo) delete d.leaves;
   const pic = pictures.get("book");
   const m = look.material;
-  lines.push(`import { createBook${content.demo ? ", paginate" : ""} } from "@books3d/core";`, "", `const book = await createBook(canvas, {`);
-  if (content.demo)
+  lines.push(
+    `import { createBook${content.demo && !content.famous ? ", paginate" : ""} } from "@books3d/core";`,
+    "",
+    `const book = await createBook(canvas, {`,
+  );
+  const famous = famousNow();
+  if (famous) {
+    const c = famous.content(design.aspect);
+    lines.push(
+      `  title: ${JSON.stringify(c.title)},`,
+      `  lang: ${JSON.stringify(c.lang)},`,
+      `  dir: ${JSON.stringify(c.dir)},`,
+      `  pages, // its ${c.pages?.length ?? 0} pages' HTML`,
+      `  pageStyle, // and their stylesheet`,
+      `  fonts: ${js(c.fonts, "  ")},`,
+      ...(pic ? [] : [`  coverArt, // its own drawn cover`]),
+    );
+  } else if (content.demo)
     lines.push(`  title: ${JSON.stringify(rtl ? RTL_TITLE : TITLE)},`, `  author: ${JSON.stringify(rtl ? RTL_AUTHOR : AUTHOR)},`, `  pages: paginate(text),`);
-  if (pic) {
+  if (famous && !pic) {
+    // Its own cover, above.
+  } else if (pic) {
     const art = placement("book").wrap === "wrap" ? "picture, // drawn over the whole case: see coverLayout()" : "{ front: picture },";
     lines.push(`  coverArt: {`, `    art: ${art}`);
     if (m) lines.push(`    material: ${js(m, "    ")},`);
@@ -1179,11 +1334,15 @@ buttons(share, [
       Object.assign(design, DEFAULT_DESIGN, { dark: keep });
       look = { ...PLAIN_LOOK };
       ui.presets = {};
+      // Back to the sample book from a famous one.
+      const wasFamous = content.famous;
+      content.famous = null;
       target.setParams(params);
       void setPicture(pictureKey(), null, false).then(() => {
         showPicture();
         showPlacement();
         if (!asShelf) redesign();
+        if (wasFamous) single()?.setContent(shown());
         refresh();
         showFeel();
         history.commit("reset everything");
@@ -1201,11 +1360,13 @@ interface Snapshot {
   params: Params;
   design: Design;
   demo: boolean;
+  famous: string | null;
   look: Look;
   placements: Record<string, Placement>;
   pictureIds: Record<string, string>;
 }
-const snapshot = (): Snapshot => structuredClone({ params, design, demo: content.demo, look, placements: ui.placements, pictureIds: ui.pictureIds });
+const snapshot = (): Snapshot =>
+  structuredClone({ params, design, demo: content.demo, famous: content.famous, look, placements: ui.placements, pictureIds: ui.pictureIds });
 
 /** Forgets the pictures no version refers to any more (a second after the timeline changes). */
 let pruneTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1322,23 +1483,31 @@ async function restore(s: Snapshot): Promise<void> {
   const keys = [...new Set([...Object.keys(ui.pictureIds), ...Object.keys(s.pictureIds)])];
   const swapped = keys.filter((k) => ui.pictureIds[k] !== s.pictureIds[k]);
   for (const k of swapped) await showPictureId(k, s.pictureIds[k]);
+  const famous = famousById(s.famous);
+  if (famous && !asShelf)
+    try {
+      await loadFamous(famous);
+    } catch (e) {
+      console.error(e);
+    }
   if (n !== restoring) return;
   const placed = keys.filter((k) => JSON.stringify(ui.placements[k]) !== JSON.stringify(s.placements[k]));
   const lookChanged = JSON.stringify(look) !== JSON.stringify(s.look);
   const darkChanged = design.dark !== s.design.dark;
-  const demoChanged = content.demo !== s.demo;
+  const demoChanged = content.demo !== s.demo || content.famous !== (s.famous ?? null);
   Object.assign(params, s.params);
   target.setParams(params);
   Object.assign(design, s.design);
   look = s.look;
   ui.placements = s.placements;
   content.demo = s.demo;
+  content.famous = famous && famousLoaded.has(famous.id) ? famous.id : null;
   theme();
   const b = single();
   if (b) {
-    if (demoChanged && !content.demo) b.setDesign(design);
     b.setDesign(designFor());
-    if (demoChanged || lookChanged || swapped.length || placed.length) b.setContent(shown());
+    if (demoChanged || lookChanged || swapped.length || placed.length || design.aspect !== pagedFor) b.setContent(shown());
+    pagedFor = design.aspect;
     showPage();
   } else if (darkChanged) await rebuildShelf();
   else {

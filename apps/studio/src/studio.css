@@ -175,6 +175,14 @@
   line-height: 1.4;
   color: var(--b3-muted);
 }
+/* A famous book's sources, under its tile. */
+.b3-credits {
+  margin-top: 6px;
+}
+.b3-credits a {
+  color: inherit;
+  text-underline-offset: 2px;
+}
 
 /* A row with a label in Tweakpane's label column. */
 .b3-row {
