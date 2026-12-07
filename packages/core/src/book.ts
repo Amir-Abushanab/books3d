@@ -1,6 +1,6 @@
 import { leavesFor, resolveContent, type BookContent, type Content } from "./content.ts";
 import { DEFAULT_DESIGN, DEFAULT_PARAMS, designArray, paramsArray, type Design, type Params } from "./model.ts";
-import { lookOf, mount, type Backend } from "./mount.ts";
+import { lookOf, mount, type Backend, type Mounted } from "./mount.ts";
 
 export type { Backend } from "./mount.ts";
 
@@ -8,6 +8,24 @@ export type { Backend } from "./mount.ts";
 export function contentDesign(c: Content, d: Partial<Design> = {}): Design {
   const fit = c.pages && d.leaves == null ? { leaves: leavesFor(c.pages.length) } : {};
   return { ...DEFAULT_DESIGN, ...d, ...fit };
+}
+
+/** What `snapshot()` makes. */
+export interface SnapshotOptions {
+  /** Its width in pixels (default: the canvas's, in device pixels; never more); the height keeps the canvas's proportions. */
+  width?: number;
+  /** The image type, as `canvas.toBlob` takes it (default `image/png`; `image/webp` and `image/jpeg` are smaller). */
+  type?: string;
+  /** 0…1, for a lossy type. */
+  quality?: number;
+}
+
+/** The next frame as an image (see `Book.snapshot`). */
+export async function snapshotOf(m: Mounted, o: SnapshotOptions = {}): Promise<Blob> {
+  const c = await m.snapshot(o.width);
+  return new Promise((resolve, reject) =>
+    c.toBlob((b) => (b ? resolve(b) : reject(new Error(`books3d: can't encode ${o.type ?? "image/png"}`))), o.type ?? "image/png", o.quality),
+  );
 }
 
 /**
@@ -56,6 +74,13 @@ export interface Book {
   setDesign(d: Partial<Design>): void;
   /** New content. With `pages`, the book takes as many leaves as they need. */
   setContent(c: BookContent): void;
+  /**
+   * The book as it shows: the next frame, drawn as usual (a book at rest draws one more), copied and
+   * encoded as an image, transparent where the page behind the canvas shows through. A moving cover
+   * is caught at the frame it is on. It costs nothing until it is called; it rejects if the book is
+   * destroyed first or the GPU fails.
+   */
+  snapshot(options?: SnapshotOptions): Promise<Blob>;
   destroy(): void;
 }
 
@@ -134,6 +159,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     },
     setReadMode: (on) => m.setReadMode(on),
     setSound: (on) => m.setSound(on),
+    snapshot: (o) => snapshotOf(m, o),
     destroy: () => m.destroy(),
   };
   return book;

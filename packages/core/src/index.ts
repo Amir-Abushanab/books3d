@@ -1,4 +1,4 @@
-export { createBook, type Backend, type Book, type BookOptions } from "./book.ts";
+export { createBook, type Backend, type Book, type BookOptions, type SnapshotOptions } from "./book.ts";
 export {
   coverLayout,
   coverMaterial,

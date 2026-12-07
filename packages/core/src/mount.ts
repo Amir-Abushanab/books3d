@@ -140,6 +140,8 @@ export interface Mounted {
   setSound(on: boolean): void;
   /** Loads a part of the engine (retried once); resolves at once when it is loaded. */
   need(part: Part): Promise<void>;
+  /** The next frame, drawn as usual and copied into a 2D canvas `width` pixels wide (at most the canvas's own). */
+  snapshot(width?: number): Promise<HTMLCanvasElement>;
   /** Book `i`'s content, or its colours (or thickness), changed. */
   setContent(i: number, content: Content, look: Look): void;
   destroy(): void;
@@ -345,6 +347,31 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     }
     pages.update();
   };
+  // Snapshots wanted: taken from the next frame, in its own task (neither build keeps a frame's
+  // pixels after it is shown, so a copy made later reads blank).
+  let shots: { width?: number; resolve: (c: HTMLCanvasElement) => void; reject: (e: Error) => void }[] = [];
+  const shoot = (failed: Error | null) => {
+    const list = shots;
+    shots = [];
+    for (const s of list) {
+      if (failed) {
+        s.reject(failed);
+        continue;
+      }
+      const w = Math.max(1, Math.min(canvas.width, Math.round(s.width ?? canvas.width)));
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = Math.max(1, Math.round((w * canvas.height) / canvas.width));
+      const g = c.getContext("2d");
+      if (!g) {
+        s.reject(new Error("books3d: no 2D canvas"));
+        continue;
+      }
+      g.imageSmoothingQuality = "high";
+      g.drawImage(canvas, 0, 0, c.width, c.height);
+      s.resolve(c);
+    }
+  };
   const tick = () => {
     frame = 0;
     if (destroyed) return;
@@ -352,8 +379,10 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     if (sound.enabled) sound.frame(view.cues());
     if (!view.render()) {
       console.error(`books3d: ${view.failure() ?? "the GPU failed"}`);
+      if (shots.length) shoot(new Error(`books3d: ${view.failure() ?? "the GPU failed"}`));
       return;
     }
+    if (shots.length) shoot(null);
     sync();
     if (moving || held.size > 0) {
       text.hide();
@@ -486,6 +515,13 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     },
     setSound: (on) => sound.set(on),
     need,
+    snapshot(width) {
+      if (destroyed) return Promise.reject(new Error("books3d: destroyed"));
+      return new Promise((resolve, reject) => {
+        shots.push({ width, resolve, reject });
+        wake();
+      });
+    },
     setContent(i, content, look) {
       const was = contents[i];
       const ink = looks[i]?.ink;
@@ -500,6 +536,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     },
     destroy() {
       destroyed = true;
+      shoot(new Error("books3d: destroyed"));
       cancelAnimationFrame(frame);
       clearTimeout(sleeper);
       clearTimeout(speaker);

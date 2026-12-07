@@ -1,4 +1,4 @@
-import { contentDesign } from "./book.ts";
+import { contentDesign, snapshotOf, type SnapshotOptions } from "./book.ts";
 import { resolveContent, type BookContent } from "./content.ts";
 import type { Cover } from "./covers.ts";
 import { DEFAULT_PARAMS, designArray, paramsArray, type Design, type Params } from "./model.ts";
@@ -58,6 +58,8 @@ export interface Shelf {
   setSound(on: boolean): void;
   /** Gives book `index` another cover (`undefined`: its design colour with its title stamped), drawn afresh; nothing else on the shelf changes. */
   setCover(index: number, cover?: Cover): void;
+  /** The shelf as it shows, as an image (see `Book.snapshot`). */
+  snapshot(options?: SnapshotOptions): Promise<Blob>;
   destroy(): void;
 }
 
@@ -131,6 +133,7 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
       if (!contents[i]) return;
       m.setContent(i, { ...contents[i], cover: cover ?? null }, looks[i]);
     },
+    snapshot: (o) => snapshotOf(m, o),
     destroy: () => m.destroy(),
   };
   return shelf;
