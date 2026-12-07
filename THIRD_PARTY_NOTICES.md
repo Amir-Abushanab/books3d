@@ -1,8 +1,9 @@
 # Third-party notices
 
 Book Studio and the `@books3d/*` packages are MIT-licensed (see [LICENSE](./LICENSE)). The book
-engine is compiled with the Rust crates listed below, under their own licences. Book Studio's Holy
-Quran is made from third-party text, data and a font, listed at the end.
+engine is compiled with the Rust crates listed below, under their own licences. Book Studio's famous
+books, the Holy Quran and the Analects, are made from third-party text, data and fonts, listed at the
+end.
 
 This file ships with everything that carries the book engine: `@books3d/core` (npm), with the engine's
 WebGPU and WebGL 2 wasm builds in `wasm/`.
@@ -730,6 +731,123 @@ must be distributed entirely under this license, and must not be
 distributed under any other license. The requirement for fonts to
 remain under this license does not apply to any document created
 using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+```
+
+## Book Studio's Analects
+
+Book Studio shows the Analects of Confucius («論語») as one of its famous books, made from these files
+in `apps/studio/public/analects/`, fetched only when that book is picked. Neither is part of any
+`@books3d/*` package. Book Studio credits them, with links, under the book's tile.
+
+- `pg23839.txt`: «論語», Project Gutenberg eBook #23839 (https://www.gutenberg.org/ebooks/23839,
+  produced by Wen Yen, released 2007-12-13, updated 2014-01-27), traditional characters, public domain
+  in the United States; kept byte for byte as downloaded, with Project Gutenberg's header and licence,
+  under whose terms it may be copied and given away at no charge. Its text is drawn on the pages as
+  it stands but for its modern punctuation, which a plain-text woodblock edition doesn't print; two
+  things in it are mended as it is read: nine lines that hold two chapters are split, and seven
+  characters it leaves as spaces (韞櫝, 槨 three times, 蒞 twice, 鼗) are filled in as Chinese
+  Wikisource's text of the Analects (https://zh.wikisource.org/wiki/論語, public domain) has them.
+- `NotoSerifTC-Analects.woff2`: Noto Serif TC (https://github.com/notofonts/noto-cjk, as published at
+  https://github.com/google/fonts/tree/main/ofl/notoseriftc), Copyright 2012 Google Inc., SIL Open Font
+  License 1.1, made into a smaller font of the same licence: an instance of its weight axis at 600, cut
+  down to the 1,354 characters the book uses (fontTools: `instancer` then `pyftsubset --text-file=…
+  --layout-features=vert,vrt2 --flavor=woff2`); its licence ships beside it as `NotoSerifTC-OFL.txt`:
+
+```text
+Copyright 2012 Google Inc. All Rights Reserved.
+
+This Font Software is licensed under the SIL Open Font License,
+Version 1.1.
+
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font
+creation efforts of academic and linguistic communities, and to
+provide a free and open framework in which fonts may be shared and
+improved in partnership with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply to
+any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software
+components as distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to,
+deleting, or substituting -- in part or in whole -- any of the
+components of the Original Version, by changing formats or by porting
+the Font Software to a new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed,
+modify, redistribute, and sell modified and unmodified copies of the
+Font Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components, in
+Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the
+corresponding Copyright Holder. This restriction only applies to the
+primary font name as presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created using
+the Font Software.
 
 TERMINATION
 This license becomes null and void if any of the above conditions are
