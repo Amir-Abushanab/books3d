@@ -12,6 +12,8 @@ interface Knob<K extends string> {
   /** Where it does nothing, so the panel hides it there. */
   desktopOnly?: boolean;
   notOnZines?: boolean;
+  /** Decimals shown (the default goes by the knob's range); only the shown value is rounded. */
+  digits?: number;
 }
 
 export interface Group<K extends string> {
@@ -42,11 +44,13 @@ export const FEEL: Group<keyof Params>[] = [
       {
         key: "sweepMaxDeg",
         label: "droop",
+        digits: 0,
         hint: "How far pages bend from the spine. Higher: pages droop over and lie flatter. Lower: stiff pages standing up in a V.",
       },
       {
         key: "stiffness",
         label: "bend limit",
+        digits: 2,
         hint: "A second cap on the bend. Below about 0.6 pages bend less as it drops; above that it changes nothing.",
         notOnZines: true,
       },
@@ -64,12 +68,19 @@ export const FEEL: Group<keyof Params>[] = [
       {
         key: "endReverse",
         label: "edge lift",
+        digits: 3,
         hint: "How much the fore-edge turns back up. Higher: a stronger upturned edge; past about 0.4 pages curl back unnaturally.",
       },
-      { key: "reversePower", label: "lift reach", hint: "Where that lift sits. Higher: only the very edge turns up. Lower: the whole outer half bends back." },
+      {
+        key: "reversePower",
+        label: "lift reach",
+        digits: 2,
+        hint: "Where that lift sits. Higher: only the very edge turns up. Lower: the whole outer half bends back.",
+      },
       {
         key: "stackThickness",
         label: "block fill",
+        digits: 2,
         hint: "How thick the block of pages is between the boards. The spine art isn't redrawn for it: thickness under Book is the better knob.",
       },
     ],

@@ -1,5 +1,6 @@
 import {
   createBook,
+  coverMaterial,
   createShelf,
   DEFAULT_DESIGN,
   DEFAULT_PARAMS,
@@ -281,7 +282,7 @@ let target: Book | Shelf = asShelf
       onOpen: (o) => showOpen(o),
     });
 showPage();
-/** A shelf can't change a book's cover in place: it is put up again on a fresh canvas, the same book in hand. */
+/** A shelf whose design changed (the theme) is put up again on a fresh canvas, the same book in hand. */
 let rebuilding: Promise<void> = Promise.resolve();
 const rebuildShelf = () =>
   (rebuilding = rebuilding.then(async () => {
@@ -337,13 +338,22 @@ const redesign = () => {
 const zineFit = () => {
   if (design.zine) Object.assign(design, { leaves: Math.min(design.leaves, 16), thickness: 0.4, page: Math.min(design.page, 2) });
 };
-// The cover drawn again (pages too, as `setContent` does): at most every tenth of a second while a slider moves.
+// The cover drawn again (the book's, or on a shelf the cover of the book with picture `key`, in place):
+// at most every tenth of a second while a slider moves.
 let recoverAt = 0;
 let recoverTimer: ReturnType<typeof setTimeout> | undefined;
-const recover = () => {
+const recover = (key = "book") => {
   clearTimeout(recoverTimer);
   const go = () => {
     recoverAt = performance.now();
+    if (asShelf) {
+      const i = shelfBooks.findIndex((_, j) => shelfKey(j) === key);
+      if (i < 0) return;
+      shelfBooks[i].coverArt = shelfCover(i);
+      // After any rebuild under way, on the shelf it puts up.
+      rebuilding = rebuilding.then(() => (target as Shelf).setCover(i, shelfBooks[i].coverArt));
+      return;
+    }
     single()?.setContent(shown());
     showPage();
   };
@@ -369,50 +379,20 @@ async function setPicture(key: string, file: MediaFile | null): Promise<string |
     pictures.delete(key);
     await saveMedia(key, null);
   }
-  if (asShelf) await rebuildShelf();
-  else recover();
+  recover(key);
   save();
   return error;
 }
 const placed = () => {
   save();
-  if (asShelf) void rebuildShelf();
-  else recover();
+  recover(pictureKey());
 };
 
 // ---------------------------------------------------------------------------------------------
-// The material, with every value filled in (the engine's defaults, `materialArray` in core's covers.ts).
+// The material, with every value filled in (the engine's defaults).
 
-type FullMaterial = Required<CoverMaterial>;
-const CLOTH_DEFAULTS: Record<
-  CoverMaterial["grain"],
-  Pick<FullMaterial, "clothGloss" | "clothSheen" | "clothWeave" | "clothFibre" | "clothSheenRoughness" | "clothWrap">
-> = {
-  cloth: { clothGloss: 0.3, clothSheen: 0.6, clothWeave: 0.3, clothFibre: 0.05, clothSheenRoughness: 0.55, clothWrap: 0.3 },
-  board: { clothGloss: 0.6, clothSheen: 0.2, clothWeave: 0.18, clothFibre: 0.03, clothSheenRoughness: 0.75, clothWrap: 0.2 },
-  paper: { clothGloss: 0.7, clothSheen: 0.15, clothWeave: 0.12, clothFibre: 0.02, clothSheenRoughness: 0.8, clothWrap: 0.15 },
-  none: { clothGloss: 1, clothSheen: 0, clothWeave: 0, clothFibre: 0, clothSheenRoughness: 0.6, clothWrap: 0 },
-};
-const full = (m: Partial<CoverMaterial>): FullMaterial => {
-  const grain = m.grain ?? "cloth";
-  return {
-    grain,
-    shininess: 8,
-    reflectiveness: 0.35,
-    grainBump: 0.05,
-    embossBump: 0.12,
-    foilSpecular: 0.4,
-    foilDetail: 2,
-    foilOpacity: 1,
-    foilOffset: 0,
-    foilSilver: 0,
-    glossOpacity: 0.06,
-    glossSpecular: 0.5,
-    glitter: 0,
-    ...CLOTH_DEFAULTS[grain],
-    ...m,
-  };
-};
+type FullMaterial = CoverMaterial;
+const full = (m: Partial<CoverMaterial>): FullMaterial => coverMaterial(m);
 /** The material the cover has now. */
 const materialNow = (): FullMaterial => full(look.material ?? ownMaterial(content.demo && !rtl ? TITLE : undefined));
 const mat: FullMaterial = materialNow();
@@ -683,7 +663,6 @@ const remove = buttons(coverFolder, [
     },
   },
 ]);
-const movingNote = note(coverFolder, "A video or an animated image is stretched over the area it covers, so fit and place apply to photos only.");
 pictureBlades.push(fitRow, wrapRow, across, down, stamp, gloss, remove);
 function commitPlacement() {
   ui.placements[pictureKey()] = { ...placementNow };
@@ -693,10 +672,7 @@ for (const b of [across, down, stamp, gloss]) onChange(b, commitPlacement);
 const showPlacement = () => {
   Object.assign(placementNow, placement(pictureKey()));
   const has = pictures.has(pictureKey());
-  const moving = has && pictures.get(pictureKey())?.decoded.kind !== "photo";
   for (const b of pictureBlades) b.hidden = !has;
-  for (const b of [fitRow, across, down]) b.hidden = !has || moving;
-  movingNote.hidden = !moving;
   stamp.hidden = !has || (!asShelf && (!content.demo || rtl));
   fitRow.refresh();
   wrapRow.refresh();
@@ -752,7 +728,9 @@ if (!asShelf) {
   explain(grain, "grain", GRAIN_HINT, "grain");
   onChange(grain, () => {
     if (materialNow().grain === mat.grain) return;
-    setMaterial(full({ ...mat, ...CLOTH_DEFAULTS[mat.grain] }));
+    // The cloth values go to the new grain's defaults.
+    const { clothGloss, clothSheen, clothWeave, clothFibre, clothSheenRoughness, clothWrap } = coverMaterial({ grain: mat.grain });
+    setMaterial(full({ ...mat, clothGloss, clothSheen, clothWeave, clothFibre, clothSheenRoughness, clothWrap }));
     refresh();
   });
   const varnish = material.addBinding(lookUi, "varnish", { label: "varnish all over" });
@@ -866,7 +844,7 @@ for (const group of FEEL) {
   if (group.note) note(f, group.note);
   for (const k of group.knobs) {
     const [min, max, step] = PARAM_RANGES[k.key];
-    const digits = max >= 20 ? 1 : max <= 1 ? 3 : 2;
+    const digits = k.digits ?? (max >= 20 ? 1 : max <= 1 ? 3 : 2);
     const b = f.addBinding(params, k.key, { label: k.label, min, max, step, format: (v: number) => v.toFixed(digits) });
     explain(b, k.label, k.hint, k.key);
     onChange(b, () => {

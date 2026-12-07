@@ -4,7 +4,7 @@
  * series' lettering stamped over it or not.
  */
 
-import { metalSwatch, type Cover, type CoverLayout, type CoverMaterial, type CoverRect } from "@books3d/core";
+import { metalSwatch, type Cover, type CoverLayout, type CoverMaterial, type CoverPlacement, type CoverRect } from "@books3d/core";
 import { letterSeries } from "./covers.ts";
 
 /** The picture's file. */
@@ -193,30 +193,20 @@ export interface MediaCoverOptions {
 }
 
 /**
- * A cover of picture `media` (from `file`) laid as `p` says, its case of `o.material`. A photo is drawn
- * where the placement puts it; a video or an animated image goes to the engine as the file itself, so
- * it can play, stretched over the front board or the whole case (the engine places art by region).
+ * A cover of picture `media` (from `file`) laid as `p` says, its case of `o.material`. The engine places
+ * the picture (filled or whole, where `p` puts it, on the front board or round the case): a photo as
+ * its decoded bitmap, a video or an animated image as the file itself, so it plays.
  */
 export function mediaCover(file: MediaFile, media: Decoded, p: Placement, o: MediaCoverOptions): Cover {
   const moving = media.kind !== "photo";
+  const placement: CoverPlacement = { source: moving ? file.blob : media.source, fit: p.fit, x: p.x, y: p.y };
   return {
     material: o.material,
-    ...(moving ? { art: p.wrap === "front" ? { front: file.blob } : file.blob } : {}),
+    art: p.wrap === "front" ? { front: placement } : { case: placement },
     draw(g, pass, L) {
       const r = area(L, p.wrap);
-      const at = moving ? r : placed(r, media.width, media.height, p);
-      if (pass === "art") {
-        metalSwatch(g, L.swatch, L.accent);
-        if (!moving) {
-          g.save();
-          g.beginPath();
-          g.rect(r.x, r.y, r.width, r.height);
-          g.clip();
-          g.imageSmoothingQuality = "high";
-          g.drawImage(media.source, at.x, at.y, at.width, at.height);
-          g.restore();
-        }
-      }
+      const at = placed(r, media.width, media.height, p);
+      if (pass === "art") metalSwatch(g, L.swatch, L.accent);
       if (pass === "gloss" && p.gloss) {
         g.fillStyle = "#fff";
         g.fillRect(Math.max(r.x, at.x), Math.max(r.y, at.y), Math.min(r.width, at.width), Math.min(r.height, at.height));
