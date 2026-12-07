@@ -245,9 +245,16 @@ fn folded_edges(book: &Book, paper: [f32; 3], out: &mut Vec<Vertex>) {
         // hidden back is), just off the block's own.
         let s = (b.layers[1][1] - b.layers[1][0]).normalize_or(Vec2::X);
         let n = Vec3::new(-s.x, 0.0, -s.y);
-        let cut = [0.9 * paper[0], 0.89 * paper[1], 0.86 * paper[2], 0.0];
-        let v = |l: usize, y: f32| vtx(at(b.layers[l][0] - s * 0.004, y), DETAIL, n, 0.0, Vec2::ZERO, cut);
-        quad(out, v(0, -h), v(2, -h), v(0, h), v(2, h));
+        // In bands, a few sheets each, a shade apart, as the edges of a stack of thin paper are.
+        let bands = ((b.hi - b.lo) / 3).clamp(1, 24);
+        let (t0, t2) = (b.layers[0][0] - s * 0.004, b.layers[2][0] - s * 0.004);
+        for i in 0..bands {
+            let k = 0.86 + 0.06 / 255.0 * ((i as u32 + b.lo as u32).wrapping_mul(2_246_822_519) >> 24) as f32;
+            let cut = [k * paper[0], k * paper[1], 0.97 * k * paper[2], 0.0];
+            let p = |j: usize| t0.lerp(t2, j as f32 / bands as f32);
+            let v = |q: Vec2, y: f32| vtx(at(q, y), DETAIL, n, 0.0, Vec2::ZERO, cut);
+            quad(out, v(p(i), -h), v(p(i + 1), -h), v(p(i), h), v(p(i + 1), h));
+        }
         let k = BLOCK_NODES - 1;
         let (top, bottom) = (b.layers[0][k], b.layers[2][k]);
         let t = (b.layers[1][k] - b.layers[1][k - 1]).normalize_or(Vec2::X);
