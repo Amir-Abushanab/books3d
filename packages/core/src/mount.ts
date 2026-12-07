@@ -390,7 +390,11 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       if (shots.length) shoot(new Error(`books3d: ${view.failure() ?? "the GPU failed"}`));
       return;
     }
-    if (shots.length) shoot(null);
+    if (shots.length) {
+      shoot(null);
+      // Safari shows the frame before a frame copied out for a snapshot, until the next is drawn: draw it.
+      wake();
+    }
     sync();
     if (moving || held.size > 0) {
       text.hide();
