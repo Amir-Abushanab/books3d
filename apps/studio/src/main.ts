@@ -350,7 +350,10 @@ const toggle = $<HTMLButtonElement>("toggle");
 function showOpen(o: boolean) {
   toggle.textContent = o ? "Close" : "Open";
   document.documentElement.classList.toggle("closed", !o);
+  if (!o) retakeShut?.();
 }
+/** Set once the history is up: on a close, a cover change pictured open is pictured again. */
+let retakeShut: (() => void) | undefined;
 showOpen(target.isOpen);
 toggle.addEventListener("click", () => (target.isOpen ? target.close() : target.open()));
 const view = $<HTMLAnchorElement>("view");
@@ -1061,19 +1064,39 @@ const prune = () => {
  * engine, cropped to the book), as an object URL, let go when the version is.
  */
 const shots = new Map<number, string>();
-const capture = (id: number, wait: number) =>
+const capture = (id: number, wait: number, shut = false) =>
   setTimeout(async () => {
-    if (!history.has(id)) return;
+    if (!history.has(id) || (shut && target.isOpen)) return;
     try {
       const blob = await target.snapshot({ width: 360, type: "image/webp", quality: 0.85 });
       const url = await cropToBook(blob);
       if (!history.has(id)) return URL.revokeObjectURL(url);
+      const old = shots.get(id);
+      if (old) URL.revokeObjectURL(old);
       shots.set(id, url);
+      shotOpen.set(id, target.isOpen);
       controls.update(history.state());
     } catch {
       // No thumbnail: the list draws the version's colours instead.
     }
   }, wait);
+/** Whether each version's thumbnail shows the book open. */
+const shotOpen = new Map<number, boolean>();
+/** Whether version `id` changed only the cover (its look, picture, placement or colours) from the one before. */
+const coverOnly = (id: number): boolean => {
+  const list = history.state().entries;
+  const i = list.findIndex((e) => e.id === id);
+  const [a, b] = [history.get(list[i - 1]?.id ?? -1), history.get(id)];
+  if (!a || !b) return false;
+  const rest = (v: Snapshot) => JSON.stringify({ ...v, look: 0, placements: 0, pictureIds: 0, design: { ...v.design, cover: 0, accent: 0 } });
+  return rest(a) === rest(b);
+};
+// A cover changed while the book was open can't be seen in its thumbnail: picture it again the
+// next time the book is shut while that version is current (once the boards have swung).
+retakeShut = () => {
+  const cur = history.state().entries.find((e) => e.current);
+  if (cur && shotOpen.get(cur.id) && coverOnly(cur.id)) capture(cur.id, 1400, true);
+};
 /** The book in a frame (whatever is close to opaque), with a little room round it. */
 async function cropToBook(blob: Blob): Promise<string> {
   const img = await createImageBitmap(blob);
@@ -1122,6 +1145,7 @@ const history: History<Snapshot> = new History(
       if (history.has(id)) continue;
       URL.revokeObjectURL(url);
       shots.delete(id);
+      shotOpen.delete(id);
     }
   },
   (id) => {
