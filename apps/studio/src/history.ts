@@ -39,6 +39,8 @@ export class History<S> {
   constructor(
     private readonly live: () => S,
     private readonly changed: () => void,
+    /** A version was committed (its id), for its thumbnail. */
+    private readonly committed: (id: number) => void = () => {},
     private readonly cap = 80,
     private readonly delay = 400,
   ) {}
@@ -50,6 +52,7 @@ export class History<S> {
     this.entries = [this.entry(this.live(), label)];
     this.cursor = 0;
     this.changed();
+    this.committed(this.entries[0].id);
   }
 
   /** A knob was turned: committed with its run (see the class comment). */
@@ -87,6 +90,7 @@ export class History<S> {
       this.cursor--;
     }
     this.changed();
+    this.committed(this.entries[this.cursor].id);
     return true;
   }
 
@@ -113,6 +117,11 @@ export class History<S> {
       canRedo: this.cursor < this.entries.length - 1,
       entries: this.entries.map((e, i) => ({ id: e.id, label: e.label, time: e.time, current: i === this.cursor })),
     };
+  }
+
+  /** Whether version `id` is still in the timeline. */
+  has(id: number): boolean {
+    return this.entries.some((e) => e.id === id);
   }
 
   /** Version `id`'s state (not to be changed), for its thumbnail. */

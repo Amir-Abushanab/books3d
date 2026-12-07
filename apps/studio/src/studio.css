@@ -500,8 +500,8 @@
 }
 .b3-hist-thumb {
   flex: none;
-  width: 36px;
-  height: 24px;
+  width: 46px;
+  height: 30px;
   border-radius: 3px;
   box-shadow: inset 0 0 0 1px var(--b3-pop-hair);
 }

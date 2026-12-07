@@ -1056,10 +1056,80 @@ const prune = () => {
   }, 1000);
 };
 
-const history: History<Snapshot> = new History(snapshot, () => {
-  controls.update(history.state());
-  prune();
-});
+/**
+ * Each version's thumbnail: the book as it showed once the change had drawn (a frame from the
+ * engine, cropped to the book), as an object URL, let go when the version is.
+ */
+const shots = new Map<number, string>();
+const capture = (id: number, wait: number) =>
+  setTimeout(async () => {
+    if (!history.has(id)) return;
+    try {
+      const blob = await target.snapshot({ width: 360, type: "image/webp", quality: 0.85 });
+      const url = await cropToBook(blob);
+      if (!history.has(id)) return URL.revokeObjectURL(url);
+      shots.set(id, url);
+      controls.update(history.state());
+    } catch {
+      // No thumbnail: the list draws the version's colours instead.
+    }
+  }, wait);
+/** The book in a frame (whatever is close to opaque), with a little room round it. */
+async function cropToBook(blob: Blob): Promise<string> {
+  const img = await createImageBitmap(blob);
+  const c = document.createElement("canvas");
+  c.width = img.width;
+  c.height = img.height;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  if (!g) throw new Error("no 2D canvas");
+  g.drawImage(img, 0, 0);
+  img.close();
+  const d = g.getImageData(0, 0, c.width, c.height).data;
+  let [x0, y0, x1, y1] = [c.width, c.height, -1, -1];
+  for (let y = 0; y < c.height; y++) {
+    for (let x = 0; x < c.width; x++) {
+      if (d[(y * c.width + x) * 4 + 3] < 250) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  const out = document.createElement("canvas");
+  if (x1 < 0) {
+    out.width = c.width;
+    out.height = c.height;
+    out.getContext("2d")?.drawImage(c, 0, 0);
+  } else {
+    const pad = Math.round(0.04 * Math.max(x1 - x0, y1 - y0));
+    [x0, y0, x1, y1] = [Math.max(0, x0 - pad), Math.max(0, y0 - pad), Math.min(c.width - 1, x1 + pad), Math.min(c.height - 1, y1 + pad)];
+    out.width = x1 - x0 + 1;
+    out.height = y1 - y0 + 1;
+    out.getContext("2d")?.drawImage(c, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+  }
+  const small = await new Promise<Blob | null>((r) => out.toBlob(r, "image/webp", 0.85));
+  if (!small) throw new Error("no image");
+  return URL.createObjectURL(small);
+}
+
+let first = true;
+const history: History<Snapshot> = new History(
+  snapshot,
+  () => {
+    controls.update(history.state());
+    prune();
+    for (const [id, url] of shots) {
+      if (history.has(id)) continue;
+      URL.revokeObjectURL(url);
+      shots.delete(id);
+    }
+  },
+  (id) => {
+    // Once the change has drawn (the cover redrawn, a turn landed); the first, once the book is up.
+    capture(id, first ? 2000 : 700);
+    first = false;
+  },
+);
 
 /** Puts snapshot `s` back: its pictures first (they load from IndexedDB), then everything at once. */
 let restoring = 0;
@@ -1112,6 +1182,8 @@ const redo = () => {
 
 /** A version's thumbnail: its cover's picture, else its cover and paper colours as a small open book. */
 const thumb = (id: number): string => {
+  const shot = shots.get(id);
+  if (shot) return `url("${shot}") center / contain no-repeat, var(--surface-bg)`;
   const v = history.get(id);
   if (!v) return "";
   const key = pictureKey();
