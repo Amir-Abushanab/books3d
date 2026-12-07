@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PAGES } from "./book1.ts";
+import { geometry, order, pageHtml } from "./pages.ts";
 import { bounds, INK, plateSvg, textHtml, textLine } from "./render.ts";
 import type { Block, Plate } from "./types.ts";
 
@@ -92,5 +93,22 @@ describe("Byrne's Euclid, Book I", () => {
     // A word holding a symbol and its punctuation stays whole.
     expect(textLine("the line ({AB}), and", { f: plate })).toMatch(/^the line <span class="y-nw">\(<svg[\s\S]*\),<\/span> and$/);
     expect(Object.values(INK)).toEqual(["#e4533a", "#f0b53a", "#24528f", "#1d1d1b"]);
+  });
+
+  it("lays the pages on their own sides: half-title and title on rectos, odd folios on rectos, a blank facing page 1", () => {
+    const pages = order(PAGES);
+    expect(pages.length % 2).toBe(0);
+    expect(pages[0]?.html).toBe("half");
+    expect(pages[2]?.html).toBe("title");
+    pages.forEach(({ page }, i) => {
+      if (!page?.folio || page.folioAt === "foot") return;
+      const roman = { xviii: 18, xix: 19, xx: 20, xxi: 21, xxii: 22, xxiii: 23 }[page.folio];
+      expect((roman ?? Number(page.folio)) % 2, page.folio).toBe((i + 1) % 2);
+    });
+    const one = pages.findIndex(({ page }) => page?.folio === "B");
+    expect(one % 2).toBe(0);
+    expect(pages[one - 1]?.page).toBeNull();
+    const first = PAGES.find((p) => p.folio === "B");
+    if (first) expect(pageHtml(first, geometry(528, 0.78), true)).toContain('class="y-euclid">Euclid.</p>');
   });
 });

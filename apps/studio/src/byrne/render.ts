@@ -203,6 +203,18 @@ const SIGNS: Record<string, string> = {
   "∥": inline(0.45, 0.8, "0 0 10 10", `<path d="M3 0V10M7 0V10" stroke="${INK.k}" stroke-width="1.3" fill="none"/>`, "by-g"),
   "⊏": inline(0.6, 0.6, "0 0 10 10", `<path d="M9.5 0.8H1V9.2H9.5" stroke="${INK.k}" stroke-width="1.2" fill="none"/>`, "by-g"),
   "⊐": inline(0.6, 0.6, "0 0 10 10", `<path d="M0.5 0.8H9V9.2H0.5" stroke="${INK.k}" stroke-width="1.2" fill="none"/>`, "by-g"),
+  // A brace's pieces, one to a line, a line's height tall so they join from line to line.
+  ...Object.fromEntries(
+    (
+      [
+        ["⎧", "M9 1Q3 1 3 7V20"],
+        ["⎩", "M3 0V13Q3 19 9 19"],
+        ["⎫", "M1 1Q7 1 7 7V20"],
+        ["⎭", "M7 0V13Q7 19 1 19"],
+        ["⎬", "M3 0V7Q3 10 9 10Q3 10 3 13V20"],
+      ] as const
+    ).map(([c, d]) => [c, inline(0.5, 1.62, "0 0 10 20", `<path d="${d}" stroke="${INK.k}" stroke-width="1.1" fill="none"/>`, "by-g")]),
+  ),
   "=": inline(0.9, 0.5, "0 0 18 10", `<path d="M1 2.8H17M1 7.2H17" stroke="${INK.k}" stroke-width="1.7" fill="none"/>`, "by-g"),
   "≠": inline(0.6, 0.6, "0 0 10 10", `<path d="M0.5 3.4H9.5M0.5 6.6H9.5M7 0.5L3 9.5" stroke="${INK.k}" stroke-width="1" fill="none"/>`, "by-g"),
   "=rt": inline(
@@ -238,13 +250,12 @@ export function textHtml(text: string, plates: Record<string, Plate>): string {
   };
   let italic = false;
   let out = "";
-  for (const part of text.split(/(\{[^}]*\}|_|[∴∵⊥∥⊏⊐≠]| = )/)) {
+  for (const part of text.split(/(\{[^}]*\}|_|[∴∵⊥∥⊏⊐≠⎧⎩⎫⎭⎬]|(?<![^ ])=(?![^ ]))/)) {
     if (!part) continue;
     if (part === "_") {
       out += italic ? "</i>" : "<i>";
       italic = !italic;
-    } else if (part === " = ") out += ` ${SIGNS["="]} `;
-    else if (SIGNS[part]) out += SIGNS[part];
+    } else if (SIGNS[part]) out += SIGNS[part];
     else if (part.startsWith("{")) {
       const [body = "", at] = part.slice(1, -1).split("@");
       const h = at ? Number(at) : undefined;

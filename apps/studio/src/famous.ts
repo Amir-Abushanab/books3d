@@ -71,6 +71,47 @@ export const FAMOUS: FamousBook[] = [
     load: () => import("./quran/index.ts").then((m) => m.load()),
   },
   {
+    id: "byrne",
+    name: "Byrne's Euclid",
+    description:
+      "Oliver Byrne's Euclid of 1847, Book I's definitions, postulates, axioms and first twelve propositions, with XLVI and XLVII (Pythagoras), each page as printed: proofs written in red, yellow and blue shapes and black lines set inline in place of letters, coloured plates, Caslon type and ornamented initials, in a cloth quarto stamped blind and gilt.",
+    swatch:
+      "linear-gradient(135deg, transparent 6px, #e4533a 6px 9px, transparent 9px) 4px 3px / 9px 9px no-repeat, linear-gradient(#f0b53a, #f0b53a) 3px 10px / 4px 4px no-repeat, linear-gradient(#2b5f87, #2b5f87) 8px 10px / 5px 4px no-repeat, #5b1f1c",
+    design: {
+      aspect: 0.78,
+      binding: "case",
+      bound: "side",
+      jacket: false,
+      thickness: 1.5,
+      cover: "#5b1f1c",
+      accent: "#d4af5a",
+      paper: "#f7f3e3",
+      ink: "#1d1d1b",
+      endpaper: "#ece3c6",
+      edges: "plain",
+      ribbon: null,
+      headbands: "#9a6a3e",
+      spine: "round",
+    },
+    // Good rag paper in a quarto: leaves that turn over steadily and curl a little.
+    params: { damping: 0.34, sweepMaxDeg: 196, flop: 0.55, tipFlop: 1.3, curlRad: 6, span: 32 },
+    credits: [
+      {
+        text: "Text and plates: Oliver Byrne, The First Six Books of the Elements of Euclid (1847), public domain; transcribed and drawn for Book Studio from scans of the 1847 printing.",
+        href: "https://archive.org/details/firstsixbooksofe00byrn",
+      },
+      {
+        text: "Font: Libre Caslon Text, The Libre Caslon Text Project Authors, SIL Open Font License 1.1 (with a long s added).",
+        href: "https://github.com/google/fonts/tree/main/ofl/librecaslontext",
+      },
+      {
+        text: "Font: UnifrakturMaguntia (as Euclid Fraktur, cut down to one word), SIL Open Font License 1.1.",
+        href: "https://github.com/google/fonts/tree/main/ofl/unifrakturmaguntia",
+      },
+    ],
+    load: () => import("./byrne/index.ts").then((m) => m.load()),
+  },
+  {
     id: "analects",
     name: "The Analects",
     description:
