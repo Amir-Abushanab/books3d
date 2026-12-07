@@ -1222,7 +1222,12 @@ export function coverFor(title: string, author: string, no: number, look: CoverL
       const metal = L.accent;
       const c: Ctx = { d: new Pen(g, pass, L, metal), L, F: L.front, B: L.back, S: L.spine, H: L.height, title, author, ground: L.cover, metal, no };
       if (pass === "art") swatch(g, L, holo);
-      onBoards(g, c, design.front, design.back ?? seriesBack);
+      // A design that only names its title block (`type`) has it set after its own front.
+      const front = (c: Ctx) => {
+        design.front(c);
+        if (design.type) frontType(c, design.type);
+      };
+      onBoards(g, c, front, design.back ?? seriesBack);
       spine(c, design.spine);
       if (look.varnish && pass === "gloss") {
         g.fillStyle = "#fff";

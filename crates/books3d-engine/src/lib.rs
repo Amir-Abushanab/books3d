@@ -7,6 +7,7 @@
 //! physics' page frame (x across from the spine, y up the page, z through the stack toward the
 //! reader), turned about the spine by the physics' frame yaw, scaled and tilted back a little.
 
+mod extras;
 mod gpu;
 mod mesh;
 mod parts;
@@ -54,14 +55,21 @@ pub struct Design {
     /// sizes (`Design::with_aspect` sets both from the page's width over its height).
     pub stretch: f32,
     pub size: f32,
+    /// How it is bound: `CASE` (a hardcover), `PAPERBACK` (a soft cover glued to the block); a zine
+    /// is `zine`.
+    pub binding: u8,
 }
+
+/// `Design::binding`'s values.
+pub const CASE: u8 = 0;
+pub const PAPERBACK: u8 = 1;
 
 impl Design {
     /// The fields in a fixed order, for hosts that pass numbers: leaves, page, thickness, dark (0 or
     /// 1), then the cover, paper, ink, endpaper and accent colours (sRGB, 0…1), then open, zine and
-    /// rtl (0 or 1), then the page's stretch and the book's scale (see `with_aspect`). `@books3d/core`
-    /// writes the same.
-    pub const FIELDS: usize = 24;
+    /// rtl (0 or 1), then the page's stretch and the book's scale (see `with_aspect`), the binding.
+    /// `@books3d/core` writes the same.
+    pub const FIELDS: usize = 25;
 
     /// Reads that layout; missing or non-finite values keep the defaults.
     pub fn from_slice(v: &[f32]) -> Self {
@@ -86,7 +94,13 @@ impl Design {
             rtl: at(21, 0.0) > 0.5,
             stretch: at(22, 1.0).clamp(0.2, 4.0),
             size: at(23, 1.0).clamp(0.3, 3.0),
+            binding: at(24, 0.0) as u8,
         }
+    }
+
+    /// Whether it draws anything from the `extras` part (another binding's parts, or details).
+    pub fn extras(&self) -> bool {
+        self.binding == PAPERBACK
     }
 
     /// The design for a page `aspect` wide over its height: its height in the physics' frame, and the
@@ -116,6 +130,7 @@ impl Default for Design {
             rtl: false,
             stretch: 1.0,
             size: 1.0,
+            binding: CASE,
         }
     }
 }
@@ -422,11 +437,11 @@ pub struct Stage {
 }
 
 impl Stage {
-    /// One book on its own. Loads the parts of the engine its design needs first (a zine's rules):
+    /// One book on its own. Loads the parts of the engine its design needs first (a zine's rules, another binding's parts):
     /// fails only when one couldn't be downloaded.
     pub async fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, design: Design, params: Params) -> Result<Self, LoadError> {
-        if design.zine {
-            load(Part::Zine).await?;
+        if design.zine || design.extras() {
+            load(Part::Binding).await?;
         }
         if !design.open {
             load(Part::Spin).await?;
@@ -446,8 +461,8 @@ impl Stage {
         selected: usize,
     ) -> Result<Self, LoadError> {
         load(Part::Shelf).await?;
-        if designs.iter().any(|d| d.zine) {
-            load(Part::Zine).await?;
+        if designs.iter().any(|d| d.zine || d.extras()) {
+            load(Part::Binding).await?;
         }
         let n = designs.len().max(1);
         let selected = selected.min(n - 1);
@@ -515,10 +530,13 @@ impl Stage {
     }
 
     /// A book for `design`, open at `page` (or closed), landing there at once. A zine is a book until
-    /// its rules are loaded (`Part::Zine`).
+    /// its rules are loaded (`Part::Binding`).
     fn make_book(design: &Design, page: usize, params: Params, reduced: bool) -> Book {
         let mut book = Book::new(design.leaves, page.min(design.leaves - 1), design.thickness / books3d_sim::MODEL_THICKNESS / design.size, params);
         book.set_zine(if design.zine { parts::zine() } else { None });
+        if design.binding == PAPERBACK {
+            book.set_binding(books3d_sim::Binding::Paperback);
+        }
         if !design.open {
             book.set_instant(true);
             book.set_open(false);
@@ -638,7 +656,7 @@ impl Stage {
     /// the top and bottom faces of the blocks (and of leaves turning together).
     pub fn pages_drawn(&self) -> Vec<u32> {
         let book = self.book();
-        let (leaves, zine) = (book.leaf_count(), book.is_zine());
+        let (leaves, zine) = (book.leaf_count(), book.paper_covers());
         let mut out = Vec::new();
         let mut add = |leaf: usize| {
             for front in [true, false] {
@@ -831,12 +849,14 @@ impl Stage {
             // reference's stretched up the page (`Design::stretch`).
             let fit = (slot.design.size * slot.design.size).min(1.0);
             let drop = 0.5 * MODEL_SCALE * (PAGE_HEIGHT + 2.0 * BOARD_SQUARE) * (1.0 - slot.design.stretch * slot.design.size);
+            // Its spine flush with the others' along the front of the row: a deeper book stands back.
+            let recess = 0.5 * MODEL_SCALE * (PAGE_WIDTH + BOARD_OVERHANG - SPINE_BULGE) * (slot.design.size - 1.0);
             let (closed, mirror) = match self.shelved.get(i) {
                 // On the shelf: spine to the camera, turned face-out as far as it is, tilted a little
                 // after the mouse.
                 Some(b) => (
                     Pose {
-                        pos: Vec3::new(b.x, ROW_Y - drop, b.z),
+                        pos: Vec3::new(b.x, ROW_Y - drop, b.z - recess * (1.0 - b.turn)),
                         rot: tilt * Quat::from_rotation_y(0.5 * PI * (1.0 - b.turn)),
                         scale: MODEL_SCALE * slot.design.size,
                     },
@@ -1455,8 +1475,9 @@ impl Stage {
             if l.angle > 0.0 && l.angle < PI {
                 d -= if c == 0.0 { 24.0 } else { 6.0 } * l.angle.cos().abs();
             }
-            let front = mesh::page_id(l.leaf, leaves, true, book.is_zine());
-            let back = mesh::page_id(l.leaf, leaves, false, book.is_zine());
+            let paper = book.paper_covers();
+            let front = mesh::page_id(l.leaf, leaves, true, paper);
+            let back = mesh::page_id(l.leaf, leaves, false, paper);
             let slot = &self.slots[self.active];
             let cu = l.curl_uniforms;
             out.push(gpu::LeafSlot {
@@ -1513,7 +1534,7 @@ impl Stage {
                 // Books at rest are shut: their pages are drawn without textures.
                 let (mesh, counts) = slot.mesh.get_or_insert_with(|| {
                     let mut m = Vec::new();
-                    let counts = mesh::book_mesh(&slot.book, &|_| -1.0, &mut m);
+                    let counts = mesh::book_mesh(&slot.book, &slot.design, &|_| -1.0, &mut m);
                     (m, counts)
                 });
                 mesh::append(&mut fixed_mesh, mesh, *counts, i - first, true, &mut self.fixed_draws);
@@ -1523,7 +1544,7 @@ impl Stage {
         // The book in hand, this frame.
         let mut own = Vec::with_capacity(8192);
         let slot = &self.slots[self.active];
-        let counts = mesh::book_mesh(&slot.book, &|id| slot.layer(id), &mut own);
+        let counts = mesh::book_mesh(&slot.book, &slot.design, &|id| slot.layer(id), &mut own);
         let mut draws = self.fixed_draws.clone();
         let mut meshes = Vec::with_capacity(own.len());
         mesh::append(&mut meshes, &own, counts, self.active - first, false, &mut draws);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 const PAGE_WIDTH = 15.6 * 0.96 + 0.07;
 const PAGE_HEIGHT = 21.45 * 1.07;
-import { DEFAULT_PARAMS, PARAM_KEYS, PARAM_RANGES, designArray, paramsArray, rgb } from "./model.ts";
+import { DEFAULT_PARAMS, PARAM_KEYS, PARAM_RANGES, designArray, designFlag, paramsArray, rgb } from "./model.ts";
 
 describe("model", () => {
   it("lists every param once, in the engine's 34 fields", () => {
@@ -27,8 +27,8 @@ describe("model", () => {
     expect(rgb("#000000")).toEqual([0, 0, 0]);
     expect(rgb("#808080")[0]).toBeCloseTo(128 / 255, 5);
   });
-  it("writes a design in the engine's 24 fields", () => {
-    expect(designArray({})).toHaveLength(24);
+  it("writes a design in the engine's 25 fields", () => {
+    expect(designArray({})).toHaveLength(25);
     expect(designArray({ zine: true })[20]).toBe(1);
     expect(designArray({}, true)[21]).toBe(1);
     expect(designArray({})[21]).toBe(0);
@@ -36,8 +36,17 @@ describe("model", () => {
     expect(designArray({ open: false })[19]).toBe(0);
     expect(designArray({ page: 7 })[1]).toBe(7);
   });
+  it("writes the binding, a zine either way, and says which need the binding part", () => {
+    expect(designArray({})[24]).toBe(0);
+    expect(designArray({ binding: "paperback" })[24]).toBe(1);
+    expect(designArray({ binding: "zine" })[20]).toBe(1);
+    expect(designArray({ zine: true })[24]).toBe(2);
+    expect(designFlag(designArray({ binding: "paperback" }), 0, "extras")).toBe(true);
+    expect(designFlag(designArray({}), 0, "extras")).toBe(false);
+    expect(designFlag(designArray({ zine: true }), 0, "extras")).toBe(false);
+  });
   it("writes the reference's page shape exactly, and keeps a page's area", () => {
-    expect(Array.from(designArray({}).subarray(22))).toEqual([1, 1]);
+    expect(Array.from(designArray({}).subarray(22, 24))).toEqual([1, 1]);
     const [stretch, size] = designArray({ aspect: 1.4 }).slice(22);
     // Stretched up the page from the reference's width: height over width is 1 / 1.4.
     expect((PAGE_HEIGHT * stretch) / PAGE_WIDTH).toBeCloseTo(1 / 1.4, 5);

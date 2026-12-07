@@ -299,7 +299,8 @@ export const GRAIN_HINT = "The case's surface: woven cloth, paper over board, sm
 export const DESIGN: { [K in keyof Design]?: string } = {
   leaves: "How many leaves (the first and last are endpapers). More leaves means thinner paper, not a thicker book.",
   open: "Starts open, or closed on its front board until clicked.",
-  zine: "A stapled booklet: paper covers, no boards or foil, stiff paper, every leaf live and no cursor lean (16 leaves here).",
+  binding:
+    "Hardcover: boards hinged at the spine. Paperback: a soft cover glued flush to the block, turning as a stiff leaf and curling less than the pages. Zine: a stapled booklet of 16 leaves, every leaf live, no cursor lean.",
   thickness: "How thick the block of pages is. The spine widens and the cover is drawn again to fit (3.37 is a usual novel).",
   dark: "The lights only: warmer and dimmer, with a spotlight casting shadows. Book colours stay as they are.",
   cover: "The cloth of the boards (a zine's cover colour).",

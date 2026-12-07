@@ -18,12 +18,12 @@ pub(crate) struct Vertex {
     pub(crate) a3: [f32; 4],
 }
 
-fn vtx(p: Vec3, kind: f32, n: Vec3, w: f32, uv: Vec2, extra: [f32; 4]) -> Vertex {
+pub(crate) fn vtx(p: Vec3, kind: f32, n: Vec3, w: f32, uv: Vec2, extra: [f32; 4]) -> Vertex {
     Vertex { a0: [p.x, p.y, p.z, kind], a1: [n.x, n.y, n.z, w], a2: [uv.x, uv.y, 0.0, 0.0], a3: extra }
 }
 
 /// A chain node at height `y` in the page frame.
-fn at(n: Vec2, y: f32) -> Vec3 {
+pub(crate) fn at(n: Vec2, y: f32) -> Vec3 {
     Vec3::new(n.x, y, n.y)
 }
 
@@ -37,7 +37,7 @@ fn tangent(nodes: &[Vec2], k: usize) -> Vec2 {
     (b - a).normalize_or(Vec2::X)
 }
 
-fn quad(out: &mut Vec<Vertex>, a: Vertex, b: Vertex, c: Vertex, d: Vertex) {
+pub(crate) fn quad(out: &mut Vec<Vertex>, a: Vertex, b: Vertex, c: Vertex, d: Vertex) {
     out.extend_from_slice(&[a, b, c, b, d, c]);
 }
 
@@ -76,7 +76,7 @@ fn pack_layers(shown: f32, under: f32) -> f32 {
 pub(crate) fn block_faces(book: &Book, layer_of: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> u32 {
     let h = PAGE_HEIGHT;
     let leaves = book.leaf_count();
-    let zine = book.is_zine();
+    let zine = book.paper_covers();
     let mut chunk = 0;
     for side in 0..3 {
         let units = if side == 2 { CHUNK_UNITS } else { BLOCK_UNITS };
@@ -187,7 +187,7 @@ fn bezier(p: [Vec2; 4], t: f32) -> Vec2 {
 /// A slab between two profiles (`inner`, `outer`), `hc` tall: both faces, the end caps and the head
 /// and foot. `kinds`: inner face, outer face, edges. `u0` and `along` give the uv along the profile.
 /// `across`: the uv's x runs 0…1 along the whole profile (else in page widths).
-fn slab(out: &mut Vec<Vertex>, inner: &[Vec2], outer: &[Vec2], hc: f32, kinds: [f32; 3], caps: [bool; 2], across: bool) {
+pub(crate) fn slab(out: &mut Vec<Vertex>, inner: &[Vec2], outer: &[Vec2], hc: f32, kinds: [f32; 3], caps: [bool; 2], across: bool) {
     let n = inner.len();
     let mut along = vec![0.0f32; n];
     for k in 1..n {
@@ -224,7 +224,7 @@ fn slab(out: &mut Vec<Vertex>, inner: &[Vec2], outer: &[Vec2], hc: f32, kinds: [
 }
 
 /// The spine's rounded back from one board's root (`a`) to the other's, bulging out `bulge`.
-fn spine_curve(a: Vec2, b: Vec2, bulge: f32) -> Vec<Vec2> {
+pub(crate) fn spine_curve(a: Vec2, b: Vec2, bulge: f32) -> Vec<Vec2> {
     let k = Vec2::new(-(bulge + 0.25 * (a - b).length()), 0.0);
     let p = [a, a + k, b + k, b];
     (0..=12).map(|i| bezier(p, i as f32 / 12.0)).collect()
@@ -241,8 +241,8 @@ pub(crate) fn spine_aspect(book: &Book) -> f32 {
 /// cloth, 4 the back board's, 5 the spine's; 1 the endpaper inside, 2 edges, 3 the spine's inside),
 /// and the endpapers' hinge strips that bridge each board to the block in the gutter.
 pub(crate) fn boards(book: &Book, out: &mut Vec<Vertex>) {
-    // A zine has no boards: its covers are its first and last leaves.
-    if book.is_zine() {
+    // A zine and a paperback have no boards: their covers are their first and last leaves.
+    if book.paper_covers() {
         return;
     }
     let hc = PAGE_HEIGHT + 2.0 * BOARD_SQUARE;
@@ -271,13 +271,17 @@ pub(crate) fn boards(book: &Book, out: &mut Vec<Vertex>) {
 
 /// A book's whole mesh: the blocks' page faces, a turning chunk's, edges, then boards; returns how
 /// many of each.
-pub(crate) fn book_mesh(book: &Book, layer: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> [u32; 4] {
+pub(crate) fn book_mesh(book: &Book, design: &crate::Design, layer: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> [u32; 4] {
     let start = out.len();
     let chunk = block_faces(book, layer, out);
     let faces = (out.len() - start) as u32;
     block_edges(book, out);
     let edges = (out.len() - start) as u32 - faces;
     boards(book, out);
+    // What else the binding and its details draw (a paperback's spine…), once their part is in.
+    if let Some(extras) = crate::parts::extras() {
+        extras(book, design, out);
+    }
     let boards = (out.len() - start) as u32 - faces - edges;
     [faces - chunk, chunk, edges, boards]
 }

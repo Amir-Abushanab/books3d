@@ -180,7 +180,16 @@ export interface Design {
   page: number;
   /** Whether it starts open; closed, it shows its front board, and a click opens it. */
   open: boolean;
-  /** A zine: a stapled booklet of at most 32 leaves with paper covers, every leaf live, stiffer paper that bends half as far; tapping a cover closes it. */
+  /**
+   * How the book is bound:
+   * - `"case"` (the default): a hardcover, its boards hinged at the spine, endpapers inside;
+   * - `"paperback"`: a soft cover glued flush to the block's spine (no boards, no overhang, no
+   *   endpapers): its first and last leaves are the cover, which turns as a stiffer leaf does, curling
+   *   less than the pages under the hand and as it opens, and shows its art as printed paper;
+   * - `"zine"`: a stapled booklet (as `zine: true`).
+   */
+  binding: Binding;
+  /** A zine: a stapled booklet of at most 32 leaves with paper covers, every leaf live, stiffer paper that bends half as far; tapping a cover closes it. The same as `binding: "zine"`. */
   zine: boolean;
   /** The book's thickness in the reference book's units (3.374 is the reference). */
   thickness: number;
@@ -208,6 +217,7 @@ export const DEFAULT_DESIGN: Design = {
   leaves: 120,
   page: 1,
   open: true,
+  binding: "case",
   zine: false,
   thickness: 3.374,
   dark: false,
@@ -231,8 +241,18 @@ export function rgb(hex: string): [number, number, number] {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
-/** Whether a design in `designArray`'s layout, starting at `offset`, starts open or is a zine. */
-export function designFlag(designs: Float32Array, offset: number, flag: "open" | "zine"): boolean {
+/** A design's binding (`Design.binding`). */
+export type Binding = "case" | "paperback" | "zine";
+
+/** The engine's code for a binding (`books3d_engine::Design::binding`). */
+const BINDINGS: Record<Binding, number> = { case: 0, paperback: 1, zine: 2 };
+
+/** Whether a design is a zine (`zine: true`, or `binding: "zine"`). */
+export const isZine = (d: Partial<Design>): boolean => d.zine === true || d.binding === "zine";
+
+/** Whether a design in `designArray`'s layout, starting at `offset`, starts open, is a zine, or draws extras (another binding's parts, or details): what parts of the engine it needs. */
+export function designFlag(designs: Float32Array, offset: number, flag: "open" | "zine" | "extras"): boolean {
+  if (flag === "extras") return [1].includes(designs[offset + 24] ?? 0);
   return (designs[offset + (flag === "open" ? 19 : 20)] ?? 0) > 0.5;
 }
 
@@ -250,8 +270,9 @@ export function designArray(d: Partial<Design>, rtl = false): Float32Array {
     ...rgb(full.endpaper),
     ...rgb(full.accent),
     full.open ? 1 : 0,
-    full.zine ? 1 : 0,
+    isZine(full) ? 1 : 0,
     rtl ? 1 : 0,
     ...shapeOf(full.aspect),
+    isZine(full) ? BINDINGS.zine : (BINDINGS[full.binding] ?? 0),
   ]);
 }

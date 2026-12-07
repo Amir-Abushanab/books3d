@@ -1995,3 +1995,53 @@ fn a_wheel_landing_exactly_on_a_step_back_takes_it_once_and_returns() {
     let got = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the wheel loop never ends");
     assert_eq!(got, (9, 11, 10));
 }
+
+/// Over a turn back of the first leaf (the cover, on a paperback): its largest bend (the turn of
+/// its tangent from spine to fore-edge) and its largest curl.
+fn first_leaf_turn(binding: Binding) -> (f32, f32) {
+    let mut r = Run::new(40, 1, 60.0);
+    r.book.set_binding(binding);
+    r.seconds(2.0);
+    assert!(r.book.flip(-1));
+    let (mut bend, mut curl) = (0.0f32, 0.0f32);
+    for _ in 0..180 {
+        r.frame();
+        let l = r.leaf(0);
+        let n = &l.nodes;
+        let (a, b) = (n[1] - n[0], n[NODES - 1] - n[NODES - 2]);
+        bend = bend.max(a.angle_to(b).abs());
+        curl = curl.max(l.curl_uniforms.amount);
+    }
+    assert_eq!(r.book.split(), 0);
+    (bend, curl)
+}
+
+#[test]
+fn a_paperback_cover_turns_as_a_stiffer_leaf_and_curls_less() {
+    let (case_bend, case_curl) = first_leaf_turn(Binding::Case);
+    let (bend, curl) = first_leaf_turn(Binding::Paperback);
+    assert!(case_bend > 0.2 && bend < 0.75 * case_bend, "bend {bend} against a page's {case_bend}");
+    assert!(case_curl > 0.0 && (curl - COVER_CURL * case_curl).abs() < 0.05 * case_curl, "curl {curl} against a page's {case_curl}");
+    // Its covers are its first and last leaves; a hardcover's are boards.
+    let mut b = Book::new(40, 1, 0.8, Params::default());
+    assert!(!b.paper_covers());
+    b.set_binding(Binding::Paperback);
+    assert!(b.paper_covers());
+}
+
+#[test]
+fn a_paperbacks_pages_turn_as_a_hardcovers() {
+    // Leaves other than the covers pose exactly as a hardcover's.
+    for binding in [Binding::Case, Binding::Paperback] {
+        let mut r = Run::new(40, 10, 60.0);
+        r.book.set_binding(binding);
+        r.seconds(1.0);
+        r.book.flip(1);
+        r.seconds(0.3);
+        let mut c = Run::new(40, 10, 60.0);
+        c.seconds(1.0);
+        c.book.flip(1);
+        c.seconds(0.3);
+        assert_eq!(r.leaf(10).nodes, c.leaf(10).nodes, "{binding:?}");
+    }
+}

@@ -91,6 +91,21 @@ const LAND_CUE: f32 = 0.3;
 const RIFFLE_SPEED: f32 = 0.18;
 const RIFFLE_EASE: f32 = 0.2;
 
+/// How a book is bound (a zine is set apart, by `Book::set_zine`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Binding {
+    /// A hardcover: boards hinged at the spine, endpapers inside.
+    #[default]
+    Case,
+    /// A paperback: its first and last leaves are a soft cover glued to the block's spine, turning
+    /// as leaves do but stiffer (`COVER_BEND` of a page's bend, `COVER_CURL` of its curl).
+    Paperback,
+}
+
+/// A paperback's cover bends this share of a page's bend, and curls this share of its curl.
+pub const COVER_BEND: f32 = 0.45;
+pub const COVER_CURL: f32 = 0.4;
+
 /// Where a pointer is over the open book: which half (left of the spine on screen), U from the spine
 /// (0) to the fore-edge (1) and V from the foot (0) to the head (1), and the leaf under it if it is
 /// on the fore-edge of that side's block (or of a bunch gathered there).
@@ -186,6 +201,7 @@ pub struct Book {
     /// A zine's rules, if it is one: a stapled booklet, every leaf live, no boards (its first and
     /// last leaves are covers).
     zine: Option<&'static dyn Zine>,
+    binding: Binding,
     /// The open/close timeline, and its page progress this frame (1: open).
     look: Look,
     open: f32,
@@ -261,6 +277,7 @@ impl Book {
             tip_fold: vec![0.0; WINDOW],
             tip_easing: false,
             zine: None,
+            binding: Binding::Case,
             look: Look::new(true),
             open: 1.0,
             prev_open: 1.0,
@@ -642,6 +659,21 @@ impl Book {
         self.zine.is_some()
     }
 
+    /// Binds the book as `binding` (a book is a hardcover until told otherwise).
+    pub fn set_binding(&mut self, binding: Binding) {
+        self.binding = binding;
+        self.pose();
+    }
+
+    pub fn binding(&self) -> Binding {
+        self.binding
+    }
+
+    /// Whether its first and last leaves are its covers (a zine's or a paperback's), with no boards.
+    pub fn paper_covers(&self) -> bool {
+        self.zine.is_some() || self.binding == Binding::Paperback
+    }
+
     fn window_first(&self) -> usize {
         let w = self.window() as isize;
         let max_first = self.leaf_count as isize - w;
@@ -893,10 +925,16 @@ impl Book {
         }
         self.update_hover();
         self.update_gather();
+        let covers = self.binding == Binding::Paperback;
+        let last = self.leaf_count - 1;
         for l in &mut self.leaves {
             l.update_flop(&self.params, fdt, now_ms);
             let pointer_y = self.hover.map_or(0.0, |h| h.ndc.y.clamp(-1.0, 1.0));
             l.update_curl(&self.params, self.open, dt, fdt, pointer_y);
+            // A paperback's cover curls less than its pages.
+            if covers && (l.leaf == 0 || l.leaf == last) {
+                l.curl_uniforms.amount *= COVER_CURL;
+            }
         }
         self.update_cursor_lift(raw.min(0.25));
         self.pose();
@@ -1348,6 +1386,7 @@ impl Book {
         let zine = self.zine;
         let w = self.leaves.len();
         let since = self.revealed_at.map(|t| (self.now - t) as f32);
+        let (covers, last) = (self.binding == Binding::Paperback, self.leaf_count - 1);
         for (i, (l, reveal)) in self.leaves.iter_mut().zip(reveal).enumerate() {
             let a = l.render_angle;
             let pa = clamp01(a / PI);
@@ -1359,7 +1398,7 @@ impl Book {
                 None => (side * reveal * open2, 0.0),
             };
             let mut c = Curve::new(
-                sweep,
+                if covers && (l.leaf == 0 || l.leaf == last) { sweep * COVER_BEND } else { sweep },
                 front_relax(fill, p.page_front_power, 0.0),
                 p.end_reverse,
                 p.reverse_power,

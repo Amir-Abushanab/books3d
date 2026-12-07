@@ -42,9 +42,10 @@ async function hasWebGPU(): Promise<boolean> {
 /**
  * The engine's lazily loaded parts (crates/books3d-engine/src/parts.rs): each is a wasm chunk that
  * downloads the first time a book needs it. `shelf`: a row of books; `spin`: the closed book turned in
- * the hand, its boards flapping; `zine`: a zine's rules; `read`: read mode on a phone.
+ * the hand, its boards flapping; `binding`: a zine's rules, and what other bindings and a book's details
+ * draw (a paperback's spine); `read`: read mode on a phone.
  */
-type Part = "shelf" | "spin" | "zine" | "read";
+type Part = "shelf" | "spin" | "binding" | "read";
 
 /** What the page uses of a build (both builds have the same). */
 interface Engine {
@@ -93,7 +94,7 @@ function partsFor(o: MountOptions, readMode: boolean): Part[] {
   // A shelf's books stay in the row (no spin in the hand); a closed book on its own turns in the hand.
   const parts = new Set<Part>(o.shelf ? ["shelf"] : []);
   for (let i = 0; i < o.designs.length; i += fields) {
-    if (designFlag(o.designs, i, "zine")) parts.add("zine");
+    if (designFlag(o.designs, i, "zine") || designFlag(o.designs, i, "extras")) parts.add("binding");
     if (!o.shelf && !designFlag(o.designs, i, "open")) parts.add("spin");
   }
   if (readMode) parts.add("read");

@@ -121,6 +121,14 @@ export const PRESETS: Preset[] = [
   },
 
   {
+    id: "book-novel",
+    group: "book",
+    name: "Paperback novel",
+    description: "A paperback in a matte printed cover over cream pages, the cover turning as a stiff leaf.",
+    parts: ["paperback", "matte", "cream", "shape-octavo"],
+    bookOnly: true,
+  },
+  {
     id: "book-landscape",
     group: "book",
     name: "Landscape art book",
@@ -181,16 +189,16 @@ export const PRESETS: Preset[] = [
     name: "Hardcover",
     description: "The studio's own: a sewn hardback whose pages arc over and land softly.",
     allParams: true,
-    design: { zine: false, thickness: DEFAULT_DESIGN.thickness },
+    design: { binding: "case", thickness: DEFAULT_DESIGN.thickness },
   },
   {
     id: "paperback",
     group: "feel",
     name: "Paperback",
-    description: "Thinner, floppier pages that whip over quickly and curl readily under the hand.",
+    description: "A soft cover glued to the block over thinner, floppier pages that whip over quickly and curl readily under the hand.",
     allParams: true,
     params: { damping: 0.24, sweepMaxDeg: 216, flop: 0.9, tipFlop: 1.9, curlRad: 7.6, span: 28, hoverFrac: 0.2, halfTurnWidth: 0.6 },
-    design: { zine: false, thickness: 2.4 },
+    design: { binding: "paperback", thickness: 2.4 },
   },
   {
     id: "tome",
@@ -199,7 +207,7 @@ export const PRESETS: Preset[] = [
     description: "A thick book of heavy stock: pages swing over slowly, stand stiffer and curl less.",
     allParams: true,
     params: { damping: 0.42, timeScale: 0.85, sweepMaxDeg: 190, flop: 0.35, tipFlop: 1.1, curlRad: 5.4, span: 36, halfTurnWidth: 0.95, maxReading: 0.12 },
-    design: { zine: false, thickness: 5.4 },
+    design: { binding: "case", thickness: 5.4 },
   },
   {
     id: "thin",
@@ -208,7 +216,7 @@ export const PRESETS: Preset[] = [
     description: "Fine, light leaves that drape, sag past upright and lift at a hover.",
     allParams: true,
     params: { damping: 0.2, sweepMaxDeg: 216, flop: 1.1, tipFlop: 2, curlRad: 8, span: 22, endReverse: 0.12, hoverFrac: 0.28 },
-    design: { zine: false, thickness: 2.8 },
+    design: { binding: "case", thickness: 2.8 },
   },
   {
     id: "board",
@@ -217,7 +225,7 @@ export const PRESETS: Preset[] = [
     description: "Card leaves for small hands: they barely bend, hardly curl and stand up off the spine.",
     allParams: true,
     params: { damping: 0.3, sweepMaxDeg: 165, flop: 0.1, tipFlop: 0.3, endReverse: 0.02, curlRad: 2.2, span: 40, hoverFrac: 0.06 },
-    design: { zine: false, thickness: 4.5 },
+    design: { binding: "case", thickness: 4.5 },
   },
   {
     id: "zine",
@@ -225,7 +233,7 @@ export const PRESETS: Preset[] = [
     name: "Zine",
     description: "A stapled booklet of 16 leaves: paper covers, stiff paper, every leaf live.",
     allParams: true,
-    design: { zine: true, thickness: 0.4 },
+    design: { binding: "zine", thickness: 0.4 },
     bookOnly: true,
   },
 

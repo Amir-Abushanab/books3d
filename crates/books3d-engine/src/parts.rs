@@ -4,7 +4,8 @@
 //! waiting, from here.
 //!
 //! - `shelf`: a row of books and the way it steps (`books3d_sim::Row`);
-//! - `zine`: a zine's own rules (`books3d_sim::ZINE`);
+//! - `binding`: a zine's own rules (`books3d_sim::ZINE`), and what other bindings and a book's
+//!   details draw beside the case (`crate::extras`);
 //! - `read`: read mode, for phones (`books3d_sim::ReadView` and the stage's touch handling);
 //! - `spin`: the closed book turned in the hand, its boards flapping (`books3d_sim::Spin`).
 //!
@@ -18,19 +19,19 @@ use std::sync::OnceLock;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Shelf,
-    Zine,
+    Binding,
     Read,
     Spin,
 }
 
 impl Part {
-    pub const ALL: [Part; 4] = [Part::Shelf, Part::Zine, Part::Read, Part::Spin];
+    pub const ALL: [Part; 4] = [Part::Shelf, Part::Binding, Part::Read, Part::Spin];
 
     /// Its split point's name (the web build's `split_<name>` chunk).
     pub const fn name(self) -> &'static str {
         match self {
             Part::Shelf => "shelf",
-            Part::Zine => "zine",
+            Part::Binding => "binding",
             Part::Read => "read",
             Part::Spin => "spin",
         }
@@ -204,15 +205,25 @@ fn shelf_part() -> Result<NewRow, ChunkUnavailable> {
     Ok(new_row)
 }
 
-#[wasm_split_helpers::wasm_split(zine, fallible)]
-fn zine_part() -> Result<&'static dyn Zine, ChunkUnavailable> {
-    Ok(&books3d_sim::ZINE)
+/// The `binding` part: a zine's rules, and what other bindings and details draw.
+#[derive(Clone, Copy)]
+pub(crate) struct Kit {
+    zine: &'static dyn Zine,
+    extras: Extras,
+}
+
+#[wasm_split_helpers::wasm_split(binding, fallible)]
+fn binding_part() -> Result<Kit, ChunkUnavailable> {
+    Ok(Kit { zine: &books3d_sim::ZINE, extras: crate::extras::append })
 }
 
 #[wasm_split_helpers::wasm_split(read, fallible)]
 fn read_part() -> Result<&'static dyn crate::read::Reader, ChunkUnavailable> {
     Ok(&crate::read::READER)
 }
+
+/// What a book's binding and details add to its mesh, after its boards.
+pub(crate) type Extras = fn(&books3d_sim::Book, &crate::Design, &mut Vec<crate::mesh::Vertex>);
 
 #[wasm_split_helpers::wasm_split(spin, fallible)]
 fn spin_part() -> Result<NewHand, ChunkUnavailable> {
@@ -221,7 +232,7 @@ fn spin_part() -> Result<NewHand, ChunkUnavailable> {
 
 static SHELF: OnceLock<NewRow> = OnceLock::new();
 static SPIN: OnceLock<NewHand> = OnceLock::new();
-static ZINE: OnceLock<&'static dyn Zine> = OnceLock::new();
+static BINDING: OnceLock<Kit> = OnceLock::new();
 static READ: OnceLock<&'static dyn crate::read::Reader> = OnceLock::new();
 
 /// Loads `part` (on the web, downloads its chunk the first time). Fails only when the download
@@ -230,7 +241,7 @@ pub async fn load(part: Part) -> Result<(), LoadError> {
     let err = |_| LoadError { part };
     match part {
         Part::Shelf if SHELF.get().is_none() => _ = SHELF.set(shelf_part().await.map_err(err)?),
-        Part::Zine if ZINE.get().is_none() => _ = ZINE.set(zine_part().await.map_err(err)?),
+        Part::Binding if BINDING.get().is_none() => _ = BINDING.set(binding_part().await.map_err(err)?),
         Part::Read if READ.get().is_none() => _ = READ.set(read_part().await.map_err(err)?),
         Part::Spin if SPIN.get().is_none() => _ = SPIN.set(spin_part().await.map_err(err)?),
         _ => {}
@@ -242,7 +253,7 @@ pub async fn load(part: Part) -> Result<(), LoadError> {
 pub fn loaded(part: Part) -> bool {
     match part {
         Part::Shelf => SHELF.get().is_some(),
-        Part::Zine => ZINE.get().is_some(),
+        Part::Binding => BINDING.get().is_some(),
         Part::Read => READ.get().is_some(),
         Part::Spin => SPIN.get().is_some(),
     }
@@ -257,7 +268,11 @@ pub(crate) fn hand() -> Option<NewHand> {
 }
 
 pub(crate) fn zine() -> Option<&'static dyn Zine> {
-    ZINE.get().copied()
+    BINDING.get().map(|k| k.zine)
+}
+
+pub(crate) fn extras() -> Option<Extras> {
+    BINDING.get().map(|k| k.extras)
 }
 
 pub(crate) fn reader() -> Option<&'static dyn crate::read::Reader> {

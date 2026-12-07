@@ -1,5 +1,5 @@
 import { leavesFor, resolveContent, type BookContent, type Content } from "./content.ts";
-import { DEFAULT_DESIGN, DEFAULT_PARAMS, designArray, paramsArray, type Design, type Params } from "./model.ts";
+import { DEFAULT_DESIGN, DEFAULT_PARAMS, designArray, designFlag, isZine, paramsArray, type Design, type Params } from "./model.ts";
 import { lookOf, mount, type Backend, type Mounted } from "./mount.ts";
 
 export type { Backend } from "./mount.ts";
@@ -147,9 +147,10 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
         // New colours, thickness or shape: the pages' ink, and the cover drawn again (its spine's width changes with the thickness, its boards' with the shape).
         if ((["ink", "cover", "accent", "thickness", "aspect"] as const).some((k) => next[k] !== was[k])) m.setContent(0, content, lookOf(next));
       };
-      // A zine waits for its part of the engine; a closed book starts loading its hand.
+      // A zine and another binding's parts wait for their part of the engine; a closed book starts loading its hand.
       if (!next.open) void m.need("spin").then(m.wake, () => {});
-      if (next.zine) m.need("zine").then(apply, (e: unknown) => console.error(`books3d: ${(e as Error)?.message ?? e}`));
+      if (isZine(next) || designFlag(designArray(next), 0, "extras"))
+        m.need("binding").then(apply, (e: unknown) => console.error(`books3d: ${(e as Error)?.message ?? e}`));
       else apply();
     },
     setContent(c) {

@@ -5,6 +5,7 @@ import {
   DEFAULT_ASPECT,
   DEFAULT_DESIGN,
   DEFAULT_PARAMS,
+  isZine,
   PARAM_RANGES,
   paginate,
   type Backend,
@@ -67,6 +68,8 @@ const saved = ((): Partial<Saved> => {
 })();
 const params: Params = { ...DEFAULT_PARAMS, ...saved.params };
 const design: Design = { ...DEFAULT_DESIGN, ...saved.design };
+// A zine saved before bindings: its binding says so now.
+if (design.zine) Object.assign(design, { zine: false, binding: "zine" });
 // The demo book's text (or, off, the placeholder pages the engine draws).
 const content = { demo: saved.demo ?? true };
 // Paper and board sounds (off until turned on in the panel).
@@ -219,7 +222,7 @@ const demo = (): BookContent =>
 const shown = (): BookContent => (content.demo ? demo() : { coverArt: coverArt() });
 // Pages given, the book takes as many leaves as they need; the panel's count is for the placeholder.
 // The demo book opens at its title page, after its front matter.
-const designFor = (): Partial<Design> => (content.demo ? { ...design, leaves: undefined, ...(rtl || design.zine ? {} : { page: OPENS_AT }) } : design);
+const designFor = (): Partial<Design> => (content.demo ? { ...design, leaves: undefined, ...(rtl || isZine(design) ? {} : { page: OPENS_AT }) } : design);
 
 // ---------------------------------------------------------------------------------------------
 // The shelf: classics in the public domain, each with a cover of its own in one series (covers.ts);
@@ -242,6 +245,9 @@ const shelfBooks: ShelfBook[] = (
     ["#4a6a3a", "#e8d8a0", 2.2, 90, "The Wind in the Willows", "Kenneth Grahame", { aspect: 1.35 }],
     ["#2f5a7a", "#f0d890", 1.9, 70, "Peter Pan", "J. M. Barrie", { aspect: 1 }],
     ["#5a4632", "#d8b878", 2.6, 120, "Leaves of Grass", "Walt Whitman", { aspect: 0.5 }],
+    // Paperbacks: soft covers glued flush to the block.
+    ["#c8462e", "#f4e6c8", 1.6, 110, "The Adventures of Sherlock Holmes", "Arthur Conan Doyle", { binding: "paperback" }],
+    ["#e9e2d0", "#2a2a2a", 1.3, 90, "The Picture of Dorian Gray", "Oscar Wilde", { binding: "paperback" }],
     ["#8a5a3c", "#f1dfb0", 1.95, 70, "Walden", "Henry David Thoreau"],
     ["#3d5a7a", "#e8d9a8", 3.0, 130, "The Odyssey", "Homer"],
     ["#d8d2c4", "#8e1a20", 2.3, 90, "Dracula", "Bram Stoker"],
@@ -406,7 +412,7 @@ const redesign = () => {
 };
 /** A zine is a thin booklet of a few leaves. */
 const zineFit = () => {
-  if (design.zine) Object.assign(design, { leaves: Math.min(design.leaves, 16), thickness: 0.4, page: Math.min(design.page, 2) });
+  if (isZine(design)) Object.assign(design, { leaves: Math.min(design.leaves, 16), thickness: 0.4, page: Math.min(design.page, 2) });
 };
 // The cover drawn again (the book's, or on a shelf the cover of the book with picture `key`, in place):
 // at most every tenth of a second while a slider moves.
@@ -860,9 +866,9 @@ if (!asShelf) {
   const openBlade = bookFolder.addBinding(design, "open", { label: "starts open" });
   explain(openBlade, "starts open", DESIGN.open ?? "", "open");
   onChange(openBlade, redesign);
-  const zineBlade = bookFolder.addBinding(design, "zine");
-  explain(zineBlade, "zine", DESIGN.zine ?? "", "zine");
-  onChange(zineBlade, () => {
+  const bindingBlade = bookFolder.addBinding(design, "binding", { options: { hardcover: "case", paperback: "paperback", zine: "zine" } });
+  explain(bindingBlade, "binding", DESIGN.binding ?? "", "binding");
+  onChange(bindingBlade, () => {
     zineFit();
     redesign();
     refresh();
@@ -945,7 +951,7 @@ for (const group of FEEL) {
   }
 }
 const showFeel = () => {
-  const zine = !asShelf && design.zine;
+  const zine = !asShelf && isZine(design);
   for (const { blade, desktopOnly, notOnZines } of feelBlades) blade.hidden = (reading && desktopOnly === true) || (zine && notOnZines === true);
 };
 showFeel();
@@ -993,7 +999,7 @@ const code = (): string => {
     lines.push(`});`);
     return lines.join("\n");
   }
-  const d = changed(design, DEFAULT_DESIGN, ["leaves", "open", "zine", "thickness", "dark", "cover", "paper", "ink", "endpaper", "accent"]);
+  const d = changed(design, DEFAULT_DESIGN, ["leaves", "open", "binding", "aspect", "thickness", "dark", "cover", "paper", "ink", "endpaper", "accent"]);
   if (content.demo) delete d.leaves;
   const pic = pictures.get("book");
   const m = look.material;
