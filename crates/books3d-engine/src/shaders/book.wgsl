@@ -69,7 +69,8 @@ struct Book {
     look: vec4<f32>,
     // x: its cover art's slot in the cover store (layer × 4 + slot; −1: none yet), y: 1 when the book
     // has pages of its own (blank paper where no page texture is up, instead of the placeholder art),
-    // z: 1 when it is drawn mirrored (right to left), w: its art as a whole layer (−1: none).
+    // z: 1 when it is drawn mirrored (right to left), −1 turned a quarter (bound at the top), w: its
+    // art as a whole layer (−1: none).
     content: vec4<f32>,
     // The cover's material: shininess, reflectiveness, base and custom bump scales; foil specular,
     // detail, opacity, offset; foil silver, gloss opacity and specular, glitter opacity; cloth gloss,
@@ -361,7 +362,8 @@ fn page_art(bi: u32, id: f32, uv: vec2<f32>, fw: f32, blur: f32) -> vec3<f32> {
         // A book with pages of its own: paper, printed by its texture (`ink`).
         return b.paper.rgb;
     }
-    let p = uv * vec2<f32>(PAGE_W, PAGE_H);
+    // Bound at the top, the page is read turned a quarter: its top at the leaf's spine side.
+    let p = select(uv, vec2<f32>(uv.y, 1.0 - uv.x), b.content.z < -0.5) * vec2<f32>(PAGE_W, PAGE_H);
     let w = max(fw, blur) * 0.7 + 1e-4;
     let recto = fract(id * 0.5) > 0.25;
     // Margins: the gutter margin is the narrower one.

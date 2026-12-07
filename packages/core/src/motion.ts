@@ -23,6 +23,8 @@ import {
   partsOf,
   placeParts,
   sourcesOf,
+  turnBoard,
+  turnBoards,
   type Cover,
   type CoverLayout,
   type CoverLook,
@@ -449,6 +451,8 @@ interface Run {
   frame: CoverRect;
   clip: Clip;
   swatch: boolean;
+  /** The part it moves in. */
+  part: ReturnType<typeof partsOf>[number];
 }
 
 let strips = 0;
@@ -476,6 +480,7 @@ class Strip {
     readonly foil: Uint8Array,
     private readonly look: CoverLook,
     private readonly mirror: boolean,
+    private readonly turn: boolean,
   ) {
     this.g = gpuCanvas(w, h);
   }
@@ -496,7 +501,12 @@ class Strip {
       g.fillStyle = this.look.cover;
       g.fillRect(x, y, width, height);
       if (r.swatch) metalSwatch(g, r.dest, this.look.accent);
-      g.drawImage(f, r.frame.x, r.frame.y, r.frame.width, r.frame.height);
+      // A top-bound book's boards are placed upright and turned a quarter into their regions, as
+      // their still art is.
+      if (this.turn && (r.part === "front" || r.part === "back")) {
+        turnBoard(g, r.part, x, y, width, height);
+        g.drawImage(f, r.frame.x - x, r.frame.y - y, r.frame.width, r.frame.height);
+      } else g.drawImage(f, r.frame.x, r.frame.y, r.frame.width, r.frame.height);
       g.restore();
     }
     if (this.over) g.drawImage(this.over, 0, 0);
@@ -521,6 +531,8 @@ export interface Drawn {
   look: CoverLook;
   cover: Cover | null;
   rtl: boolean;
+  /** Bound along the top: its boards' art is turned a quarter into the atlas. */
+  top: boolean;
   levels: number;
 }
 
@@ -650,7 +662,7 @@ export class Animator {
     const art = d.cover?.art;
     if (!art || this.dead) return null;
     const L = d.layout;
-    const runs: (Run & { part: ReturnType<typeof partsOf>[number] })[] = [];
+    const runs: Run[] = [];
     for (const placed of sourcesOf(art)) {
       const clip = this.clips.get(placed.source);
       if (!clip?.moving) continue;
@@ -670,6 +682,7 @@ export class Animator {
       d.cover.draw(over, "art", L);
       over.restore();
       if (d.rtl) mirrorParts(over, L, 1);
+      if (d.top) turnBoards(over, L, 1);
     }
     const spines = runs.filter((r) => r.part === "spine");
     const clips = [...new Set(runs.map((r) => r.clip))];
@@ -728,7 +741,7 @@ export class Animator {
       g.fill();
       top = g.canvas;
     }
-    const s = new Strip(d.layer, d.x + from, w, H, d.levels, local, base.canvas, top, foil, d.look, d.rtl);
+    const s = new Strip(d.layer, d.x + from, w, H, d.levels, local, base.canvas, top, foil, d.look, d.rtl, d.top);
     this.live.set(s.id, s);
     this.worker?.postMessage({ id: s.id, foil });
     return s;

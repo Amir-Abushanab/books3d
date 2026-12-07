@@ -1606,7 +1606,7 @@ impl Stage {
                 // A zine's pages take their colour raw.
                 // w: a jacket over the case (its art is the jacket's; the case is plain cloth).
                 look: [1.0, 1.0, if s.design.zine { 1.0 } else { 0.0 }, d[7]],
-                content: [s.cover[0] as f32, if s.content { 1.0 } else { 0.0 }, if s.design.rtl { 1.0 } else { 0.0 }, s.cover[1] as f32],
+                content: [s.cover[0] as f32, if s.content { 1.0 } else { 0.0 }, if s.design.rtl { 1.0 } else { -d[8] }, s.cover[1] as f32],
                 mat: bytemuck::cast(s.material),
             })
             .collect();

@@ -702,18 +702,27 @@ export function mirrorParts(g: CanvasRenderingContext2D, layout: CoverLayout, k:
  * a quarter into the atlas: the front's top to its spine (on the left), the back's to its spine (on
  * the right).
  */
-function turnBoards(g: CanvasRenderingContext2D, layout: CoverLayout, k: number): void {
+export function turnBoards(g: CanvasRenderingContext2D, layout: CoverLayout, k: number): void {
   g.setTransform(1, 0, 0, 1, 0, 0);
   const copy = canvas(g.canvas.width, g.canvas.height);
   copy.drawImage(g.canvas, 0, 0);
   for (const part of ["front", "back"] as const) {
     const r = layout[part];
     const [x, w, h] = [r.x * k, r.width * k, r.height * k];
-    if (part === "front") g.setTransform(0, -h / w, w / h, 0, x, h);
-    else g.setTransform(0, h / w, -w / h, 0, x + w, 0);
+    turnBoard(g, part, x, 0, w, h);
     g.drawImage(copy.canvas, x, 0, w, h, 0, 0, w, h);
   }
   g.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+/**
+ * Sets `g`'s transform to draw a top-bound book's board, upright in a `w` × `h` box from its origin, a
+ * quarter turned into its region at (`x`, `y`): the front's top to its spine (on the left), the
+ * back's to its spine (on the right).
+ */
+export function turnBoard(g: CanvasRenderingContext2D, part: "front" | "back", x: number, y: number, w: number, h: number): void {
+  if (part === "front") g.setTransform(0, -h / w, w / h, 0, x, y + h);
+  else g.setTransform(0, h / w, -w / h, 0, x + w, y);
 }
 
 /** Draws a book's cover into `into`'s canvases (its moving art at `frame`'s frames). */
@@ -1063,7 +1072,15 @@ export class CoverStore {
     const frame = anim ? (s: CoverSource) => kindOf(s).then((k) => (k ? anim.frame(s, k) : null)) : undefined;
     await this.paintBook(i, p, frame);
     const layout = coverLayout(H, this.host.view.spine_aspect(i), b.look);
-    const drawn = { i, layout, look: b.look, cover: b.content.cover, rtl: b.content.dir === "rtl" && !b.content.top, levels: levelCount(H) };
+    const drawn = {
+      i,
+      layout,
+      look: b.look,
+      cover: b.content.cover,
+      rtl: b.content.dir === "rtl" && !b.content.top,
+      top: !!b.content.top,
+      levels: levelCount(H),
+    };
     if (whole) {
       const r = this.regions(p, W, H, null);
       this.writeArt(b.layer, 0, W, H, r);
