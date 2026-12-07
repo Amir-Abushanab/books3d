@@ -195,6 +195,13 @@ export interface Design {
    *   about the spine (no gutter curve), their thickness showing at their edges as they turn, their
    *   fore-edge corners and the boards' rounded (give it few leaves and a good thickness, as the
    *   studio's 10 leaves at 4.2);
+   * - `"stab"`: thread-bound (stab-sewn), as Chinese, Japanese and Korean books are: no boards and no
+   *   glued spine, the block sewn through four holes near its spine edge with thread that runs along
+   *   the cover between them, round the spine edge at each and round the head and foot at the end
+   *   ones (in the `headbands` colour if one is given, else silk white); its first and last leaves
+   *   are soft paper covers showing the cover's art, turning as a leaf a little stiffer than its
+   *   pages; each leaf is a sheet folded at the fore-edge, so the fore-edge shows rounded folds and
+   *   the spine edge the cut edges, stitched. Give it thin, floppy pages (`flop`, `curlRad`);
    * - `"zine"`: a stapled booklet (as `zine: true`).
    */
   binding: Binding;
@@ -232,7 +239,7 @@ export interface Design {
   edgeColor: string;
   /** A ribbon bookmark in this colour (null: none): it marks the page the book is open at, from the head of the spine down the gutter and out past the foot, its tail swinging a little as the book leans. */
   ribbon: string | null;
-  /** Headbands in this colour (null: none): a bead of thread in two colours at the head and foot of the spine. */
+  /** Headbands in this colour (null: none): a bead of thread in two colours at the head and foot of the spine. A thread-bound book (`binding: "stab"`) has none: this is its thread's colour. */
   headbands: string | null;
   /** The spine's back: `"round"` (the default, a hardcover's rounded back) or `"flat"`. */
   spine: "round" | "flat";
@@ -294,10 +301,10 @@ export function rgb(hex: string): [number, number, number] {
 }
 
 /** A design's binding (`Design.binding`). */
-export type Binding = "case" | "paperback" | "zine" | "spiral" | "board";
+export type Binding = "case" | "paperback" | "zine" | "spiral" | "board" | "stab";
 
 /** The engine's code for a binding (`books3d_engine::Design::binding`). */
-const BINDINGS: Record<Binding, number> = { case: 0, paperback: 1, zine: 2, spiral: 3, board: 5 };
+const BINDINGS: Record<Binding, number> = { case: 0, paperback: 1, zine: 2, spiral: 3, board: 5, stab: 6 };
 
 /** The page edges' finishes, in the engine's order. */
 const EDGES = ["plain", "gilt", "sprayed", "deckled"] as const;
@@ -315,7 +322,7 @@ export const isZine = (d: Partial<Design>): boolean => d.zine === true || d.bind
 export function designFlag(designs: Float32Array, offset: number, flag: "open" | "zine" | "extras"): boolean {
   if (flag === "extras")
     return (
-      [1, 3, 4, 5].includes(designs[offset + 24] ?? 0) ||
+      [1, 3, 4, 5, 6].includes(designs[offset + 24] ?? 0) ||
       (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) + (designs[offset + 32] ?? 0) + (designs[offset + 33] ?? 0) > 0
     );
   return (designs[offset + (flag === "open" ? 19 : 20)] ?? 0) > 0.5;

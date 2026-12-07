@@ -153,6 +153,14 @@ export const PRESETS: Preset[] = [
     bookOnly: true,
   },
   {
+    id: "book-stab",
+    group: "book",
+    name: "Thread-bound book",
+    description: "A thread-bound book of thin, floppy leaves folded at the fore-edge, sewn through four holes in soft indigo paper covers.",
+    parts: ["stab", "indigo", "rice", "shape-thread", "details-stab"],
+    bookOnly: true,
+  },
+  {
     id: "book-jacketed",
     group: "book",
     name: "Jacketed hardcover",
@@ -222,6 +230,14 @@ export const PRESETS: Preset[] = [
     design: { edges: "deckled", ribbon: null, headbands: "#e8dcc0", spine: "round", jacket: false },
   },
 
+  {
+    id: "details-stab",
+    group: "details",
+    name: "Thread-bound",
+    description: "Plain edges, no ribbon, and silk thread in place of headbands: a thread-bound book's sewing.",
+    design: { edges: "plain", ribbon: null, headbands: "#ebe5d5", spine: "flat", jacket: false },
+  },
+
   // The page's shape.
   {
     id: "shape-pad",
@@ -236,6 +252,13 @@ export const PRESETS: Preset[] = [
     name: "Octavo",
     description: "The usual novel's page, about two wide to three tall.",
     design: { aspect: DEFAULT_ASPECT, bound: "side" },
+  },
+  {
+    id: "shape-thread",
+    group: "shape",
+    name: "Thread-bound",
+    description: "A thread-bound book's page, about five wide to eight tall.",
+    design: { aspect: 0.63, bound: "side" },
   },
   {
     id: "shape-quarto",
@@ -319,6 +342,15 @@ export const PRESETS: Preset[] = [
     allParams: true,
     params: { damping: 0.28, curlRad: 5.2, span: 34, hoverFrac: 0.1 },
     design: { binding: "spiral", covers: "board", thickness: 1.4 },
+  },
+  {
+    id: "stab",
+    group: "feel",
+    name: "Thread-bound",
+    description: "Sewn through four holes by the spine, soft paper covers over thin leaves that drape, sag past upright and lift at a hover.",
+    allParams: true,
+    params: { damping: 0.2, sweepMaxDeg: 220, flop: 1.25, tipFlop: 2.2, curlRad: 8.6, span: 20, endReverse: 0.12, hoverFrac: 0.3 },
+    design: { binding: "stab", thickness: 1.6 },
   },
   {
     id: "zine",
@@ -468,6 +500,19 @@ export const PRESETS: Preset[] = [
     look: { material: { ...CLOTH, glitter: 0.55, foilSilver: 0.5, foilSpecular: 0.8 }, swatch: "metal", varnish: false },
   },
 
+  {
+    id: "indigo",
+    group: "cover",
+    name: "Indigo paper",
+    description: "Soft paper dyed indigo, a thread-bound book's cover: dull, with a fine grain and no shine.",
+    design: { cover: "#26324f", accent: "#efe6cf" },
+    look: {
+      material: { grain: "paper", grainBump: 0.03, shininess: 3, reflectiveness: 0.08, foilSpecular: -0.5, foilDetail: 0.3 },
+      swatch: "metal",
+      varnish: false,
+    },
+  },
+
   // Material: what the case is made of, whatever its colours.
   {
     id: "mat-matte-cloth",
@@ -575,6 +620,14 @@ export const PRESETS: Preset[] = [
     name: "Recycled grey",
     description: "Cool grey stock with a little texture to it, graphite ink.",
     design: { paper: "#e6e4de", ink: "#2f3033", endpaper: "#c9c6bd" },
+    bookOnly: true,
+  },
+  {
+    id: "rice",
+    group: "paper",
+    name: "Bamboo paper",
+    description: "Thin, warm bamboo paper as East Asian books are printed on, soft black ink.",
+    design: { paper: "#f1e7cf", ink: "#1f1c19", endpaper: "#eadfc4" },
     bookOnly: true,
   },
   {

@@ -49,6 +49,8 @@ describe("model", () => {
     expect(designArray({ covers: "board" })[24]).toBe(0);
     expect(designArray({ binding: "board" })[24]).toBe(5);
     expect(designFlag(designArray({ binding: "board" }), 0, "extras")).toBe(true);
+    expect(designArray({ binding: "stab" })[24]).toBe(6);
+    expect(designFlag(designArray({ binding: "stab" }), 0, "extras")).toBe(true);
     expect(designFlag(designArray({ binding: "spiral" }), 0, "extras")).toBe(true);
   });
   it("writes the details: the edges' finish and colour, the ribbon and headbands packed, the spine's rounding", () => {

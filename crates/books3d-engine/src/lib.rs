@@ -56,7 +56,8 @@ pub struct Design {
     pub stretch: f32,
     pub size: f32,
     /// How it is bound: `CASE` (a hardcover), `PAPERBACK` (a soft cover glued to the block), `SPIRAL`
-    /// or `SPIRAL_BOARDS` (wire through its leaves); a zine is `zine`.
+    /// or `SPIRAL_BOARDS` (wire through its leaves), `BOARD_BOOK`, `STAB` (thread-bound); a zine is
+    /// `zine`.
     pub binding: u8,
     /// The details, as `DETAILS` lays them out.
     pub details: [f32; 9],
@@ -77,6 +78,8 @@ pub const SPIRAL: u8 = 3;
 pub const SPIRAL_BOARDS: u8 = 4;
 /// A board book: thick card leaves turning rigidly about the spine, under a hardcover's boards.
 pub const BOARD_BOOK: u8 = 5;
+/// Thread-bound: sewn through near the spine edge with thread round it, soft paper covers, no boards.
+pub const STAB: u8 = 6;
 
 impl Design {
     /// The fields in a fixed order, for hosts that pass numbers: leaves, page, thickness, dark (0 or
@@ -582,6 +585,7 @@ impl Stage {
                 book.set_binding(books3d_sim::Binding::Board);
                 book.set_bound(parts::boards());
             }
+            STAB => book.set_binding(books3d_sim::Binding::Stab),
             _ => {}
         }
         if !design.open {

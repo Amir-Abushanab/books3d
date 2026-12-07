@@ -2046,6 +2046,45 @@ fn a_paperbacks_pages_turn_as_a_hardcovers() {
     }
 }
 
+#[test]
+fn a_thread_bound_books_paper_cover_turns_softer_than_a_paperbacks() {
+    let (case_bend, case_curl) = first_leaf_turn(Binding::Case);
+    let (card_bend, _) = first_leaf_turn(Binding::Paperback);
+    let (bend, curl) = first_leaf_turn(Binding::Stab);
+    // Paper, not card: it bends more than a paperback's cover, a little less than a page.
+    assert!(bend > card_bend * 1.3 && bend < case_bend && bend > 0.6 * case_bend, "bend {bend}: card {card_bend}, a page {case_bend}");
+    assert!((curl - STAB_COVER_CURL * case_curl).abs() < 0.05 * case_curl, "curl {curl} against a page's {case_curl}");
+    // No boards: its covers are its first and last leaves.
+    let mut b = Book::new(40, 1, 0.8, Params::default());
+    b.set_binding(Binding::Stab);
+    assert!(b.paper_covers());
+    // Turned and at rest, the cover lies on its stack as a page does (a paperback's card stands off it).
+    let rest = |binding: Binding| {
+        let mut r = Run::new(40, 1, 60.0);
+        r.book.set_binding(binding);
+        r.seconds(2.0);
+        r.leaf(0).nodes
+    };
+    assert_eq!(rest(Binding::Stab), rest(Binding::Case));
+    assert_ne!(rest(Binding::Paperback), rest(Binding::Case));
+}
+
+#[test]
+fn a_thread_bound_books_pages_turn_as_a_hardcovers() {
+    // Its leaves between the covers pose exactly as a hardcover's, at any frame rate.
+    for hz in [30.0, 60.0, 144.0] {
+        let run = |binding: Binding| {
+            let mut r = Run::new(60, 20, hz);
+            r.book.set_binding(binding);
+            r.seconds(1.0);
+            r.book.flip(1);
+            r.seconds(0.3);
+            r.leaf(20).nodes
+        };
+        assert_eq!(run(Binding::Stab), run(Binding::Case), "{hz} Hz");
+    }
+}
+
 /// A spiral book of `leaves`, open at `split`, stepped at `hz`.
 fn spiral(leaves: usize, split: usize, hz: f32) -> Run {
     let mut r = Run::new(leaves, split, hz);

@@ -1,10 +1,11 @@
 //! What other bindings and a book's details add to its mesh, after the boards: a paperback's spine,
-//! a spiral's coil and boards, a dust jacket, the ribbon bookmark and the headbands. It is in the `binding` part of the engine (`crate::parts`),
+//! a spiral's coil and boards, a thread-bound book's sewing and folded fore-edge, a dust jacket, the
+//! ribbon bookmark and the headbands. It is in the `binding` part of the engine (`crate::parts`),
 //! loaded only for a book that needs it, so a plain hardcover carries none of it.
 
 use crate::gpu::{COLS, ROWS};
 use crate::mesh::{at, pack_layers, page_id, quad, slab, spine_curve, vtx, Vertex};
-use crate::{Design, BOARD_BOOK, BOARD_CORNER, PAPERBACK, SPIRAL_BOARDS};
+use crate::{Design, BOARD_BOOK, BOARD_CORNER, PAPERBACK, SPIRAL_BOARDS, STAB};
 use books3d_sim::{Blocks, Book, BLOCK_NODES, BOARD_GAP, BOARD_OVERHANG, COVER_NODES, NODES, PAGE_HEIGHT, PAGE_WIDTH};
 use glam::{Vec2, Vec3};
 use std::f32::consts::PI;
@@ -39,10 +40,16 @@ pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
         board_leaves(book, design.paper, r, out);
     }
     let [.., ribbon_colour, bands, round, jacketed, _top] = design.details;
+    let stabbed = design.binding == STAB;
+    if stabbed {
+        // A thread-bound book's thread is its headbands' colour (it has none), else silk white.
+        stab(book, design.stretch, if bands > 0.0 { colour(bands) } else { SILK }, out);
+        folded_edges(book, design.paper, out);
+    }
     if jacketed > 0.0 && !book.paper_covers() {
         jacket(book, round, out);
     }
-    if bands > 0.0 {
+    if bands > 0.0 && !stabbed {
         headbands(book, bands, out);
     }
     if ribbon_colour > 0.0 {
@@ -113,26 +120,9 @@ fn coil(book: &Book, out: &mut Vec<Vertex>) {
 fn spiral_boards(book: &Book, out: &mut Vec<Vertex>) {
     const THICK: f32 = 0.12;
     let last = book.leaf_count() - 1;
-    let (l, r) = (book.block(0), book.block(1));
-    // The book's middle, which a board's outside faces away from.
-    let mid = |b: &books3d_sim::Block| b.layers[1][BLOCK_NODES / 2];
-    let centre = match (l.hi > l.lo, r.hi > r.lo) {
-        (true, true) => 0.5 * (mid(l) + mid(r)),
-        (true, false) => mid(l),
-        (false, true) => mid(r),
-        _ => Vec2::new(0.5 * PAGE_WIDTH, 0.0),
-    };
+    let centre = middle(book);
     for (leaf, kind) in [(0usize, 0.0), (last, 4.0)] {
-        let live = book.live().iter().find(|x| x.leaf == leaf && x.visible());
-        let profile: Vec<Vec2> = if let Some(x) = live {
-            x.nodes[..NODES].to_vec()
-        } else if l.hi > l.lo && (l.lo == leaf || l.hi == leaf + 1) {
-            l.layers[if l.lo == leaf { 2 } else { 0 }].to_vec()
-        } else if r.hi > r.lo && (r.lo == leaf || r.hi == leaf + 1) {
-            r.layers[if r.hi == leaf + 1 { 2 } else { 0 }].to_vec()
-        } else {
-            continue;
-        };
+        let Some(profile) = face_of(book, leaf) else { continue };
         let n = profile.len();
         let t = (profile[n - 1] - profile[0]).normalize_or(Vec2::X);
         let mut nrm = Vec2::new(-t.y, t.x);
@@ -142,6 +132,144 @@ fn spiral_boards(book: &Book, out: &mut Vec<Vertex>) {
         }
         let outer: Vec<Vec2> = profile.iter().map(|q| *q + nrm * THICK).collect();
         slab(out, &profile, &outer, PAGE_HEIGHT + 0.4, [1.0, kind, 2.0], [true, true], false);
+    }
+}
+
+/// The book's middle, which its covers' outsides face away from.
+fn middle(book: &Book) -> Vec2 {
+    let (l, r) = (book.block(0), book.block(1));
+    let mid = |b: &books3d_sim::Block| b.layers[1][BLOCK_NODES / 2];
+    match (l.hi > l.lo, r.hi > r.lo) {
+        (true, true) => 0.5 * (mid(l) + mid(r)),
+        (true, false) => mid(l),
+        (false, true) => mid(r),
+        _ => Vec2::new(0.5 * PAGE_WIDTH, 0.0),
+    }
+}
+
+/// Where the first or last leaf lies this frame, from the spine to the fore-edge: live, or the outer
+/// face of the block it is in (none while it is hidden in a chunk).
+fn face_of(book: &Book, leaf: usize) -> Option<Vec<Vec2>> {
+    let (l, r) = (book.block(0), book.block(1));
+    if let Some(x) = book.live().iter().find(|x| x.leaf == leaf && x.visible()) {
+        Some(x.nodes[..NODES].to_vec())
+    } else if l.hi > l.lo && (l.lo == leaf || l.hi == leaf + 1) {
+        Some(l.layers[if l.lo == leaf { 2 } else { 0 }].to_vec())
+    } else if r.hi > r.lo && (r.lo == leaf || r.hi == leaf + 1) {
+        Some(r.layers[if r.hi == leaf + 1 { 2 } else { 0 }].to_vec())
+    } else {
+        None
+    }
+}
+
+/// A thread-bound book's sewing: four holes `STITCH_IN` in from the spine edge, through which a silk
+/// thread runs along the cover between them, round the spine edge at each, and round the head and the
+/// foot at the end ones, on both covers wherever they lie (the classic four-hole binding).
+const STITCH_IN: f32 = 1.05;
+/// The end holes' distance in from the head and the foot (the middle two split the span in thirds).
+const STITCH_END: f32 = 2.0;
+/// The thread's radius.
+const THREAD: f32 = 0.04;
+const SILK: [f32; 3] = [0.93, 0.91, 0.86];
+
+/// Where the holes are up the page frame, foot to head, for a book drawn `stretch` up the page: the
+/// end holes a fixed distance from the head and foot as drawn.
+pub(crate) fn stitch_heights(stretch: f32) -> [f32; 4] {
+    let e = 0.5 * PAGE_HEIGHT - STITCH_END / stretch;
+    [-e, -e / 3.0, e / 3.0, e]
+}
+
+fn stab(book: &Book, stretch: f32, c: [f32; 3], out: &mut Vec<Vertex>) {
+    let last = book.leaf_count() - 1;
+    let (Some(front), Some(back)) = (face_of(book, 0), face_of(book, last)) else { return };
+    let centre = middle(book);
+    // A point `x` across a cover from the spine edge, lifted off its outside by the thread's radius
+    // (and pushed out past the spine edge at 0, round which the thread wraps).
+    let on = |p: &[Vec2], x: f32| {
+        let seg = PAGE_WIDTH / (p.len() - 1) as f32;
+        let k = ((x / seg) as usize).min(p.len() - 2);
+        let t = (p[k + 1] - p[k]).normalize_or(Vec2::X);
+        let mut n = Vec2::new(-t.y, t.x);
+        let q = p[k].lerp(p[k + 1], x / seg - k as f32);
+        if (q + n - centre).length() < (q - n - centre).length() {
+            n = -n;
+        }
+        q + n * (THREAD + 0.006) - if x <= 0.0 { t * THREAD } else { Vec2::ZERO }
+    };
+    let extra = [c[0], c[1], c[2], 0.0];
+    let ys = stitch_heights(stretch);
+    let (head, foot) = (0.5 * PAGE_HEIGHT + THREAD, -0.5 * PAGE_HEIGHT - THREAD);
+    for p in [&front, &back] {
+        let hole = on(p, STITCH_IN);
+        thread(out, &[at(hole, ys[0]), at(hole, ys[3])], extra);
+    }
+    let (f, b, f0, b0) = (on(&front, STITCH_IN), on(&back, STITCH_IN), on(&front, 0.0), on(&back, 0.0));
+    for y in ys {
+        thread(out, &[at(f, y), at(f0, y), at(b0, y), at(b, y)], extra);
+    }
+    for (y, end) in [(ys[0], foot), (ys[3], head)] {
+        thread(out, &[at(f, y), at(f, end), at(b, end), at(b, y)], extra);
+    }
+}
+
+/// A run of thread through these points: a four-sided tube `THREAD` round, in the details' material.
+fn thread(out: &mut Vec<Vertex>, pts: &[Vec3], extra: [f32; 4]) {
+    for w in pts.windows(2) {
+        let t = (w[1] - w[0]).normalize_or(Vec3::Y);
+        let u = t.cross(if t.y.abs() > 0.9 { Vec3::X } else { Vec3::Y }).normalize_or(Vec3::X);
+        let v = t.cross(u);
+        let side = |p: Vec3, k: usize| {
+            let a = k as f32 * 0.5 * PI + 0.25 * PI;
+            let n = u * a.cos() + v * a.sin();
+            vtx(p + n * THREAD, DETAIL, n, 0.0, Vec2::ZERO, extra)
+        };
+        for k in 0..4 {
+            quad(out, side(w[0], k), side(w[1], k), side(w[0], k + 1), side(w[1], k + 1));
+        }
+    }
+}
+
+/// A thread-bound book's fore-edges: each leaf is a sheet folded there, so the edge is a stack of
+/// rounded folds (a few leaves to a fold on a thick block), standing a little proud of one another,
+/// over the blocks' own edges, in the paper's colour.
+fn folded_edges(book: &Book, paper: [f32; 3], out: &mut Vec<Vertex>) {
+    const MOST: usize = 96;
+    let extra = [0.97 * paper[0], 0.96 * paper[1], 0.93 * paper[2], 0.0];
+    let h = 0.5 * PAGE_HEIGHT;
+    for side in 0..3 {
+        let b = book.block(side);
+        if b.hi <= b.lo {
+            continue;
+        }
+        // The spine edge: the sheets' cut edges, lit as the paper is (not shaded as a case's
+        // hidden back is), just off the block's own.
+        let s = (b.layers[1][1] - b.layers[1][0]).normalize_or(Vec2::X);
+        let n = Vec3::new(-s.x, 0.0, -s.y);
+        let cut = [0.9 * paper[0], 0.89 * paper[1], 0.86 * paper[2], 0.0];
+        let v = |l: usize, y: f32| vtx(at(b.layers[l][0] - s * 0.004, y), DETAIL, n, 0.0, Vec2::ZERO, cut);
+        quad(out, v(0, -h), v(2, -h), v(0, h), v(2, h));
+        let k = BLOCK_NODES - 1;
+        let (top, bottom) = (b.layers[0][k], b.layers[2][k]);
+        let t = (b.layers[1][k] - b.layers[1][k - 1]).normalize_or(Vec2::X);
+        let folds = (b.hi - b.lo).min(MOST);
+        let step = (bottom - top) / folds as f32;
+        for i in 0..folds {
+            // Each fold stands out by its own small amount, as hand-folded leaves do.
+            let leaf = b.lo + i * (b.hi - b.lo) / folds;
+            let proud = 0.012 + 0.03 / 255.0 * ((leaf as u32).wrapping_mul(2_654_435_761) >> 24) as f32;
+            let base = top + step * i as f32;
+            let round = |j: usize| {
+                let a = PI * j as f32 / 4.0;
+                let r = 0.5 * step.length().max(1e-4);
+                let n = (t * a.sin() - step.normalize_or(Vec2::Y) * a.cos()).normalize_or(t);
+                (base + step * 0.5 - step.normalize_or(Vec2::Y) * r * a.cos() + t * (proud + r * a.sin()), n)
+            };
+            for j in 0..4 {
+                let ((p, m), (q, n)) = (round(j), round(j + 1));
+                let v = |p: Vec2, n: Vec2, y: f32| vtx(at(p, y), DETAIL, Vec3::new(n.x, 0.0, n.y), 0.0, Vec2::ZERO, extra);
+                quad(out, v(p, m, -h), v(q, n, -h), v(p, m, h), v(q, n, h));
+            }
+        }
     }
 }
 
@@ -613,6 +741,41 @@ mod tests {
         // The fore-edge's corner itself is now on the arc, half way round.
         let corner = g[(ROWS as usize + 1) * (COLS as usize + 1) - 1];
         assert!((corner[0] - (c.x + r.x * 0.5f32.sqrt())).abs() < 1e-4, "{corner:?}");
+    }
+
+    #[test]
+    fn a_thread_bound_books_thread_wraps_its_spine_edge_and_head_and_foot_through_four_holes() {
+        let mut book = Book::new(40, 1, 0.5, Params::default());
+        book.set_binding(books3d_sim::Binding::Stab);
+        book.set_open(false);
+        for _ in 0..240 {
+            book.step(1.0 / 60.0, 16.0);
+        }
+        let silk = 0x00ab_cdef as f32 + 1.0;
+        let design = Design { binding: STAB, details: [0.0, 0.0, 0.0, 0.0, 0.0, silk, 1.0, 0.0, 0.0], ..Design::default() };
+        let mut out = Vec::new();
+        append(&book, &design, &mut out);
+        let thread: Vec<Vec3> = out.iter().filter(|v| (v.a3[0] - 0xab as f32 / 255.0).abs() < 1e-6).map(|v| Vec3::from_slice(&v.a0[..3])).collect();
+        assert!(!thread.is_empty());
+        // Shut, the covers lie either side of the block: the thread lies on both, never inside it,
+        // reaches round the spine edge (past x 0), stays by the spine, and goes round head and foot.
+        let half = book.stack_half();
+        assert!(thread.iter().all(|p| p.z.abs() >= half - 0.05 || p.x < 0.0 || p.y.abs() > 0.5 * PAGE_HEIGHT), "inside the block");
+        assert!(thread.iter().any(|p| p.x < 0.0) && thread.iter().all(|p| p.x < STITCH_IN + 2.0 * THREAD));
+        assert!(thread.iter().any(|p| p.y > 0.5 * PAGE_HEIGHT) && thread.iter().any(|p| p.y < -0.5 * PAGE_HEIGHT));
+        assert!(thread.iter().any(|p| p.z > half) && thread.iter().any(|p| p.z < -half));
+        // Four holes, the end ones `STITCH_END` from the head and foot as drawn, the middle two
+        // splitting the span between them in thirds.
+        for stretch in [1.0, 1.3] {
+            let ys = stitch_heights(stretch);
+            assert!(((0.5 * PAGE_HEIGHT - ys[3]) * stretch - STITCH_END).abs() < 1e-4 && (ys[0] + ys[3]).abs() < 1e-5);
+            assert!((ys[2] - ys[1] - (ys[3] - ys[2])).abs() < 1e-4);
+        }
+        // Its fore-edges are folds, standing out past the block's cut edge; no headbands.
+        let paper = design.paper;
+        let folds = out.iter().filter(|v| (v.a3[0] - 0.97 * paper[0]).abs() < 1e-6 && v.a0[3] == DETAIL);
+        assert!(folds.clone().count() > 0 && folds.clone().all(|v| v.a0[0] > PAGE_WIDTH - 0.1));
+        assert!(!out.iter().any(|v| v.a3[3] == 1.0));
     }
 
     #[test]

@@ -108,6 +108,11 @@ pub enum Binding {
     /// A board book: a hardcover's boards, and leaves of thick card that turn rigidly about the spine
     /// (`BOARDS`).
     Board,
+    /// Thread-bound (stab-sewn, as East Asian books are): no boards and no glued spine, the block sewn
+    /// through near its spine edge, its first and last leaves soft paper covers turning as leaves do,
+    /// a little stiffer on their way over (down to `STAB_COVER_BEND` of a page's bend half way, none
+    /// at rest, where they lie on their stack as a page does; `STAB_COVER_CURL` of its curl).
+    Stab,
 }
 
 /// A spiral's left-hand leaf dragged on to the left by this share of the view's width folds the side
@@ -117,6 +122,21 @@ const FOLD_PULL: f32 = 0.12;
 /// A paperback's cover bends this share of a page's bend, and curls this share of its curl.
 pub const COVER_BEND: f32 = 0.45;
 pub const COVER_CURL: f32 = 0.4;
+/// A thread-bound book's paper cover bends this share of a page's bend, and curls this share of its
+/// curl: paper a little heavier than its leaves, not card.
+pub const STAB_COVER_BEND: f32 = 0.8;
+pub const STAB_COVER_CURL: f32 = 0.75;
+
+impl Binding {
+    /// Its covers' bend and curl as shares of a page's, where its covers are leaves that bend.
+    fn cover_feel(self) -> (f32, f32) {
+        match self {
+            Binding::Paperback => (COVER_BEND, COVER_CURL),
+            Binding::Stab => (STAB_COVER_BEND, STAB_COVER_CURL),
+            _ => (1.0, 1.0),
+        }
+    }
+}
 
 /// Where a pointer is over the open book: which half (left of the spine on screen), U from the spine
 /// (0) to the fore-edge (1) and V from the foot (0) to the head (1), and the leaf under it if it is
@@ -692,10 +712,10 @@ impl Book {
         self.binding
     }
 
-    /// Whether its first and last leaves are its covers (a zine's, a paperback's or a spiral's), with
-    /// no boards.
+    /// Whether its first and last leaves are its covers (a zine's, a paperback's, a spiral's or a
+    /// thread-bound book's), with no boards.
     pub fn paper_covers(&self) -> bool {
-        self.zine.is_some() || matches!(self.binding, Binding::Paperback | Binding::Spiral)
+        self.zine.is_some() || matches!(self.binding, Binding::Paperback | Binding::Spiral | Binding::Stab)
     }
 
     /// Gives its leaves rigid rules (a spiral's, `SPIRAL`), or (`None`) none.
@@ -980,15 +1000,15 @@ impl Book {
         }
         self.update_hover();
         self.update_gather();
-        let covers = self.binding == Binding::Paperback;
+        let (_, cover_curl) = self.binding.cover_feel();
         let last = self.leaf_count - 1;
         for l in &mut self.leaves {
             l.update_flop(&self.params, fdt, now_ms);
             let pointer_y = self.hover.map_or(0.0, |h| h.ndc.y.clamp(-1.0, 1.0));
             l.update_curl(&self.params, self.open, dt, fdt, pointer_y);
-            // A paperback's cover curls less than its pages.
-            if covers && (l.leaf == 0 || l.leaf == last) {
-                l.curl_uniforms.amount *= COVER_CURL;
+            // A paperback's cover (a thread-bound book's) curls less than its pages.
+            if l.leaf == 0 || l.leaf == last {
+                l.curl_uniforms.amount *= cover_curl;
             }
         }
         self.update_cursor_lift(raw.min(0.25));
@@ -1442,7 +1462,7 @@ impl Book {
         let zine = self.zine;
         let w = self.leaves.len();
         let since = self.revealed_at.map(|t| (self.now - t) as f32);
-        let (covers, last) = (self.binding == Binding::Paperback, self.leaf_count - 1);
+        let ((cover_bend, _), last) = (self.binding.cover_feel(), self.leaf_count - 1);
         for (i, (l, reveal)) in self.leaves.iter_mut().zip(reveal).enumerate() {
             let a = l.render_angle;
             let pa = clamp01(a / PI);
@@ -1454,7 +1474,13 @@ impl Book {
                 None => (side * reveal * open2, 0.0),
             };
             let mut c = Curve::new(
-                if covers && (l.leaf == 0 || l.leaf == last) { sweep * COVER_BEND } else { sweep },
+                if l.leaf == 0 || l.leaf == last {
+                    // A thread-bound book's soft cover bends less only on its way over: at rest it lies
+                    // down on its stack as a page does.
+                    sweep * if self.binding == Binding::Stab { 1.0 - (1.0 - cover_bend) * (pa * PI).sin() } else { cover_bend }
+                } else {
+                    sweep
+                },
                 front_relax(fill, p.page_front_power, 0.0),
                 p.end_reverse,
                 p.reverse_power,

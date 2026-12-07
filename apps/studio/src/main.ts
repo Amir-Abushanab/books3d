@@ -1030,7 +1030,7 @@ if (!asShelf) {
   explain(openBlade, "starts open", DESIGN.open ?? "", "open");
   onChange(openBlade, redesign);
   const bindingBlade = bookFolder.addBinding(design, "binding", {
-    options: { hardcover: "case", paperback: "paperback", spiral: "spiral", "board book": "board", zine: "zine" },
+    options: { hardcover: "case", paperback: "paperback", spiral: "spiral", "board book": "board", "thread-bound": "stab", zine: "zine" },
   });
   explain(bindingBlade, "binding", DESIGN.binding ?? "", "binding");
   onChange(bindingBlade, () => {

@@ -300,7 +300,7 @@ export const DESIGN: { [K in keyof Design]?: string } = {
   leaves: "How many leaves (the first and last are endpapers). More leaves means thinner paper, not a thicker book.",
   open: "Starts open, or closed on its front board until clicked.",
   binding:
-    "Hardcover: boards hinged at the spine. Paperback: a soft cover glued flush to the block, turning as a stiff leaf and curling less than the pages. Spiral: wire through the leaves, which turn flat round it and fold back behind the book. Board book: a few thick card leaves turning flat about the spine. Zine: a stapled booklet of 16 leaves, every leaf live, no cursor lean.",
+    "Hardcover: boards hinged at the spine. Paperback: a soft cover glued flush to the block, turning as a stiff leaf and curling less than the pages. Spiral: wire through the leaves, which turn flat round it and fold back behind the book. Board book: a few thick card leaves turning flat about the spine. Thread-bound: sewn through four holes by the spine with thread round its edge, soft paper covers, each leaf folded at the fore-edge. Zine: a stapled booklet of 16 leaves, every leaf live, no cursor lean.",
   covers: "A spiral book's covers: paper (its first and last leaves) or board (card over them, the art outside).",
   thickness: "How thick the block of pages is. The spine widens and the cover is drawn again to fit (3.37 is a usual novel).",
   dark: "The lights only: warmer and dimmer, with a spotlight casting shadows. Book colours stay as they are.",
@@ -314,7 +314,8 @@ export const DESIGN: { [K in keyof Design]?: string } = {
   edgeColor: "The gilt's or the spray's colour.",
   ribbon:
     "A ribbon bookmark: from the head of the spine down the gutter of the page the book is open at, its tail hanging out of the foot and swinging as the book leans.",
-  headbands: "Headbands: a bead of thread in two colours at the head and foot of the spine, seen at the top and bottom of the gutter and the spine.",
+  headbands:
+    "Headbands: a bead of thread in two colours at the head and foot of the spine, seen at the top and bottom of the gutter and the spine. On a thread-bound book, the colour of its sewing thread.",
   jacket:
     "A dust jacket: printed paper over the case, its flaps folded inside the boards. The cover's art goes on it; the cloth underneath shows at the head and foot and inside the boards.",
   spine: "Round: a hardcover's rounded back, bulging with the book's thickness. Flat: a square back.",
