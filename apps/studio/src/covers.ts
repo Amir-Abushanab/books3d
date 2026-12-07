@@ -1182,21 +1182,44 @@ const plain: Design = {
   },
 };
 
+/** How a cover is made beyond its design: a material, a swatch and varnish over the whole case (none given: the design's own). */
+export interface CoverLook {
+  material?: Partial<CoverMaterial> | null;
+  swatch?: "auto" | "metal" | "rainbow";
+  varnish?: boolean;
+}
+
+/** The foil swatch: a rainbow for holographic foil, else a metal of the foil's colour. */
+function swatch(g: G, L: CoverLayout, holo: boolean): void {
+  if (holo) rainbow(g, L.swatch);
+  else metalSwatch(g, L.swatch, L.accent);
+}
+
 /** Book Studio's cover for a classic (by its title), number `no` in the series. */
-export function coverFor(title: string, author: string, no: number): Cover {
+export function coverFor(title: string, author: string, no: number, look: CoverLook = {}): Cover {
   const design = designs[title] ?? plain;
+  const holo = look.swatch && look.swatch !== "auto" ? look.swatch === "rainbow" : design.holo === true;
   return {
-    material: design.material,
+    material: look.material ?? design.material,
     draw(g, pass, L) {
       const metal = L.accent;
       const c: Ctx = { d: new Pen(g, pass, L, metal), L, F: L.front, B: L.back, S: L.spine, H: L.height, title, author, ground: L.cover, metal, no };
-      if (pass === "art") {
-        if (design.holo) rainbow(g, L.swatch);
-        else metalSwatch(g, L.swatch, metal);
-      }
+      if (pass === "art") swatch(g, L, holo);
       design.front(c);
       (design.back ?? seriesBack)(c);
       spine(c, design.spine);
+      if (look.varnish && pass === "gloss") {
+        g.fillStyle = "#fff";
+        g.fillRect(0, 0, L.width, L.height);
+      }
     },
   };
+}
+
+/** The series' lettering alone, in foil: the front's title block and the spine (for a cover of the book's own picture). */
+export function letterSeries(g: G, pass: CoverPass, L: CoverLayout, title: string, author: string, no: number, holo: boolean): void {
+  const c: Ctx = { d: new Pen(g, pass, L, L.accent), L, F: L.front, B: L.back, S: L.spine, H: L.height, title, author, ground: L.cover, metal: L.accent, no };
+  if (pass === "art") swatch(g, L, holo);
+  frontType(c);
+  spine(c);
 }

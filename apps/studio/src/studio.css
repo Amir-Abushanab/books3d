@@ -1,0 +1,402 @@
+/* Book Studio's panel: Tweakpane's frame in the studio's light or dark, and the panel's own pieces. */
+
+#panel {
+  position: fixed;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  width: 320px;
+  max-height: calc(100dvh - 76px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 6px;
+  scrollbar-width: thin;
+}
+@media (max-width: 520px) {
+  #panel {
+    left: 8px;
+    width: auto;
+    max-height: 56dvh;
+  }
+}
+
+#panel .tp-rotv {
+  --tp-base-font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --b3-accent: #8a6a2c;
+  --b3-muted: hsla(40, 10%, 25%, 0.72);
+  --b3-chip: hsla(40, 12%, 30%, 0.08);
+  --b3-chip-hover: hsla(40, 12%, 30%, 0.14);
+  --b3-on-bg: hsla(40, 50%, 40%, 0.14);
+  --tp-base-background-color: hsla(45, 14%, 93%, 0.94);
+  --tp-base-shadow-color: hsla(0, 0%, 0%, 0.12);
+  --tp-button-background-color: hsla(40, 10%, 74%, 1);
+  --tp-button-background-color-active: hsla(40, 10%, 60%, 1);
+  --tp-button-background-color-focus: hsla(40, 10%, 66%, 1);
+  --tp-button-background-color-hover: hsla(40, 10%, 70%, 1);
+  --tp-button-foreground-color: hsla(40, 12%, 18%, 1);
+  --tp-container-background-color: hsla(40, 12%, 30%, 0.12);
+  --tp-container-background-color-active: hsla(40, 12%, 30%, 0.24);
+  --tp-container-background-color-focus: hsla(40, 12%, 30%, 0.2);
+  --tp-container-background-color-hover: hsla(40, 12%, 30%, 0.16);
+  --tp-container-foreground-color: hsla(40, 12%, 18%, 1);
+  --tp-groove-foreground-color: hsla(40, 12%, 30%, 0.12);
+  --tp-input-background-color: hsla(40, 12%, 30%, 0.09);
+  --tp-input-background-color-active: hsla(40, 12%, 30%, 0.2);
+  --tp-input-background-color-focus: hsla(40, 12%, 30%, 0.16);
+  --tp-input-background-color-hover: hsla(40, 12%, 30%, 0.13);
+  --tp-input-foreground-color: hsla(40, 12%, 18%, 1);
+  --tp-label-foreground-color: hsla(40, 10%, 22%, 0.78);
+  --tp-monitor-background-color: hsla(40, 12%, 30%, 0.08);
+  --tp-monitor-foreground-color: hsla(40, 12%, 18%, 0.6);
+  backdrop-filter: blur(12px);
+}
+:root.dark #panel .tp-rotv {
+  --b3-accent: #e0bd73;
+  --b3-muted: hsla(40, 10%, 85%, 0.62);
+  --b3-chip: hsla(40, 8%, 80%, 0.08);
+  --b3-chip-hover: hsla(40, 8%, 80%, 0.15);
+  --b3-on-bg: hsla(40, 60%, 65%, 0.14);
+  --tp-base-background-color: hsla(30, 8%, 12%, 0.92);
+  --tp-base-shadow-color: hsla(0, 0%, 0%, 0.35);
+  --tp-button-background-color: hsla(40, 6%, 72%, 1);
+  --tp-button-background-color-active: hsla(40, 6%, 86%, 1);
+  --tp-button-background-color-focus: hsla(40, 6%, 80%, 1);
+  --tp-button-background-color-hover: hsla(40, 6%, 78%, 1);
+  --tp-button-foreground-color: hsla(30, 8%, 12%, 1);
+  --tp-container-background-color: hsla(40, 8%, 80%, 0.1);
+  --tp-container-background-color-active: hsla(40, 8%, 80%, 0.25);
+  --tp-container-background-color-focus: hsla(40, 8%, 80%, 0.2);
+  --tp-container-background-color-hover: hsla(40, 8%, 80%, 0.15);
+  --tp-container-foreground-color: hsla(40, 10%, 86%, 1);
+  --tp-groove-foreground-color: hsla(40, 8%, 80%, 0.1);
+  --tp-input-background-color: hsla(40, 8%, 80%, 0.1);
+  --tp-input-background-color-active: hsla(40, 8%, 80%, 0.25);
+  --tp-input-background-color-focus: hsla(40, 8%, 80%, 0.2);
+  --tp-input-background-color-hover: hsla(40, 8%, 80%, 0.15);
+  --tp-input-foreground-color: hsla(40, 10%, 86%, 1);
+  --tp-label-foreground-color: hsla(40, 10%, 86%, 0.72);
+  --tp-monitor-background-color: hsla(30, 8%, 6%, 0.3);
+  --tp-monitor-foreground-color: hsla(40, 10%, 86%, 0.6);
+}
+
+/* Top-level folders read as sections. */
+#panel .b3-section > .tp-fldv_b .tp-fldv_t {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+#panel .b3-section + .b3-section {
+  margin-top: 4px;
+}
+
+/* Custom blocks sit inside separator blades. */
+#panel .b3-blade {
+  height: auto;
+  padding: 2px 4px;
+}
+#panel .b3-blade > * {
+  font-family: var(--tp-base-font-family, system-ui, sans-serif);
+}
+
+/* Info buttons and the lines they open. */
+#panel .b3-explained {
+  flex-wrap: wrap;
+}
+#panel .b3-explained .tp-lblv_l,
+#panel .b3-row-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.b3-info {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--tp-label-foreground-color);
+  font:
+    italic 600 9.5px/1 Georgia,
+    serif;
+  opacity: 0.55;
+  cursor: pointer;
+}
+.b3-info:hover,
+.b3-info[aria-expanded="true"] {
+  opacity: 1;
+  color: var(--b3-accent);
+}
+.b3-info:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--b3-accent);
+  outline-offset: 1px;
+}
+/* A bigger target on touch screens, drawn the same size. */
+@media (pointer: coarse) {
+  .b3-info {
+    position: relative;
+  }
+  .b3-info::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
+  }
+}
+.b3-hint {
+  display: none;
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  margin: 3px 0 5px;
+  padding: 0 2px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--b3-muted);
+}
+.b3-hint.is-open,
+#panel.b3-hints-all .b3-hint {
+  display: block;
+}
+.b3-hint code {
+  margin-left: 0.4em;
+  font:
+    10px ui-monospace,
+    Menlo,
+    monospace;
+  opacity: 0.8;
+}
+.b3-note {
+  margin: 0 2px 2px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--b3-muted);
+}
+
+/* A row with a label in Tweakpane's label column. */
+.b3-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+}
+.b3-row-label {
+  flex: 1 1 0;
+  padding-left: 4px;
+  /* Its info button where a Tweakpane label puts it. */
+  padding-right: 12px;
+  font-size: 11px;
+  color: var(--tp-label-foreground-color);
+}
+
+/* Segmented control. */
+.b3-seg {
+  flex: 0 0 160px;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  box-sizing: border-box;
+  border-radius: 4px;
+  background: var(--tp-input-background-color);
+}
+.b3-seg-btn {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--tp-input-foreground-color);
+  font: 600 10.5px/1 inherit;
+  font-family: inherit;
+  opacity: 0.75;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.b3-seg-btn:hover {
+  opacity: 1;
+}
+.b3-seg-btn.is-on {
+  background: var(--tp-button-background-color);
+  color: var(--tp-button-foreground-color);
+  opacity: 1;
+}
+
+/* Small buttons. */
+.b3-btnrow {
+  display: flex;
+  gap: 4px;
+}
+.b3-mini {
+  flex: 1;
+  min-width: 0;
+  min-height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--tp-button-background-color);
+  color: var(--tp-button-foreground-color);
+  font: 600 11px/1.1 inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.b3-mini:hover {
+  background: var(--tp-button-background-color-hover);
+}
+.b3-mini.is-done {
+  background: #9dd0a8;
+  color: #10301a;
+}
+.b3-seg-btn:focus-visible,
+.b3-mini:focus-visible,
+.b3-tab:focus-visible,
+.b3-tile:focus-visible,
+.b3-drop:focus-visible {
+  outline: 2px solid var(--b3-accent);
+  outline-offset: 1px;
+}
+
+/* Preset tabs and tiles. */
+.b3-tabs {
+  display: grid;
+  grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr));
+  gap: 3px;
+  margin-bottom: 6px;
+}
+.b3-tab {
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--b3-chip);
+  color: var(--tp-container-foreground-color);
+  font: 600 11px/1 inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.b3-tab:hover {
+  background: var(--b3-chip-hover);
+}
+.b3-tab.is-on {
+  border-color: var(--b3-accent);
+  background: var(--b3-on-bg);
+}
+.b3-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.b3-tile {
+  position: relative;
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: var(--b3-chip);
+  color: var(--tp-container-foreground-color);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+.b3-tile:hover {
+  background: var(--b3-chip-hover);
+}
+.b3-tile.is-on {
+  border-color: var(--b3-accent);
+  background: var(--b3-on-bg);
+}
+.b3-tile-sw {
+  flex: none;
+  width: 16px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 1px 3px 3px 1px;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.18),
+    inset 3px 0 0 rgba(0, 0, 0, 0.18);
+}
+.b3-tile-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.b3-tile-name {
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+.b3-tile-desc {
+  font-size: 9.5px;
+  line-height: 1.3;
+  color: var(--b3-muted);
+}
+.b3-tile-mod {
+  display: none;
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--b3-accent);
+}
+.b3-tile.is-modified .b3-tile-mod {
+  display: block;
+}
+.b3-status {
+  margin: 6px 2px 2px;
+  font-size: 10.5px;
+  color: var(--b3-muted);
+}
+
+/* The cover picture. */
+.b3-drop {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 56px;
+  padding: 6px;
+  border: 1px dashed color-mix(in srgb, var(--tp-container-foreground-color) 35%, transparent);
+  border-radius: 5px;
+  background: var(--b3-chip);
+  color: var(--tp-container-foreground-color);
+  text-align: left;
+  font: 11px/1.35 inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.b3-drop:hover,
+.b3-drop.is-over {
+  border-color: var(--b3-accent);
+  background: var(--b3-on-bg);
+}
+.b3-drop img,
+.b3-drop video {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 3px;
+  object-fit: cover;
+  background: var(--b3-chip);
+}
+.b3-drop small {
+  display: block;
+  color: var(--b3-muted);
+}
+.b3-error {
+  margin: 4px 2px 0;
+  font-size: 10.5px;
+  color: #c0392b;
+}
+:root.dark .b3-error {
+  color: #ff8a7a;
+}

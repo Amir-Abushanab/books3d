@@ -1,0 +1,307 @@
+/**
+ * Every knob Book Studio shows: its label, its group, and a line on what it does and what changes as
+ * it moves, written from what the engine does with it (crates/books3d-sim, the board shader).
+ */
+
+import type { CoverMaterial, Design, Params } from "@books3d/core";
+
+interface Knob<K extends string> {
+  key: K;
+  label: string;
+  hint: string;
+  /** Where it does nothing, so the panel hides it there. */
+  desktopOnly?: boolean;
+  notOnZines?: boolean;
+}
+
+export interface Group<K extends string> {
+  title: string;
+  /** A line under the group's title. */
+  note?: string;
+  knobs: Knob<K>[];
+}
+
+/** The feel: the engine's tuning values, by what they shape. */
+export const FEEL: Group<keyof Params>[] = [
+  {
+    title: "Motion",
+    knobs: [
+      {
+        key: "damping",
+        label: "swing",
+        hint: "Higher: a released page swings over slowly and lazily. Lower: it whips across. It never bounces either way.",
+        notOnZines: true,
+      },
+      { key: "timeScale", label: "speed", hint: "The speed of everything the book does, opening and closing too. 1 is real time; 0 freezes it." },
+      { key: "tipFold", label: "fan-out", hint: "How far apart pages in the air together fan out. Higher: wider gaps between them. Subtle." },
+    ],
+  },
+  {
+    title: "Bend",
+    knobs: [
+      {
+        key: "sweepMaxDeg",
+        label: "droop",
+        hint: "How far pages bend from the spine. Higher: pages droop over and lie flatter. Lower: stiff pages standing up in a V.",
+      },
+      {
+        key: "stiffness",
+        label: "bend limit",
+        hint: "A second cap on the bend. Below about 0.6 pages bend less as it drops; above that it changes nothing.",
+        notOnZines: true,
+      },
+      { key: "flop", label: "floppiness", hint: "How much a turning page's outer half sags as it passes upright. Negative bends it the other way." },
+      {
+        key: "pageFrontPower",
+        label: "gutter bend",
+        hint: "Turning pages: higher puts the bend at the gutter with a flatter page beyond it; lower makes one even arc. Below 1 it does nothing.",
+      },
+      {
+        key: "stackFrontPower",
+        label: "stack bend",
+        hint: "The same for the two piles of pages. Set apart from the one above, a page changes shape as it lands.",
+      },
+      {
+        key: "endReverse",
+        label: "edge lift",
+        hint: "How much the fore-edge turns back up. Higher: a stronger upturned edge; past about 0.4 pages curl back unnaturally.",
+      },
+      { key: "reversePower", label: "lift reach", hint: "Where that lift sits. Higher: only the very edge turns up. Lower: the whole outer half bends back." },
+      {
+        key: "stackThickness",
+        label: "block fill",
+        hint: "How thick the block of pages is between the boards. The spine art isn't redrawn for it: thickness under Book is the better knob.",
+      },
+    ],
+  },
+  {
+    title: "Drag",
+    note: "While you hold a page.",
+    knobs: [
+      {
+        key: "halfTurnWidth",
+        label: "drag length",
+        hint: "How far you drag, in screen widths, to carry a page over. Higher: longer drags. Lower: a short flick throws it.",
+      },
+      { key: "tipFlop", label: "tip whip", hint: "Near upright, how hard the page's tip whips toward your pull. It relaxes once you let go." },
+      { key: "tipFlopFrom", label: "whip from", hint: "Where across the page the whip starts. Higher: only the outer edge flicks." },
+      { key: "tipFlopFalloff", label: "whip falloff", hint: "Higher: the whip gathers at the very tip and weakens overall. Lower: a broad bend." },
+      { key: "tipFlopBand", label: "whip band", hint: "How wide the angle around upright where the whip shows. Higher: it lasts more of the turn." },
+    ],
+  },
+  {
+    title: "Curl",
+    note: "The roll of a page you hold, hover or throw.",
+    knobs: [
+      { key: "curlRad", label: "curl", hint: "How strongly a held or flying page rolls. Higher: a deeper curl at its edge (the hover curl follows)." },
+      { key: "curlPower", label: "curl softness", hint: "Lower: a sharp fold. Higher: a soft roll near the edge; above about 2.5 the curl all but vanishes." },
+      {
+        key: "foldTiltDeg",
+        label: "fold tilt",
+        hint: "Hold a page near its top or bottom corner and the fold turns diagonal by up to this many degrees. Thrown pages tilt at least 30.",
+      },
+      { key: "pivotU", label: "fold across", hint: "Where across the page the curl starts. Higher: only the outer part rolls, so the curl is smaller." },
+      { key: "pivotV", label: "fold height", hint: "How high the fold pivots, shifting which corner curls more. Nothing changes while the fold is straight." },
+      { key: "span", label: "roll length", hint: "How far the roll builds over. Higher: a gentle, wide curl. Very low: the edge rolls into a tube." },
+      { key: "stretch", label: "stretch", hint: "Lengthens the curled part past the page's real size. 0 is true to paper; keep it low." },
+      {
+        key: "hoverFrac",
+        label: "hover curl",
+        hint: "How much the top page lifts under the cursor before you press, as a share of the held curl. Mouse only.",
+        desktopOnly: true,
+      },
+    ],
+  },
+  {
+    title: "Thin side",
+    note: "Near the start or end of a book, where one side holds only a few pages.",
+    knobs: [
+      {
+        key: "thinHead",
+        label: "crease",
+        hint: "How sharp the crease at the spine is once a side runs thin. Higher: a sharper fold at the gutter.",
+        notOnZines: true,
+      },
+      {
+        key: "thinTurnStart",
+        label: "crease start",
+        hint: "Where across the page the crease's bend begins. Keep it below crease end.",
+        notOnZines: true,
+      },
+      {
+        key: "thinTurnEnd",
+        label: "crease end",
+        hint: "Where the crease's bend finishes. Higher: a softer, rounder crease reaching further into the page.",
+        notOnZines: true,
+      },
+      {
+        key: "thinRampStart",
+        label: "crease from",
+        hint: "How thin a side must get before its pages hinge sharply. Lower: the crease shows earlier in the book.",
+        notOnZines: true,
+      },
+      { key: "thinFrontRelax", label: "relax", hint: "The piles only: as a side thins, its bend spreads out from the spine. 0 is off.", notOnZines: true },
+      {
+        key: "thinCurlEase",
+        label: "relax as it opens",
+        hint: "The piles only: the same spreading, growing as a side thins and the book opens. 0 is off.",
+        notOnZines: true,
+      },
+    ],
+  },
+  {
+    title: "Cursor lean",
+    note: "The open book leans toward the page under the cursor.",
+    knobs: [
+      {
+        key: "pushEase",
+        label: "lean speed",
+        hint: "How quickly the book's lean follows the cursor (on a phone, the page in view). 0 freezes the lean.",
+        notOnZines: true,
+      },
+      {
+        key: "maxReading",
+        label: "lean",
+        hint: "Hovering near the spine rolls the book toward that page, fading by mid-page. Higher: a bigger roll.",
+        desktopOnly: true,
+        notOnZines: true,
+      },
+      {
+        key: "edgeCurl",
+        label: "edge lift",
+        hint: "Near either end of the book, hovering an outer edge lifts that pile toward you. Higher: more lift, further into the book.",
+        desktopOnly: true,
+        notOnZines: true,
+      },
+      {
+        key: "edgeEasePower",
+        label: "edge reach",
+        hint: "Higher: the edge lift takes over closer to the spine. Lower: the lean holds further across the page.",
+        desktopOnly: true,
+        notOnZines: true,
+      },
+    ],
+  },
+];
+
+type MaterialKey = Exclude<keyof CoverMaterial, "grain">;
+
+/** A material knob with its slider range. */
+export interface MaterialKnob extends Knob<MaterialKey> {
+  range: [number, number, number];
+}
+
+/** The cover's material: how the case takes the light. */
+export const MATERIAL: (Omit<Group<MaterialKey>, "knobs"> & { knobs: MaterialKnob[] })[] = [
+  {
+    title: "Surface",
+    knobs: [
+      {
+        key: "shininess",
+        label: "sharpness",
+        hint: "How tight the highlight is. Higher: a small, sharp shine. Lower: a broad, soft glow.",
+        range: [3, 22, 0.5],
+      },
+      { key: "reflectiveness", label: "shine", hint: "How strong the highlight on the case is.", range: [0, 1, 0.01] },
+      {
+        key: "grainBump",
+        label: "grain depth",
+        hint: "How deep the cloth or paper texture reads. Worn smooth under foil and varnish; nothing with no grain.",
+        range: [0, 0.1, 0.005],
+      },
+      {
+        key: "embossBump",
+        label: "press depth",
+        hint: "How deep pressed or raised artwork reads, the slight press of foil lettering too.",
+        range: [0, 0.25, 0.01],
+      },
+    ],
+  },
+  {
+    title: "Foil",
+    note: "Where the cover is stamped in foil (the title, on most covers).",
+    knobs: [
+      { key: "foilSpecular", label: "foil shine", hint: "Extra shine on the foil. Negative dulls it to a flat print.", range: [-0.5, 1.5, 0.05] },
+      {
+        key: "foilDetail",
+        label: "colour sweep",
+        hint: "How fast the foil's colour shifts as the board turns. Higher: busier and sparklier. Lower: calm and even.",
+        range: [0, 6, 0.1],
+      },
+      {
+        key: "foilOpacity",
+        label: "coverage",
+        hint: "How fully the foil covers. Lower lets the cloth show through; 0 leaves only the press.",
+        range: [0, 1, 0.01],
+      },
+      {
+        key: "foilOffset",
+        label: "shade at rest",
+        hint: "Which part of the foil's shadow-to-shine range faces you at rest. Comes round again at 6.28.",
+        range: [0, 6.28, 0.05],
+      },
+      {
+        key: "foilSilver",
+        label: "silver",
+        hint: "Turns the foil silver, its colour showing only in the glints. Over a rainbow swatch it reads holographic.",
+        range: [0, 1, 0.01],
+      },
+    ],
+  },
+  {
+    title: "Varnish and glitter",
+    knobs: [
+      {
+        key: "glossOpacity",
+        label: "varnish",
+        hint: "How much varnish hides the grain under it (fully by 0.1). Only where the cover is varnished.",
+        range: [0, 0.1, 0.005],
+      },
+      { key: "glossSpecular", label: "varnish shine", hint: "How brightly varnished parts shine.", range: [0, 2, 0.05] },
+      { key: "glitter", label: "glitter", hint: "Flakes over the whole case that flash as it moves. They fade on books far off.", range: [0, 1, 0.01] },
+    ],
+  },
+  {
+    title: "Cloth",
+    note: "The bare case, where there is no foil or varnish. Grain sets these; change them after.",
+    knobs: [
+      {
+        key: "clothGloss",
+        label: "highlight",
+        hint: "The highlight on bare cloth against the rest. Lower: a duller, more fabric-like case.",
+        range: [0, 1, 0.01],
+      },
+      { key: "clothSheen", label: "sheen", hint: "A soft, velvety glow at grazing angles.", range: [0, 1, 0.01] },
+      {
+        key: "clothSheenRoughness",
+        label: "sheen spread",
+        hint: "Higher: the sheen spreads across the board. Lower: only the edges glow.",
+        range: [0.07, 1, 0.01],
+      },
+      {
+        key: "clothWeave",
+        label: "weave",
+        hint: "How dark the gaps between the threads are. Strongest on cloth, barely there with no grain.",
+        range: [0, 0.6, 0.01],
+      },
+      { key: "clothFibre", label: "fibre", hint: "Streaks of fibre in the cloth's colour.", range: [0, 0.2, 0.005] },
+      { key: "clothWrap", label: "wrap", hint: "How far light wraps past the shadow line. Higher: softer, flatter shading.", range: [0, 1, 0.01] },
+    ],
+  },
+];
+
+export const GRAIN_HINT = "The case's surface: woven cloth, paper over board, smooth paper or none. Changing it resets the cloth knobs to its own.";
+
+/** The design's fields. */
+export const DESIGN: { [K in keyof Design]?: string } = {
+  leaves: "How many leaves (the first and last are endpapers). More leaves means thinner paper, not a thicker book.",
+  open: "Starts open, or closed on its front board until clicked.",
+  zine: "A stapled booklet: paper covers, no boards or foil, stiff paper, every leaf live and no cursor lean (16 leaves here).",
+  thickness: "How thick the block of pages is. The spine widens and the cover is drawn again to fit (3.37 is a usual novel).",
+  dark: "The lights only: warmer and dimmer, with a spotlight casting shadows. Book colours stay as they are.",
+  cover: "The cloth of the boards (a zine's cover colour).",
+  accent: "The foil's colour, swept from shadow to a pale shine as the board turns.",
+  paper: "The pages' colour.",
+  ink: "The text's colour, and the small mark printed on the endpapers.",
+  endpaper: "The sheets pasted inside the boards, and the first and last leaves.",
+};
