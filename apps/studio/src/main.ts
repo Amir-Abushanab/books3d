@@ -22,7 +22,7 @@ import { AUTHOR, FRONT, OPENS_AT, STYLE, TEXT, TITLE } from "./demo.ts";
 import { RTL_AUTHOR, RTL_STYLE, RTL_TEXT, RTL_TITLE } from "./demo-rtl.ts";
 import { DESIGN, FEEL, GRAIN_HINT, MATERIAL } from "./knobs.ts";
 import { ACCEPT, decode, DEFAULT_PLACEMENT, loadMedia, mediaCover, saveMedia, type Decoded, type MediaFile, type Placement } from "./media.ts";
-import { CATEGORIES, matches, PLAIN_LOOK, PRESETS, type Category, type Look, type Preset } from "./presets.ts";
+import { matches, PLAIN_LOOK, presetById, PRESETS, type Group, type Look, type Preset } from "./presets.ts";
 import { buttons, explain, flash, h, mount, note, segmented, type Blade } from "./ui.ts";
 import "./studio.css";
 
@@ -33,9 +33,8 @@ type Saved = {
   demo: boolean;
   sound: boolean;
   look: Look;
-  /** The preset last picked of each kind. */
-  presets: Partial<Record<Category, string>>;
-  tab: Category;
+  /** The preset last picked in each set. */
+  presets: Partial<Record<Group, string>>;
   /** How each cover picture is laid ("book", or "shelf:<title>"). */
   placements: Record<string, Placement>;
   folds: Record<string, boolean>;
@@ -57,8 +56,7 @@ const audio = { sound: saved.sound ?? false };
 // What the cover is made of beyond its colours (none: the drawn cover's own).
 let look: Look = { ...PLAIN_LOOK, ...saved.look };
 const ui = {
-  presets: { feel: "hardcover", cover: "drawn", paper: "white", ...saved.presets } as Partial<Record<Category, string>>,
-  tab: saved.tab ?? ("feel" as Category),
+  presets: { ...saved.presets } as Partial<Record<Group, string>>,
   placements: { ...saved.placements } as Record<string, Placement>,
   folds: { ...saved.folds } as Record<string, boolean>,
   hints: saved.hints ?? false,
@@ -74,7 +72,6 @@ const save = () => {
         sound: audio.sound,
         look,
         presets: ui.presets,
-        tab: ui.tab,
         placements: ui.placements,
         folds: ui.folds,
         hints: ui.hints,
@@ -440,111 +437,113 @@ const edited = () => {
   save();
 };
 
-// Presets -------------------------------------------------------------------------------------
+// Presets: a set at the top of each section ---------------------------------------------------
 
-const presetsFolder = section("Presets", true);
-// A shelf takes the feel only (its books keep their own covers and paper).
-const shownPresets = (c: Category) => PRESETS.filter((p) => p.category === c && !(asShelf && (p.bookOnly || c !== "feel")));
-const tabs = CATEGORIES.filter((c) => shownPresets(c.id).length);
-if (!tabs.some((t) => t.id === ui.tab)) ui.tab = "feel";
-const tabRow = h("div.b3-tabs", { role: "tablist", "aria-label": "Preset kind" });
-tabRow.style.setProperty("--n", String(tabs.length));
-const tiles = h("div.b3-tiles", { role: "tabpanel" });
-const status = h("p.b3-status", { "aria-live": "polite" });
-const swatchOf = (p: Preset): string | null => {
-  if (p.category === "cover") {
-    const c = p.design.cover ?? DEFAULT_DESIGN.cover;
-    const a = p.design.accent ?? DEFAULT_DESIGN.accent;
-    const foil = p.look?.swatch === "rainbow" ? "linear-gradient(90deg,#f7a,#fd7,#7f9,#7cf,#c8f)" : a;
-    return `linear-gradient(${foil}, ${foil}) 4px 6px / 9px 2px no-repeat, linear-gradient(${foil}, ${foil}) 6px 10px / 5px 1px no-repeat, ${c}`;
-  }
-  if (p.category === "paper") {
-    const ink = p.design.ink ?? DEFAULT_DESIGN.ink;
-    return `repeating-linear-gradient(transparent 0 4px, ${ink} 4px 5px) 3px 5px / 10px 13px no-repeat, ${p.design.paper}`;
-  }
-  return null;
-};
-const applyPreset = (p: Preset) => {
-  if (p.category === "feel") {
-    Object.assign(params, DEFAULT_PARAMS, p.params);
-    target.setParams(params);
-  }
-  if (p.look) look = structuredClone(p.look);
-  if (!asShelf) {
-    Object.assign(design, p.design);
-    zineFit();
-    redesign();
-    if (p.look) recover();
-  }
-  ui.presets[p.category] = p.id;
-  refresh();
-  save();
-};
-const renderTiles = () => {
-  tabRow.replaceChildren(
-    ...tabs.map((t) => {
-      const b = h("button.b3-tab", { type: "button", role: "tab", "aria-selected": String(t.id === ui.tab), text: t.label });
-      b.classList.toggle("is-on", t.id === ui.tab);
-      b.addEventListener("click", () => {
-        ui.tab = t.id;
-        renderTiles();
-        save();
-      });
-      return b;
-    }),
-  );
-  tiles.replaceChildren(
-    ...shownPresets(ui.tab).map((p) => {
-      const sw = swatchOf(p);
-      const tile = h(
-        "button.b3-tile",
-        { type: "button", "data-preset": p.id, title: p.description },
-        sw ? h("span.b3-tile-sw", { "aria-hidden": "true", style: `background: ${sw}` }) : null,
-        h(
-          "span.b3-tile-text",
-          {},
-          h("span.b3-tile-name", { text: p.name }),
-          h("span.b3-tile-desc", { text: p.description }),
-          h("span.b3-tile-mod", { text: "Modified" }),
-        ),
-      );
-      tile.addEventListener("click", () => applyPreset(p));
-      return tile;
-    }),
-  );
-  markPresets();
-};
-const markPresets = () => {
-  const words: string[] = [];
-  for (const t of tabs) {
-    const p = PRESETS.find((x) => x.id === ui.presets[t.id]);
-    const mod = p ? !matches(p, params, design, look) : false;
-    if (p) words.push(`${t.label}: ${p.name}${mod ? " (modified)" : ""}`);
-    if (t.id !== ui.tab) continue;
-    for (const tile of tiles.querySelectorAll<HTMLElement>(".b3-tile")) {
-      const on = tile.dataset.preset === p?.id;
-      tile.classList.toggle("is-on", on);
-      tile.classList.toggle("is-modified", on && mod);
-      tile.setAttribute("aria-pressed", String(on));
-    }
-  }
-  status.textContent = words.join(" · ");
-};
-refreshers.push(markPresets);
-mount(presetsFolder, tabRow);
-mount(presetsFolder, tiles);
-mount(presetsFolder, status);
-renderTiles();
-const hintsToggle = presetsFolder.addBinding(ui, "hints", { label: "explain knobs" });
+const hintsToggle = pane.addBinding(ui, "hints", { label: "explain knobs" });
 explain(hintsToggle, "explain knobs", "Opens the line under every knob at once. Each knob's i button opens its own.");
 onChange(hintsToggle, () => {
   host.classList.toggle("b3-hints-all", ui.hints);
   save();
 });
 
+const coverSwatch = (p: Preset): string => {
+  const c = p.design?.cover ?? DEFAULT_DESIGN.cover;
+  const a = p.design?.accent ?? DEFAULT_DESIGN.accent;
+  const foil = p.look?.swatch === "rainbow" ? "linear-gradient(90deg,#f7a,#fd7,#7f9,#7cf,#c8f)" : a;
+  return `linear-gradient(${foil}, ${foil}) 4px 6px / 9px 2px no-repeat, linear-gradient(${foil}, ${foil}) 6px 10px / 5px 1px no-repeat, ${c}`;
+};
+const paperSwatch = (p: Preset): string => {
+  const ink = p.design?.ink ?? DEFAULT_DESIGN.ink;
+  return `repeating-linear-gradient(transparent 0 4px, ${ink} 4px 5px) 3px 5px / 10px 13px no-repeat, ${p.design?.paper}`;
+};
+/** A material's look on a swatch: its shine as a highlight, its weave as threads. */
+const materialSwatch = (m: Partial<CoverMaterial>, varnish: boolean): string => {
+  const f = coverMaterial(m);
+  const shine = Math.min(0.85, f.reflectiveness + (varnish ? 0.3 : 0));
+  const weave = f.grain === "cloth" ? `repeating-linear-gradient(90deg, rgba(0,0,0,${(f.clothWeave * 0.5).toFixed(2)}) 0 1px, transparent 1px 3px), ` : "";
+  return `${weave}linear-gradient(135deg, transparent 30%, rgba(255,255,255,${shine.toFixed(2)}) 48%, transparent 66%), #7a6a58`;
+};
+const swatchOf = (p: Preset): string | null => {
+  if (p.group === "cover") return coverSwatch(p);
+  if (p.group === "paper") return paperSwatch(p);
+  if (p.group === "material" && p.material) return materialSwatch(p.material.material, p.material.varnish);
+  if (p.group === "book") {
+    const cover = presetById(p.parts?.find((id) => presetById(id)?.group === "cover"));
+    return cover ? coverSwatch(cover) : null;
+  }
+  return null;
+};
+/** Sets preset `p`'s knobs (a whole book: its parts'), and what they change. */
+const applyPreset = (p: Preset) => {
+  const parts = p.parts ? p.parts.map(presetById).filter((x): x is Preset => !!x) : [p];
+  let covered = false;
+  for (const q of parts) {
+    if (q.allParams) Object.assign(params, DEFAULT_PARAMS);
+    if (q.params) Object.assign(params, q.params);
+    if (q.look) look = structuredClone(q.look);
+    if (q.material) look = { ...look, material: structuredClone(q.material.material), varnish: q.material.varnish };
+    if (q.design && !asShelf) Object.assign(design, q.design);
+    covered ||= !!(q.look || q.material);
+    ui.presets[q.group] = q.id;
+  }
+  ui.presets[p.group] = p.id;
+  if (parts.some((q) => q.params || q.allParams)) target.setParams(params);
+  if (!asShelf) {
+    zineFit();
+    redesign();
+    if (covered) recover();
+  }
+  refresh();
+  showFeel();
+  save();
+};
+const presetMarks: (() => void)[] = [];
+/** The preset tiles of `group` at the top of `folder`. */
+const presets = (folder: FolderApi, group: Group) => {
+  const list = PRESETS.filter((p) => p.group === group && !(asShelf && p.bookOnly));
+  if (!list.length) return;
+  const tiles = h("div.b3-tiles", { role: "group", "aria-label": `${folder.title ?? ""} presets` });
+  const items = list.map((p) => {
+    const sw = swatchOf(p);
+    const tile = h(
+      "button.b3-tile",
+      { type: "button", "data-preset": p.id, title: p.description, "aria-pressed": "false" },
+      sw ? h("span.b3-tile-sw", { "aria-hidden": "true", style: `background: ${sw}` }) : null,
+      h(
+        "span.b3-tile-text",
+        {},
+        h("span.b3-tile-name", { text: p.name }),
+        h("span.b3-tile-desc", { text: p.description }),
+        h("span.b3-tile-mod", { text: "Modified" }),
+      ),
+    );
+    tile.addEventListener("click", () => applyPreset(p));
+    return { p, tile };
+  });
+  tiles.replaceChildren(...items.map((b) => b.tile));
+  mount(folder, tiles);
+  // The tile whose knobs are as they are now; else the one picked last, as modified.
+  presetMarks.push(() => {
+    const now = list.find((p) => matches(p, params, design, look));
+    const on = now ?? presetById(ui.presets[group]);
+    for (const { p, tile } of items) {
+      const picked = p === on;
+      tile.classList.toggle("is-on", picked);
+      tile.classList.toggle("is-modified", picked && !now);
+      tile.setAttribute("aria-pressed", String(picked));
+    }
+  });
+};
+refreshers.push(() => {
+  for (const m of presetMarks) m();
+});
+
+if (!asShelf) presets(section("Whole book", true), "book");
+
 // Cover ---------------------------------------------------------------------------------------
 
-const coverFolder = section(asShelf ? "Cover of the book in hand" : "Cover", !asShelf);
+const coverFolder = section(asShelf ? "Cover of the book in hand" : "Cover", true);
+if (!asShelf) presets(coverFolder, "cover");
 const pictureKey = () => (asShelf ? shelfKey(selectedNow) : "book");
 const placementNow = { ...placement(pictureKey()) };
 // The picture.
@@ -592,7 +591,7 @@ const take = async (file: File | undefined) => {
   error.hidden = !message;
   showPicture();
   showPlacement();
-  markPresets();
+  for (const m of presetMarks) m();
 };
 drop.addEventListener("click", () => picker.click());
 picker.addEventListener("change", () => {
@@ -717,7 +716,8 @@ if (!asShelf) {
   );
   refreshers.push(() => swatchRow.refresh());
 
-  const material = section("Material", false, coverFolder);
+  const material = section("Material", true, coverFolder);
+  presets(material, "material");
   note(material, "How the case takes the light. Turn a knob and the cover keeps the whole material as shown.");
   const setMaterial = (m: Partial<CoverMaterial>) => {
     look = { ...look, material: m };
@@ -741,7 +741,7 @@ if (!asShelf) {
     edited();
   });
   for (const group of MATERIAL) {
-    const f = section(group.title, group.title === "Surface", material);
+    const f = section(group.title, true, material);
     if (group.note) note(f, group.note);
     for (const k of group.knobs) {
       const [min, max, step] = k.range;
@@ -757,7 +757,7 @@ if (!asShelf) {
 // Book ----------------------------------------------------------------------------------------
 
 if (!asShelf) {
-  const bookFolder = section("Book", false);
+  const bookFolder = section("Book", true);
   const demoBlade = bookFolder.addBinding(content, "demo", { label: "demo text" });
   explain(demoBlade, "demo text", "The sample book's pages and its drawn cover. Off: blank placeholder pages and the engine's lettered cover.");
   onChange(demoBlade, () => {
@@ -795,6 +795,7 @@ if (!asShelf) {
     edited();
   });
   const paper = section("Paper", true, bookFolder);
+  presets(paper, "paper");
   for (const key of ["paper", "ink", "endpaper"] as const) {
     const b = paper.addBinding(design, key);
     explain(b, key, DESIGN[key] ?? "", key);
@@ -830,6 +831,7 @@ panel.inHand();
 // Page feel -----------------------------------------------------------------------------------
 
 const feelFolder = section("Page feel", true);
+presets(feelFolder, "feel");
 note(
   feelFolder,
   asShelf
@@ -840,7 +842,9 @@ note(
 );
 const feelBlades: { blade: Blade; desktopOnly?: boolean; notOnZines?: boolean }[] = [];
 for (const group of FEEL) {
-  const f = section(group.title, group.title === "Motion", feelFolder);
+  const f = section(group.title, true, feelFolder);
+  if (group.title === "Motion") presets(f, "motion");
+  if (group.title === "Curl") presets(f, "curl");
   if (group.note) note(f, group.note);
   for (const k of group.knobs) {
     const [min, max, step] = PARAM_RANGES[k.key];
@@ -862,7 +866,7 @@ showFeel();
 
 // Scene ---------------------------------------------------------------------------------------
 
-const scene = section("Scene", false);
+const scene = section("Scene", true);
 const dark = scene.addBinding(design, "dark", { label: "dark theme" });
 explain(dark, "dark theme", DESIGN.dark ?? "", "dark");
 onChange(dark, redesign);
@@ -927,7 +931,7 @@ const code = (): string => {
   lines.push(`});`);
   return lines.join("\n");
 };
-const share = section("Share and reset", false);
+const share = section("Share and reset", true);
 buttons(share, [
   {
     label: "Copy code",
@@ -952,7 +956,7 @@ buttons(share, [
   {
     label: "Reset feel",
     title: "The default feel (every Page feel knob)",
-    onClick: () => applyPreset(PRESETS.find((p) => p.id === "hardcover") as Preset),
+    onClick: () => applyPreset(presetById("hardcover") as Preset),
   },
   {
     label: "Reset everything",
@@ -962,7 +966,7 @@ buttons(share, [
       Object.assign(params, DEFAULT_PARAMS);
       Object.assign(design, DEFAULT_DESIGN, { dark: keep });
       look = { ...PLAIN_LOOK };
-      ui.presets = { feel: "hardcover", cover: "drawn", paper: "white" };
+      ui.presets = {};
       target.setParams(params);
       void setPicture(pictureKey(), null).then(() => {
         showPicture();
