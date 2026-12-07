@@ -43,7 +43,8 @@ function which(i: number, b: Books): string {
 }
 
 /** How to work it (the canvas's description, read once rather than on every change). */
-function instructions(shelf: boolean): string {
+function instructions(shelf: boolean, openable: boolean): string {
+  if (!openable) return shelf ? "Left and right arrow keys step along the shelf; drag a book to turn it over." : "Drag the book to turn it over.";
   const open = "Click or press Enter to open the book; drag it to turn it over.";
   const read = "Open, drag a page or press the arrow keys or Page Up and Page Down to turn; Home and End go to the first and last pages; Escape closes it.";
   return shelf ? `Left and right arrow keys step along the shelf. ${open} ${read}` : `${open} ${read}`;
@@ -126,14 +127,14 @@ export class Mirror {
   private readonly description: HTMLParagraphElement;
   private shown = "";
 
-  constructor(canvas: HTMLCanvasElement, shelf: boolean) {
+  constructor(canvas: HTMLCanvasElement, shelf: boolean, openable = true) {
     const id = `books3d-${++ids}`;
     this.root = document.createElement("div");
     this.root.dataset.books3dText = "";
     this.root.style.cssText = HIDDEN;
     this.description = document.createElement("p");
     this.description.id = `${id}-how`;
-    this.description.textContent = instructions(shelf);
+    this.description.textContent = instructions(shelf, openable);
     this.status = document.createElement("div");
     this.status.setAttribute("role", "status");
     this.status.setAttribute("aria-live", "polite");

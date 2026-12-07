@@ -455,6 +455,10 @@ pub struct Stage {
     /// The open spread's middle up the screen without the zoom (clip space), for a top-bound book: read
     /// mode centres it, as it centres a spread's across (0 for any other book).
     read_cross: f32,
+    /// Whether a click, Enter or `set_open` opens the closed book (`set_openable`).
+    openable: bool,
+    /// A click on the closed book (the one in hand) since the host last asked (`take_click`).
+    clicked: bool,
     last: Option<f64>,
     time: f64,
     reduced_motion: bool,
@@ -549,6 +553,8 @@ impl Stage {
             read_fit: 1.0,
             read_centre: 0.0,
             read_cross: 0.0,
+            openable: true,
+            clicked: false,
             last: None,
             time: 0.0,
             reduced_motion: false,
@@ -626,10 +632,24 @@ impl Stage {
         self.book().is_open()
     }
 
-    /// Opens or closes the book in hand.
+    /// Opens or closes the book in hand (a book that can't be opened stays shut).
     pub fn set_open(&mut self, open: bool) {
         self.press = None;
+        let open = open && self.openable;
         self.book_mut().set_open(open);
+    }
+
+    /// Whether the book in hand can be opened: off, it only turns in the hand and is clicked (`take_click`).
+    pub fn set_openable(&mut self, on: bool) {
+        self.openable = on;
+        if !on {
+            self.set_open(false);
+        }
+    }
+
+    /// Whether the closed book in hand was clicked since the last call.
+    pub fn take_click(&mut self) -> bool {
+        std::mem::take(&mut self.clicked)
     }
 
     /// The shelf's selection (the book in hand), and how many books it holds.
@@ -1309,7 +1329,8 @@ impl Stage {
                     h.release(t * 1000.0);
                 }
                 if click {
-                    self.book_mut().set_open(true);
+                    self.clicked = true;
+                    self.set_open(true);
                 }
                 return;
             }
@@ -1321,7 +1342,10 @@ impl Stage {
                 self.sync_selection();
                 if !cancel && !dragged && max_move < books3d_sim::DRAG_SLOP && t - t0 < 0.5 {
                     match over {
-                        Some(i) if i == self.active => self.book_mut().set_open(true),
+                        Some(i) if i == self.active => {
+                            self.clicked = true;
+                            self.set_open(true);
+                        }
                         Some(i) => _ = self.select(i),
                         None => {}
                     }

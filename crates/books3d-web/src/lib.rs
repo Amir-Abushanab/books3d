@@ -200,6 +200,16 @@ impl BookView {
         self.stage.set_open(open);
     }
 
+    /// Whether the book can be opened (on by default): off, a click on it is only reported (`take_click`).
+    pub fn set_openable(&mut self, on: bool) {
+        self.stage.set_openable(on);
+    }
+
+    /// Whether the closed book was clicked since the last call.
+    pub fn take_click(&mut self) -> bool {
+        self.stage.take_click()
+    }
+
     /// Whether the book is open or opening.
     pub fn is_open(&self) -> bool {
         self.stage.is_open()

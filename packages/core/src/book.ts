@@ -47,6 +47,14 @@ export interface BookOptions extends BookContent {
   onPage?: (page: number) => void;
   /** Called when the book starts to open (`true`) or close. */
   onOpen?: (open: boolean) => void;
+  /**
+   * Whether the book opens (default `true`). `false` keeps it a closed book: it leans after the
+   * pointer, catches the light and turns over in the hand, but a click, Enter or `open()` leaves it
+   * shut (and `design.open` is taken as `false`), and read mode is off. Its pages are never drawn.
+   */
+  openable?: boolean;
+  /** A click or tap on the closed book (not a drag that turns it), or Enter while it has focus: a book that doesn't open can be a link. */
+  onClick?: () => void;
 }
 
 export interface Book {
@@ -94,7 +102,8 @@ export interface Book {
  */
 export async function createBook(canvas: HTMLCanvasElement, options: BookOptions = {}): Promise<Book> {
   let content = resolveContent(options, options.design?.aspect, options.design?.bound === "top");
-  let design = contentDesign(content, options.design);
+  const shut = options.openable === false ? { open: false } : {};
+  let design = { ...contentDesign(content, options.design), ...shut };
   let params: Params = { ...DEFAULT_PARAMS, ...options.params };
   const m = await mount(canvas, {
     designs: designArray(design, content.dir === "rtl"),
@@ -109,6 +118,8 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     sound: options.sound,
     onPage: options.onPage,
     onOpen: options.onOpen,
+    openable: options.openable,
+    onClick: options.onClick,
   });
   const act = <T>(f: () => T): T => {
     const r = f();
@@ -140,7 +151,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     },
     setDesign(d) {
       const was = design;
-      design = { ...design, ...d };
+      design = { ...design, ...d, ...shut };
       const next = design;
       const apply = () => {
         if (design !== next) return; // a later design is on its way

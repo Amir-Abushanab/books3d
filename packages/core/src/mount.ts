@@ -128,6 +128,10 @@ export interface MountOptions {
   onPage?: (page: number) => void;
   onOpen?: (open: boolean) => void;
   onSelect?: (index: number) => void;
+  /** Whether a click, Enter or `open()` opens the book (default true). */
+  openable?: boolean;
+  /** A click or tap on the closed book (not a drag that turns it), or Enter on it. */
+  onClick?: () => void;
 }
 
 /** The engine on a canvas, with its frame loop and input wired up. */
@@ -174,7 +178,9 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   };
   size();
   const phone = () => matchMedia("(pointer: coarse)").matches && innerWidth < 700;
-  let readMode = o.readMode === "auto" || o.readMode === undefined ? phone() : o.readMode;
+  const openable = o.openable !== false;
+  // A book that never opens has no use for read mode (nor its part).
+  let readMode = openable && (o.readMode === "auto" || o.readMode === undefined ? phone() : o.readMode);
   const parts = partsFor(o, readMode);
   // The parts this book needs download with the main module; creating the view waits for them.
   const create = async () => {
@@ -241,6 +247,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   const held = new Set<number>();
   if (readMode) await need("read").catch((e: unknown) => console.error(`books3d: read mode is off: ${(e as Error)?.message ?? e}`));
   view.set_read_mode(readMode);
+  if (!openable) view.set_openable(false);
   let destroyed = false;
   const now = () => performance.now() / 1000;
   const sound = new Sound();
@@ -298,7 +305,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     leaves: (i) => (i === selected ? view.leaves() : Math.round(o.designs[i * fields] ?? 0)),
   };
   const state = (): ReadState => ({ selected, open: isOpen, split: page });
-  const mirror = new Mirror(canvas, o.shelf);
+  const mirror = new Mirror(canvas, o.shelf, openable);
   // The spread's text over the pages, to select and find (at rest).
   const text = new TextLayer(canvas, () => wake());
   const announcer = new Announcer(state());
@@ -443,6 +450,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     if (!held.delete(e.pointerId)) return;
     const [x, y] = at(e);
     view.pointer(e.type === "pointercancel" ? KIND_CANCEL : KIND_UP, x, y, e.timeStamp / 1000, touch(e), e.pointerId);
+    if (view.take_click()) o.onClick?.();
     wake();
   };
   const onLeave = (e: PointerEvent) => {
@@ -460,8 +468,10 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   };
   const onKey = (e: KeyboardEvent) => {
     let used = true;
-    if (!isOpen && (e.key === "Enter" || e.key === " ")) view.set_open(true);
-    else if (isOpen && e.key === "Escape") view.set_open(false);
+    if (!isOpen && (e.key === "Enter" || e.key === " ")) {
+      o.onClick?.();
+      view.set_open(true);
+    } else if (isOpen && e.key === "Escape") view.set_open(false);
     else if (!isOpen && o.shelf && (e.key === "ArrowRight" || e.key === "ArrowLeft")) used = view.step(e.key === "ArrowRight" ? 1 : -1, e.repeat);
     else if (isOpen && (e.key === "Home" || e.key === "End")) view.go_to(e.key === "Home" ? 0 : view.leaves() - 1);
     else if (isOpen && contents[selected]?.top && (e.key === "ArrowUp" || e.key === "ArrowDown")) used = view.flip(e.key === "ArrowUp" ? 1 : -1);
@@ -516,6 +526,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     wake,
     sync,
     setReadMode(on: boolean) {
+      on &&= openable;
       readMode = on;
       const apply = () => {
         if (destroyed || readMode !== on) return;

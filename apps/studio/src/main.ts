@@ -362,6 +362,14 @@ let target: Book | Shelf = asShelf
       sound: audio.sound,
       onPage: () => showPage(),
       onOpen: (o) => showOpen(o),
+      // `?closed`: a book that doesn't open (`openable: false`); its clicks are counted on the canvas.
+      ...(query.has("closed") && {
+        openable: false,
+        onClick: () => {
+          const c = $<HTMLCanvasElement>("book");
+          c.dataset.clicks = String(Number(c.dataset.clicks ?? 0) + 1);
+        },
+      }),
     });
 showPage();
 /** A shelf whose design changed (the theme) is put up again on a fresh canvas, the same book in hand. */
