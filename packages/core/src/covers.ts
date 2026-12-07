@@ -23,6 +23,7 @@
 
 import type { BookView } from "../wasm/pkg/books3d_web.js";
 import type { Content } from "./content.ts";
+import type { Animator, Caught } from "./motion.ts";
 import { SERIF } from "./page.ts";
 
 /** What a book's case is made of and how it takes the light. */
@@ -149,9 +150,10 @@ export interface Cover {
   material?: Partial<CoverMaterial>;
   /**
    * Whether video and animated images in `art` play (default `true`). They play while the book is on
-   * screen and shut, the book in hand at up to 30 frames a second and a shelf's other books slower,
-   * never while the page is hidden; with reduced motion, or `false`, they show their first frame. A
-   * `<video>` given is played and paused by you: its frames are shown as they come.
+   * screen and shut: the book in hand at up to 30 frames a second, a shelf's other books their spines
+   * only, 10 a second, holding still while the row moves; never while the page is hidden. With reduced
+   * motion, or `false`, they show their first frame. A `<video>` given is played and paused by you:
+   * its frames are shown as they come.
    */
   animate?: boolean;
 }
@@ -164,7 +166,15 @@ export interface CoverLook {
 
 /** The atlas's regions, in units of its height. */
 const REGIONS = { swatch: [0, 0.05], back: [0.05, 0.7], spine: [0.7, 0.85], front: [0.85, 1.5] } as const;
-const PARTS = ["swatch", "back", "spine", "front"] as const;
+export const PARTS = ["swatch", "back", "spine", "front"] as const;
+export type Part = (typeof PARTS)[number];
+
+/** An image's sources: one over the whole atlas (part null), or each part's. */
+export function sourcesOf(img: CoverImage): [Part | null, CoverSource][] {
+  if (typeof img === "string" || !("front" in img || "spine" in img || "back" in img || "swatch" in img)) return [[null, img as CoverSource]];
+  const parts = img as Partial<Record<Part, CoverSource>>;
+  return PARTS.flatMap((part): [Part, CoverSource][] => (parts[part] ? [[part, parts[part]]] : []));
+}
 
 export function coverLayout(height: number, spineAspect: number, look: CoverLook): CoverLayout {
   const rect = ([a, b]: readonly [number, number]): CoverRect => ({ x: a * height, y: 0, width: (b - a) * height, height });
@@ -282,8 +292,9 @@ function kindOf(s: CoverSource): Promise<MotionKind> {
 }
 
 /** The video and animated-image side, loaded the first time a cover has one (a chunk of its own). */
-let motionModule: Promise<typeof import("./motion.ts")> | null = null;
-const motion = () => (motionModule ??= import("./motion.ts"));
+const loadMotion = () => import("./motion.ts");
+let motionModule: ReturnType<typeof loadMotion> | null = null;
+const motion = () => (motionModule ??= loadMotion());
 
 /** A source as the canvas draws it: a video's first frame, an animated image's first frame. */
 async function source(s: CoverSource): Promise<CanvasImageSource> {
@@ -293,10 +304,14 @@ async function source(s: CoverSource): Promise<CanvasImageSource> {
   return s;
 }
 
-/** Draws a cover image over the layout (the atlas, or its parts into their regions). */
-async function drawImage(g: CanvasRenderingContext2D, img: CoverImage, layout: CoverLayout): Promise<void> {
+/** The frame a moving source is at, for its art (null: draw it as a still). */
+type Frame = (s: CoverSource) => Promise<CanvasImageSource | null>;
+
+/** Draws a cover image over the layout (the atlas, or its parts into their regions), moving ones at the frame they are at. */
+async function drawImage(g: CanvasRenderingContext2D, img: CoverImage, layout: CoverLayout, frame?: Frame): Promise<void> {
+  const from = async (s: CoverSource) => (frame && (await frame(s))) || source(s);
   if (typeof img === "string" || !("front" in img || "spine" in img || "back" in img || "swatch" in img)) {
-    g.drawImage(await source(img as CoverSource), 0, 0, layout.width, layout.height);
+    g.drawImage(await from(img as CoverSource), 0, 0, layout.width, layout.height);
     return;
   }
   const parts = img as Partial<Record<(typeof PARTS)[number], CoverSource>>;
@@ -304,12 +319,12 @@ async function drawImage(g: CanvasRenderingContext2D, img: CoverImage, layout: C
     const s = parts[part];
     if (!s) continue;
     const r = layout[part];
-    g.drawImage(await source(s), r.x, r.y, r.width, r.height);
+    g.drawImage(await from(s), r.x, r.y, r.width, r.height);
   }
 }
 
 /** A canvas kept in memory (its pixels are read back). */
-function canvas(width: number, height: number): CanvasRenderingContext2D {
+export function canvas(width: number, height: number): CanvasRenderingContext2D {
   const c = document.createElement("canvas");
   c.width = width;
   c.height = height;
@@ -441,7 +456,7 @@ export function onSpine(g: CanvasRenderingContext2D, L: CoverLayout, f: (across:
 }
 
 /** Draws a region of a painted canvas into `g` at scale `k`. */
-type Place = (g: CanvasRenderingContext2D, src: HTMLCanvasElement, k: number) => void;
+export type Place = (g: CanvasRenderingContext2D, src: HTMLCanvasElement, k: number) => void;
 
 /** One book's atlas, drawn: art and foil at full size, gloss and emboss at half. */
 interface Painted {
@@ -453,8 +468,22 @@ interface Painted {
 
 const BACKGROUND: Record<CoverPass, (look: CoverLook) => string> = { art: (l) => l.cover, foil: () => "#000", gloss: () => "#000", emboss: () => "#808080" };
 
-/** Draws a book's cover into `into`'s canvases. */
-async function paint(into: Painted, cover: Cover | null, content: Content, layout: CoverLayout, look: CoverLook): Promise<void> {
+/** Mirrors each region of `g`'s canvas (a right-to-left book's, drawn at scale `k`) where it is. */
+export function mirrorParts(g: CanvasRenderingContext2D, layout: CoverLayout, k: number): void {
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  const copy = canvas(g.canvas.width, g.canvas.height);
+  copy.drawImage(g.canvas, 0, 0);
+  for (const part of PARTS) {
+    const r = layout[part];
+    const [x, w, h] = [r.x * k, r.width * k, r.height * k];
+    g.setTransform(-1, 0, 0, 1, 2 * x + w, 0);
+    g.drawImage(copy.canvas, x, 0, w, h, x, 0, w, h);
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+/** Draws a book's cover into `into`'s canvases (its moving art at `frame`'s frames). */
+async function paint(into: Painted, cover: Cover | null, content: Content, layout: CoverLayout, look: CoverLook, frame?: Frame): Promise<void> {
   const rtl = content.dir === "rtl";
   for (const pass of ["art", "foil", "gloss", "emboss"] as const) {
     const g = into[pass];
@@ -468,24 +497,12 @@ async function paint(into: Painted, cover: Cover | null, content: Content, layou
     g.save();
     if (pass === "art") metalSwatch(g, layout.swatch, look.accent);
     const img = cover?.[pass];
-    if (img) await drawImage(g, img, layout);
+    if (img) await drawImage(g, img, layout, pass === "art" ? frame : undefined);
     if (cover?.draw) cover.draw(g, pass, layout);
     else if (pass === "foil" && !cover?.art) letter(g, layout, content.title, content.author, rtl);
     g.restore();
     // A right-to-left book is drawn mirrored: each region goes in mirrored, to read the right way round.
-    if (rtl) {
-      g.setTransform(1, 0, 0, 1, 0, 0);
-      const k = half ? 0.5 : 1;
-      const copy = canvas(g.canvas.width, g.canvas.height);
-      copy.drawImage(g.canvas, 0, 0);
-      for (const part of PARTS) {
-        const r = layout[part];
-        const [x, w, h] = [r.x * k, r.width * k, r.height * k];
-        g.setTransform(-1, 0, 0, 1, 2 * x + w, 0);
-        g.drawImage(copy.canvas, x, 0, w, h, x, 0, w, h);
-      }
-      g.setTransform(1, 0, 0, 1, 0, 0);
-    }
+    if (rtl) mirrorParts(g, layout, half ? 0.5 : 1);
   }
 }
 
@@ -526,6 +543,10 @@ export interface CoverHost {
   /** Whether frames are running, and asking for one. */
   busy(): boolean;
   wake(): void;
+  /** The canvas (moving covers hold still while it is out of view). */
+  readonly canvas?: HTMLCanvasElement;
+  /** Whether the scene is moving (the row, a leaf, the book in the hand): a shelf's other covers hold still meanwhile. */
+  moving?(): boolean;
 }
 
 /**
@@ -584,6 +605,10 @@ export class CoverStore {
   private slotCanvases = new Map<number, CanvasRenderingContext2D>();
   /** A slot's masks kept from its drawing until the book sharing their texels is drawn. */
   private pending = new Map<number, Uint8ClampedArray>();
+  /** The covers whose art moves (made, in a chunk of its own, for the first such cover). */
+  private motion: Animator | null = null;
+  /** A drawing's moving strips, handed on by `run` once the drawing is known to be current. */
+  private caught: Caught | null = null;
 
   constructor(
     private readonly host: CoverHost,
@@ -606,6 +631,8 @@ export class CoverStore {
     this.scratch = null;
     this.slotCanvases.clear();
     this.pending.clear();
+    this.motion?.destroy();
+    this.motion = null;
     this.host.view.make_store(true, 1.5 * this.H, this.H, this.layers, levelCount(this.H));
     this.books.forEach((_, i) => this.map(i));
     this.plan();
@@ -621,6 +648,7 @@ export class CoverStore {
     b.slotDone = false;
     b.layerDone = false;
     this.pending.delete(i);
+    this.motion?.drop(i);
     this.map(i);
     this.plan();
   }
@@ -630,6 +658,12 @@ export class CoverStore {
     if (selected === this.focus) return;
     this.focus = selected;
     this.plan();
+    this.motion?.refresh();
+  }
+
+  /** What is on screen may have changed (the book opened or shut, the canvas resized): moving covers look again at which play. */
+  refresh(): void {
+    this.motion?.refresh();
   }
 
   private slotOf(i: number): number {
@@ -678,6 +712,7 @@ export class CoverStore {
         b.layer = -1;
         b.layerDone = false;
         this.holds[layer] = -1;
+        this.motion?.release(i);
         this.map(i);
       }
     });
@@ -700,7 +735,7 @@ export class CoverStore {
    * widths (`spine_aspect`) out to the view's edges, and further on one side where the row's other
    * end is in view (its ends stay on screen, so the row stands off centre there).
    */
-  private onScreen(): [number, number] {
+  private onScreen(margin = MARGIN): [number, number] {
     const n = this.books.length;
     const half = VIEW_HALF * this.host.aspect();
     const span = (dir: 1 | -1, reach: number): [number, number] => {
@@ -713,7 +748,7 @@ export class CoverStore {
     const [, right] = span(1, Infinity);
     const lo = span(-1, half + Math.max(0, half - right))[0];
     const hi = span(1, half + Math.max(0, half - left))[0];
-    return [lo - MARGIN, hi + MARGIN];
+    return [lo - margin, hi + margin];
   }
 
   /** The next drawing: the book in hand's layer, its neighbours', then slots outward from it (those off screen marked `far`). */
@@ -755,16 +790,22 @@ export class CoverStore {
         await afterFrame(this.host.busy());
         if (this.destroyed) return;
         if (gen !== b.gen || (whole && layer !== b.layer)) continue;
+        this.caught = null;
         const ok = await this.draw(i, whole).catch((e: unknown) => {
           console.warn(`books3d: the cover of book ${i} could not be drawn`, e);
           return false;
         });
+        const caught = this.caught;
+        this.caught = null;
         if (this.destroyed) return;
         if (gen !== b.gen || (whole && layer !== b.layer)) continue;
         if (whole) b.layerDone = true;
         else b.slotDone = true;
         // A cover that failed keeps the board's colour (and isn't tried again until it changes).
-        if (ok) this.map(i);
+        if (ok) {
+          this.map(i);
+          if (caught) this.motion?.commit(caught);
+        }
       }
       // Everything is drawn: the canvases (16 MB at the large store) go until something changes.
       this.scratch = null;
@@ -781,17 +822,25 @@ export class CoverStore {
     const W = 1.5 * H;
     this.scratch ??= { art: canvas(W, H), foil: canvas(W, H), gloss: canvas(W / 2, H / 2), emboss: canvas(W / 2, H / 2) };
     const p = this.scratch;
-    await this.paintBook(i, p);
+    // Moving art is drawn at the frame it is at, and its strips kept for the frames to come.
+    const anim = await this.animator(b.content.cover);
+    const frame = anim ? (s: CoverSource) => kindOf(s).then((k) => (k ? anim.frame(s, k) : null)) : undefined;
+    await this.paintBook(i, p, frame);
+    const layout = coverLayout(H, this.host.view.spine_aspect(i), b.look);
+    const drawn = { i, layout, look: b.look, cover: b.content.cover, rtl: b.content.dir === "rtl", levels: levelCount(H) };
     if (whole) {
       const r = this.regions(p, W, H, null);
       this.writeArt(b.layer, 0, W, H, r);
       this.writeMasks(b.layer, 0, W, H, r.masks, null);
+      this.caught = anim?.capture({ ...drawn, art: r.art, layer: b.layer, x: 0, place: null }) ?? null;
       return true;
     }
     const slot = this.slotOf(i);
     const sw = 0.375 * H;
-    const r = this.regions(p, sw, H, this.slotPlace(i));
+    const place = this.slotPlace(i);
+    const r = this.regions(p, sw, H, place);
     this.writeArt(slot >> 2, (slot & 3) * sw, sw, H, r);
+    this.caught = anim?.capture({ ...drawn, art: r.art, layer: slot >> 2, x: (slot & 3) * sw, place }) ?? null;
     // Past the first mask group, a slot's masks share their texels with those of the book 16 on (or
     // back), in the paired group: both go in together, the other's kept from its drawing until this
     // one's (or, gone, painted again).
@@ -810,9 +859,28 @@ export class CoverStore {
   }
 
   /** Paints book `i`'s cover into `p`'s canvases. */
-  private paintBook(i: number, p: Painted): Promise<void> {
+  private paintBook(i: number, p: Painted, frame?: Frame): Promise<void> {
     const b = this.books[i];
-    return paint(p, b.content.cover ?? null, b.content, coverLayout(this.H, this.host.view.spine_aspect(i), b.look), b.look);
+    return paint(p, b.content.cover ?? null, b.content, coverLayout(this.H, this.host.view.spine_aspect(i), b.look), b.look, frame);
+  }
+
+  /** The animator, for a cover whose art has a video or an animated image (and may move); else null. */
+  private async animator(cover: Cover | null): Promise<Animator | null> {
+    if (!cover?.art || cover.animate === false) return null;
+    const kinds = await Promise.all(sourcesOf(cover.art).map(([, s]) => kindOf(s)));
+    if (!kinds.some(Boolean)) return null;
+    const { Animator } = await motion();
+    if (this.destroyed) return null;
+    this.motion ??= new Animator({
+      view: this.host.view,
+      shelf: this.shelf,
+      canvas: this.host.canvas,
+      focus: () => this.focus,
+      shown: () => (this.shelf ? this.onScreen(0) : [0, 0]),
+      moving: () => this.host.moving?.() ?? false,
+      wake: () => this.host.wake(),
+    });
+    return this.motion;
   }
 
   /** How book `i`'s slot is drawn from its painted canvases at scale `k`: the spine as it is, the front board, the back board and the swatch at a third. */
@@ -912,5 +980,7 @@ export class CoverStore {
 
   destroy(): void {
     this.destroyed = true;
+    this.motion?.destroy();
+    this.motion = null;
   }
 }

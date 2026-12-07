@@ -224,6 +224,8 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   let isOpen = view.is_open();
   let selected = view.selected();
   let frame = 0;
+  // Whether the last frame moved anything (the row, a leaf, the book in the hand).
+  let moving = false;
   let sleeper: ReturnType<typeof setTimeout> | undefined;
   // The pointers the engine has taken (two fingers in read mode).
   const held = new Set<number>();
@@ -257,6 +259,10 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       aspect: () => css.width / css.height,
       busy: () => frame !== 0,
       wake,
+      moving: () => moving,
+      get canvas() {
+        return canvas;
+      },
     },
     o.shelf,
   );
@@ -333,6 +339,8 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       changed();
       // Closed, a vertical swipe still scrolls the page; open, the book takes every gesture.
       canvas.style.touchAction = open ? "none" : "pan-y";
+      // An open book's boards face away: its moving cover holds still.
+      covers.refresh();
       o.onOpen?.(open);
     }
     pages.update();
@@ -340,7 +348,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   const tick = () => {
     frame = 0;
     if (destroyed) return;
-    const moving = view.advance(now());
+    moving = view.advance(now());
     if (sound.enabled) sound.frame(view.cues());
     if (!view.render()) {
       console.error(`books3d: ${view.failure() ?? "the GPU failed"}`);
@@ -443,6 +451,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   const resize = new ResizeObserver(() => {
     size();
     view.resize(canvas.width, canvas.height, css.width, css.height);
+    covers.refresh();
     wake();
   });
   resize.observe(canvas);
