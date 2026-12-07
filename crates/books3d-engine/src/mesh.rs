@@ -64,7 +64,7 @@ pub(crate) fn content_page(id: f32) -> Option<usize> {
 }
 
 /// A page face's two layers in the page store (shown, under; −1 for none), packed into one float.
-fn pack_layers(shown: f32, under: f32) -> f32 {
+pub(crate) fn pack_layers(shown: f32, under: f32) -> f32 {
     (shown + 1.0) + 4096.0 * (under + 1.0)
 }
 
@@ -73,7 +73,7 @@ fn pack_layers(shown: f32, under: f32) -> f32 {
 /// page store (`layer_of` a page id). The chunk is drawn in front of the stacks it leaves (a
 /// stronger depth bias: factor −1.5, −160 units, against the blocks' 1, 4). Its faces come last;
 /// returns how many vertices they are, as the slope factor is its own pipeline's.
-pub(crate) fn block_faces(book: &Book, layer_of: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> u32 {
+pub(crate) fn block_faces(book: &Book, _: &crate::Design, layer_of: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> u32 {
     let h = PAGE_HEIGHT;
     let leaves = book.leaf_count();
     let zine = book.paper_covers();
@@ -116,14 +116,14 @@ pub(crate) fn block_faces(book: &Book, layer_of: &dyn Fn(f32) -> f32, out: &mut 
 /// The blocks' page faces' polygon offset: the slope factor (the face pipeline's depth bias) and
 /// units (in the vertex shader).
 pub(crate) const BLOCK_SLOPE: f32 = 1.0;
-const BLOCK_UNITS: f32 = 4.0;
+pub(crate) const BLOCK_UNITS: f32 = 4.0;
 /// A turning chunk's, drawn in front of the stacks it leaves.
 pub(crate) const CHUNK_SLOPE: f32 = -1.5;
-const CHUNK_UNITS: f32 = -160.0;
+pub(crate) const CHUNK_UNITS: f32 = -160.0;
 
 /// The blocks' edges (fore-edge, spine side, head and foot), for the paper-edge material. uv samples
 /// the edge texture: x across the sheets, y along the edge.
-pub(crate) fn block_edges(book: &Book, out: &mut Vec<Vertex>) {
+pub(crate) fn block_edges(book: &Book, _: &crate::Design, out: &mut Vec<Vertex>) {
     let (w, h) = (PAGE_WIDTH, PAGE_HEIGHT);
     let leaves = book.leaf_count() as f32;
     for side in 0..3 {
@@ -241,7 +241,8 @@ pub(crate) fn spine_aspect(book: &Book, round: f32) -> f32 {
 /// Both boards and the spine joining them, for the board material (kinds: 0 the front board's
 /// cloth, 4 the back board's, 5 the spine's; 1 the endpaper inside, 2 edges, 3 the spine's inside),
 /// and the endpapers' hinge strips that bridge each board to the block in the gutter.
-pub(crate) fn boards(book: &Book, round: f32, out: &mut Vec<Vertex>) {
+/// A board book's rounded boards (`slabs` false) are the `binding` part's.
+pub(crate) fn boards(book: &Book, round: f32, slabs: bool, out: &mut Vec<Vertex>) {
     // A zine and a paperback have no boards: their covers are their first and last leaves.
     if book.paper_covers() {
         return;
@@ -249,7 +250,9 @@ pub(crate) fn boards(book: &Book, round: f32, out: &mut Vec<Vertex>) {
     let hc = PAGE_HEIGHT + 2.0 * BOARD_SQUARE;
     for (side, cloth) in [(0usize, 0.0), (1, 4.0)] {
         let c = book.cover(side);
-        slab(out, &c.inner, &c.outer, hc, [1.0, cloth, 2.0], [false, true], false);
+        if slabs {
+            slab(out, &c.inner, &c.outer, hc, [1.0, cloth, 2.0], [false, true], false);
+        }
     }
     // The spine: a rounded back behind the block, from one board's root to the other's.
     let (l, r) = (book.cover(0), book.cover(1));
@@ -275,11 +278,14 @@ pub(crate) fn boards(book: &Book, round: f32, out: &mut Vec<Vertex>) {
 /// many of each.
 pub(crate) fn book_mesh(book: &Book, design: &crate::Design, layer: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> [u32; 4] {
     let start = out.len();
-    let chunk = block_faces(book, layer, out);
+    // A board book's rounded blocks and boards come from the `binding` part.
+    let rounded = crate::parts::rounded().filter(|_| design.binding == crate::BOARD_BOOK);
+    let (block_faces, block_edges) = rounded.unwrap_or((block_faces, block_edges));
+    let chunk = block_faces(book, design, layer, out);
     let faces = (out.len() - start) as u32;
-    block_edges(book, out);
+    block_edges(book, design, out);
     let edges = (out.len() - start) as u32 - faces;
-    boards(book, design.details[6], out);
+    boards(book, design.details[6], rounded.is_none(), out);
     // What else the binding and its details draw (a paperback's spine…), once their part is in.
     if let Some(extras) = crate::parts::extras() {
         extras(book, design, out);

@@ -5,7 +5,8 @@
 //!
 //! - `shelf`: a row of books and the way it steps (`books3d_sim::Row`);
 //! - `binding`: a zine's own rules (`books3d_sim::ZINE`), and what other bindings and a book's
-//!   details draw beside the case (`crate::extras`);
+//!   details draw beside the case (`crate::extras`), a board book's rounded blocks and leaf grid among
+//!   them;
 //! - `read`: read mode, for phones (`books3d_sim::ReadView` and the stage's touch handling);
 //! - `spin`: the closed book turned in the hand, its boards flapping (`books3d_sim::Spin`).
 //!
@@ -213,11 +214,21 @@ pub(crate) struct Kit {
     boards: &'static dyn Bound,
     extras: Extras,
     turn: Turn,
+    rounded: (Faces, Edges),
+    grid: Grid,
 }
 
 #[wasm_split_helpers::wasm_split(binding, fallible)]
 fn binding_part() -> Result<Kit, ChunkUnavailable> {
-    Ok(Kit { zine: &books3d_sim::ZINE, spiral: &books3d_sim::SPIRAL, boards: &books3d_sim::BOARDS, extras: crate::extras::append, turn: crate::extras::turn })
+    Ok(Kit {
+        zine: &books3d_sim::ZINE,
+        spiral: &books3d_sim::SPIRAL,
+        boards: &books3d_sim::BOARDS,
+        extras: crate::extras::append,
+        turn: crate::extras::turn,
+        rounded: (crate::extras::rounded_faces, crate::extras::rounded_edges),
+        grid: crate::extras::grid,
+    })
 }
 
 #[wasm_split_helpers::wasm_split(read, fallible)]
@@ -228,6 +239,14 @@ fn read_part() -> Result<&'static dyn crate::read::Reader, ChunkUnavailable> {
 /// A top-bound book's view (and its rotation) from its own: turned `share` of a quarter clockwise on
 /// screen about the axis along the view through this point.
 pub(crate) type Turn = fn(glam::Vec3, f32) -> (glam::Mat4, glam::Mat4);
+
+/// A book's blocks' page faces (returning how many vertices a turning chunk's are, last), and their
+/// edges: square in the main module (`mesh`), a board book's rounded in the `binding` part.
+pub(crate) type Faces = fn(&books3d_sim::Book, &crate::Design, &dyn Fn(f32) -> f32, &mut Vec<crate::mesh::Vertex>) -> u32;
+pub(crate) type Edges = fn(&books3d_sim::Book, &crate::Design, &mut Vec<crate::mesh::Vertex>);
+
+/// The leaves' grid for a book of a stretch (`grid`).
+pub(crate) type Grid = fn(f32) -> Vec<[f32; 4]>;
 
 /// What a book's binding and details add to its mesh, after its boards.
 pub(crate) type Extras = fn(&books3d_sim::Book, &crate::Design, &mut Vec<crate::mesh::Vertex>);
@@ -288,6 +307,16 @@ pub(crate) fn spiral() -> Option<&'static dyn Bound> {
 
 pub(crate) fn zine() -> Option<&'static dyn Zine> {
     BINDING.get().map(|k| k.zine)
+}
+
+pub(crate) fn rounded() -> Option<(Faces, Edges)> {
+    BINDING.get().map(|k| k.rounded)
+}
+
+/// The leaves' grid (`gpu::grid`'s vertices) for the book in hand: a board book's (its stretch; 0 for
+/// any other) has its corners rounded.
+pub(crate) fn grid() -> Option<Grid> {
+    BINDING.get().map(|k| k.grid)
 }
 
 pub(crate) fn extras() -> Option<Extras> {

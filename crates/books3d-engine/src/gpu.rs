@@ -19,9 +19,9 @@ const LEAF_SLOPE: f32 = -1.5;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 /// The leaf mesh: 48 × 73 segments (49 × 74 vertices) per face.
-const COLS: u32 = 48;
+pub(crate) const COLS: u32 = 48;
 const SPOT_SHADOW_SIZE: u32 = 2048;
-const ROWS: u32 = 73;
+pub(crate) const ROWS: u32 = 73;
 
 /// Everything the shaders share; see `Globals` in book.wgsl.
 #[repr(C)]
@@ -124,6 +124,8 @@ pub(crate) struct Frame<'a> {
     pub(crate) meshes: &'a [Vertex],
     pub(crate) draws: &'a [Draw],
     pub(crate) shadow_size: u32,
+    /// The book in hand's stretch when it is a board book (its leaves' corners are rounded), else 0.
+    pub(crate) rounded: f32,
 }
 
 struct Targets {
@@ -162,6 +164,8 @@ pub struct Renderer {
     grid: wgpu::Buffer,
     grid_index: wgpu::Buffer,
     grid_count: u32,
+    /// What the grid is rounded for (`Frame::rounded`).
+    rounded: f32,
     mesh: wgpu::Buffer,
     mesh_capacity: u64,
     fixed: wgpu::Buffer,
@@ -260,7 +264,7 @@ fn shadow_map(device: &wgpu::Device, size: u32) -> wgpu::TextureView {
 
 /// The leaf plane: two faces of 49 × 74 vertices (u, v, face), the back wound the other way so both
 /// cull their back faces.
-fn grid() -> (Vec<[f32; 4]>, Vec<u32>) {
+pub(crate) fn grid() -> (Vec<[f32; 4]>, Vec<u32>) {
     let (cols, rows) = (COLS + 1, ROWS + 1);
     let mut v = Vec::with_capacity((2 * cols * rows) as usize);
     let mut idx = Vec::with_capacity((12 * COLS * ROWS) as usize);
@@ -506,7 +510,7 @@ impl Renderer {
         let grid = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("leaf grid"),
             contents: bytemuck::cast_slice(&vertices),
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
         let grid_index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("leaf grid index"),
@@ -537,6 +541,7 @@ impl Renderer {
             grid,
             grid_index,
             grid_count: indices.len() as u32,
+            rounded: 0.0,
             mesh,
             mesh_capacity,
             fixed,
@@ -686,6 +691,11 @@ impl Renderer {
             self.spot_made = true;
             self.spot_view = shadow_map(device, SPOT_SHADOW_SIZE);
             self.rebind(device);
+        }
+        // A board book's leaves have their corners rounded in the grid (by the `binding` part).
+        if let Some(grid) = crate::parts::grid().filter(|_| frame.rounded != self.rounded) {
+            self.rounded = frame.rounded;
+            queue.write_buffer(&self.grid, 0, bytemuck::cast_slice(&grid(frame.rounded)));
         }
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&frame.globals));
         let nb = frame.books.len().min(MAX_BOOKS);

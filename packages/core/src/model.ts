@@ -191,8 +191,9 @@ export interface Design {
    *   its left-hand side folds all the way round behind it (`Book.fold()`, or dragging a left-hand
    *   leaf on to the left), as a notebook is held;
    * - `"board"`: a board book: a hardcover's boards over a few leaves of thick card that turn rigidly
-   *   about the spine (no gutter curve), their thickness showing at their edges as they turn (give it
-   *   few leaves and a good thickness, as the studio's 10 leaves at 4.2);
+   *   about the spine (no gutter curve), their thickness showing at their edges as they turn, their
+   *   fore-edge corners and the boards' rounded (give it few leaves and a good thickness, as the
+   *   studio's 10 leaves at 4.2);
    * - `"zine"`: a stapled booklet (as `zine: true`).
    */
   binding: Binding;

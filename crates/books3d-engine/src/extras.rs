@@ -2,8 +2,9 @@
 //! a spiral's coil and boards, a dust jacket, the ribbon bookmark and the headbands. It is in the `binding` part of the engine (`crate::parts`),
 //! loaded only for a book that needs it, so a plain hardcover carries none of it.
 
-use crate::mesh::{at, quad, slab, spine_curve, vtx, Vertex};
-use crate::{Design, BOARD_BOOK, PAPERBACK, SPIRAL_BOARDS};
+use crate::gpu::{COLS, ROWS};
+use crate::mesh::{at, pack_layers, page_id, quad, slab, spine_curve, vtx, Vertex};
+use crate::{Design, BOARD_BOOK, BOARD_CORNER, PAPERBACK, SPIRAL_BOARDS};
 use books3d_sim::{Blocks, Book, BLOCK_NODES, BOARD_GAP, BOARD_OVERHANG, COVER_NODES, NODES, PAGE_HEIGHT, PAGE_WIDTH};
 use glam::{Vec2, Vec3};
 use std::f32::consts::PI;
@@ -33,7 +34,9 @@ pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
         spiral_boards(book, out);
     }
     if design.binding == BOARD_BOOK {
-        board_leaves(book, design.paper, out);
+        let r = corner(design.stretch);
+        rounded_boards(book, r, out);
+        board_leaves(book, design.paper, r, out);
     }
     let [.., ribbon_colour, bands, round, jacketed, _top] = design.details;
     if jacketed > 0.0 && !book.paper_covers() {
@@ -215,32 +218,195 @@ fn jacket(book: &Book, round: f32, out: &mut Vec<Vertex>) {
     strip(out, &spine, 5.0);
 }
 
-/// A board book's leaves in the air: each live leaf's rim (its fore-edge, head and foot) as thick as a
-/// leaf's share of the block, in the paper's colour, a little darker, so a turning page reads as card.
-/// Its faces are the leaf's own, printed, between them.
-fn board_leaves(book: &Book, paper: [f32; 3], out: &mut Vec<Vertex>) {
+/// A board book's corners, the leaves' (`BOARD_CORNER`), round as drawn: up the page in the frame by
+/// the book's stretch.
+fn corner(stretch: f32) -> Vec2 {
+    Vec2::new(BOARD_CORNER, BOARD_CORNER / stretch)
+}
+
+/// Points round the outline of a rectangle from its spine side (x 0) to its fore-edge (`len`), `h`
+/// up and down from its middle, its fore-edge's corners rounded by `r` (across, up): from the spine
+/// along the head, round the fore-edge and back along the foot, each x, y and the outline's normal as
+/// drawn (across, up). The first `HEAD` run along the head (a face's columns).
+fn outline(len: f32, r: Vec2, h: f32) -> Vec<(f32, f32, Vec2)> {
+    let mut v = Vec::with_capacity(2 * HEAD);
+    for j in 0..2 * HEAD {
+        // Three columns to the corner, then ten steps round its quarter; back the same way below.
+        let k = if j < HEAD { j } else { 2 * HEAD - 1 - j };
+        let (s, c) = ((k.max(3) - 3) as f32 * 0.05 * PI).sin_cos();
+        let x = if k < 3 { k as f32 / 3.0 } else { 1.0 } * (len - r.x) + r.x * s;
+        let up = if j < HEAD { 1.0 } else { -1.0 };
+        v.push((x, up * (h - r.y * (1.0 - c)), Vec2::new(s, up * c)));
+    }
+    v
+}
+
+/// Points along the head in `outline`.
+const HEAD: usize = 14;
+
+/// A band round a rounded outline (`pts`) between two rows on straight lines across the page frame
+/// (`lines`, each from the spine side, `len` long), each at the points' y times its `ys`: a face (one
+/// line, `ys` −1 and 1: its normal `face`) or a rim between two lines (the outline's normal turned
+/// onto them). Its uv is the point in the page (across, up).
+#[expect(clippy::too_many_arguments, reason = "one band helper for every face and rim keeps the part small")]
+#[inline(never)]
+fn band(
+    out: &mut Vec<Vertex>,
+    pts: &[(f32, f32, Vec2)],
+    lines: [[Vec2; 2]; 2],
+    ys: [f32; 2],
+    len: f32,
+    face: Option<Vec3>,
+    kind: f32,
+    w: f32,
+    extra: [f32; 4],
+    units: f32,
+) {
+    let t = (lines[0][1] - lines[0][0]).normalize_or(Vec2::X);
+    let v = |k: usize, row: usize| {
+        let (x, y, n) = pts[k];
+        let ([a, b], y) = (lines[row], y * ys[row]);
+        let mut v = vtx(
+            at(a + (b - a) * (x / len), y),
+            kind,
+            face.unwrap_or(Vec3::new(t.x * n.x, n.y, t.y * n.x)),
+            w,
+            Vec2::new(x / PAGE_WIDTH, y / PAGE_HEIGHT + 0.5),
+            extra,
+        );
+        v.a2[3] = units;
+        v
+    };
+    for k in 1..pts.len() {
+        quad(out, v(k - 1, 0), v(k, 0), v(k - 1, 1), v(k, 1));
+    }
+}
+
+/// The leaves' grid (as `gpu::grid` lays it out: u across, v up, the face; both faces) for a book of
+/// this stretch, a board book's (0: any other's, square): the points past its rounded corners are
+/// drawn on them, so a page's image is cut to the same outline.
+pub(crate) fn grid(stretch: f32) -> Vec<[f32; 4]> {
+    let r = corner(stretch) / Vec2::new(PAGE_WIDTH, PAGE_HEIGHT);
+    let c = Vec2::new(1.0, 0.5) - r;
+    let (cols, rows) = (COLS as usize + 1, ROWS as usize + 1);
+    (0..2 * cols * rows)
+        .map(|n| {
+            let (i, j) = (n % cols, n / cols % rows);
+            let p = Vec2::new(i as f32 / COLS as f32, j as f32 / ROWS as f32);
+            let d = (Vec2::new(p.x, (p.y - 0.5).abs()) - c) / r;
+            let q = if stretch > 0.0 && d.min_element() > 0.0 && d.length() > 1.0 {
+                let q = c + d.normalize() * r;
+                Vec2::new(q.x, 0.5 + q.y.copysign(p.y - 0.5))
+            } else {
+                p
+            };
+            [q.x, q.y, if n < cols * rows { 1.0 } else { -1.0 }, 0.0]
+        })
+        .collect()
+}
+
+/// A board book's blocks' page faces (and a chunk turning's, last: returns how many vertices they
+/// are) with their fore-edge corners rounded as its leaves' are, as `mesh::block_faces` draws them
+/// square. Its leaves lie straight.
+pub(crate) fn rounded_faces(book: &Book, design: &Design, layer_of: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> u32 {
+    rounded(book, design, Some(layer_of), out)
+}
+
+/// Their edges, as `mesh::block_edges` draws them square.
+pub(crate) fn rounded_edges(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
+    rounded(book, design, None, out);
+}
+
+/// A board book's blocks with their corners rounded: their faces (given the page store's layers), or
+/// their edges.
+fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out: &mut Vec<Vertex>) -> u32 {
+    let h = 0.5 * PAGE_HEIGHT;
+    let path = outline(PAGE_WIDTH, corner(design.stretch), h);
+    let leaves = book.leaf_count();
+    let mut chunk = 0;
+    for side in 0..3 {
+        let start = out.len();
+        let b = book.block(side);
+        if b.hi <= b.lo {
+            continue;
+        }
+        let left = side == 0;
+        // A layer's point `x` across from the spine.
+        let on = |layer: usize, x: f32| {
+            let p = &b.layers[layer];
+            p[0] + (p[BLOCK_NODES - 1] - p[0]) * (x / PAGE_WIDTH)
+        };
+        let t = (b.layers[1][BLOCK_NODES - 1] - b.layers[1][0]).normalize_or(Vec2::X);
+        if let Some(layer_of) = faces {
+            let units = if side == 2 { crate::mesh::CHUNK_UNITS } else { crate::mesh::BLOCK_UNITS };
+            for k in 0..2 {
+                let (layer, back) = (2 * k, (k == 0) == left);
+                let leaf = if back { b.hi - 1 } else { b.lo };
+                let (shown, under) = (page_id(leaf, leaves, !back, false), page_id(leaf, leaves, back, false));
+                let page = [shown, under, if back { 1.0 } else { 0.0 }, pack_layers(layer_of(shown), layer_of(under))];
+                let n = if back { Vec3::new(t.y, 0.0, -t.x) } else { Vec3::new(-t.y, 0.0, t.x) };
+                let line = [b.layers[layer][0], b.layers[layer][BLOCK_NODES - 1]];
+                band(out, &path[..HEAD], [line; 2], [-1.0, 1.0], PAGE_WIDTH, Some(n), 0.0, if shown < 0.0 { 0.0 } else { 1.0 }, page, units);
+            }
+        } else {
+            let f = 0.125 + 0.875 * ((b.hi - b.lo) as f32 / leaves as f32).clamp(0.0, 1.0);
+            let thick = (b.layers[0][0] - b.layers[2][0]).length();
+            let occ = if side < 2 { 1.0 - books3d_sim::smoothstep01(book.board_angles()[side] / 0.12) } else { 0.0 };
+            // Round the outline (lit as the head and foot are, without their ends' shade), then the
+            // spine side: between the layers, the edge texture across the sheets.
+            let tex = |l: usize| if left { f - l as f32 * 0.5 * f } else { l as f32 * 0.5 * f };
+            let n = path.len();
+            let v = |k: usize, l: usize| {
+                // Past the outline's end: the spine side, foot (`n`) and head (`n + 1`).
+                let (x, y, nrm) = path.get(k).copied().unwrap_or((0.0, (2.0 * k.saturating_sub(n) as f32 - 1.0) * h, Vec2::NEG_X));
+                let ends = if k < n { PAGE_HEIGHT } else { y + h };
+                let ao = [(2 - l) as f32 * 0.5 * thick, x, ends, PAGE_HEIGHT - ends];
+                vtx(at(on(l, x), y), 0.0, Vec3::new(t.x * nrm.x, nrm.y, t.y * nrm.x), occ, Vec2::new(tex(l), k as f32 / n as f32), ao)
+            };
+            for l in 0..2 {
+                for k in (1..n).chain([n + 1]) {
+                    quad(out, v(k - 1, l), v(k, l), v(k - 1, l + 1), v(k, l + 1));
+                }
+            }
+        }
+        if side == 2 {
+            chunk = (out.len() - start) as u32;
+        }
+    }
+    chunk
+}
+
+/// A board book's boards: a hardcover's, their fore-edge corners rounded about the leaves' corners'
+/// centres (`r`, and the overhang and the square further), the cloth outside, the endpaper inside.
+fn rounded_boards(book: &Book, r: Vec2, out: &mut Vec<Vertex>) {
+    let len = PAGE_WIDTH + BOARD_OVERHANG;
+    let path = outline(len, r + Vec2::new(BOARD_OVERHANG, crate::BOARD_SQUARE), 0.5 * PAGE_HEIGHT + crate::BOARD_SQUARE);
+    for side in 0..2 {
+        let c = book.cover(side);
+        let (inner, outer) = ([c.inner[0], c.inner[COVER_NODES - 1]], [c.outer[0], c.outer[COVER_NODES - 1]]);
+        let n = (c.inner[0] - c.outer[0]).normalize_or(Vec2::Y);
+        let n = Vec3::new(n.x, 0.0, n.y);
+        band(out, &path[..HEAD], [inner; 2], [-1.0, 1.0], len, Some(n), 1.0, 0.0, [0.0; 4], 0.0);
+        band(out, &path[..HEAD], [outer; 2], [-1.0, 1.0], len, Some(-n), 4.0 * side as f32, 0.0, [0.0; 4], 0.0);
+        band(out, &path, [inner, outer], [1.0; 2], len, None, 2.0, 0.0, [0.0; 4], 0.0);
+    }
+}
+
+/// A board book's leaves in the air: each live leaf's rim (round its fore-edge, head and foot, the
+/// corners rounded by `r`) as thick as a leaf's share of the block, in the paper's colour, a little
+/// darker, so a turning page reads as card. Its faces are the leaf's own, printed, between them.
+fn board_leaves(book: &Book, paper: [f32; 3], r: Vec2, out: &mut Vec<Vertex>) {
     let half = 0.46 * book.leaf_step();
     let edge = [0.86 * paper[0], 0.85 * paper[1], 0.82 * paper[2], 0.0];
-    let h = 0.5 * PAGE_HEIGHT;
     if !book.leaves_shown() {
         return;
     }
+    let path = outline(PAGE_WIDTH, r, 0.5 * PAGE_HEIGHT);
     for l in book.live().iter().filter(|l| l.visible() && l.leaf > 0 && l.leaf + 1 < book.leaf_count()) {
-        let p = &l.nodes;
-        let n = p.len();
-        let t = (p[n - 1] - p[0]).normalize_or(Vec2::X);
+        let (a, b) = (l.nodes[0], l.nodes[NODES - 1]);
+        let t = (b - a).normalize_or(Vec2::X);
         let up = Vec2::new(-t.y, t.x) * half;
-        let face = |q: Vec2, y: f32, s: f32, nrm: Vec3| vtx(at(q + up * s, y), DETAIL, nrm, 0.0, Vec2::ZERO, edge);
-        // The fore-edge.
-        let fore = Vec3::new(t.x, 0.0, t.y);
-        quad(out, face(p[n - 1], -h, -1.0, fore), face(p[n - 1], -h, 1.0, fore), face(p[n - 1], h, -1.0, fore), face(p[n - 1], h, 1.0, fore));
-        // Head and foot, along the leaf.
-        for (y, ny) in [(h, 1.0), (-h, -1.0)] {
-            let nrm = Vec3::new(0.0, ny, 0.0);
-            for k in 0..n - 1 {
-                quad(out, face(p[k], y, -1.0, nrm), face(p[k + 1], y, -1.0, nrm), face(p[k], y, 1.0, nrm), face(p[k + 1], y, 1.0, nrm));
-            }
-        }
+        band(out, &path, [[a - up, b - up], [a + up, b + up]], [1.0; 2], PAGE_WIDTH, None, DETAIL, 0.0, edge, 0.0);
     }
 }
 
@@ -401,6 +567,52 @@ mod tests {
 
     fn jacket_only(book: &Book, out: &mut Vec<Vertex>) {
         append(book, &Design { binding: PAPERBACK, details: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0], ..Design::default() }, out);
+    }
+
+    #[test]
+    fn a_board_books_blocks_and_boards_round_their_fore_edge_corners() {
+        let mut book = Book::new(10, 4, 1.2, Params::default());
+        book.set_binding(books3d_sim::Binding::Board);
+        book.set_bound(Some(&books3d_sim::BOARDS));
+        book.step(1.0 / 60.0, 16.0);
+        let design = Design { binding: BOARD_BOOK, ..Design::default() };
+        // Nothing lies past the rounded outline, in the leaf's plane (the faces' and boards' uv, the
+        // edges' x along in their extra): a corner's centre, the corner's radius from it (the boards'
+        // the further by their overhang and square).
+        let r = BOARD_CORNER;
+        let c = Vec2::new(PAGE_WIDTH - r, 0.5 * PAGE_HEIGHT - r);
+        let within = |p: Vec2, past: f32| {
+            let d = Vec2::new(p.x, p.y.abs()) - c;
+            d.x <= 1e-4 || d.y <= 1e-4 || d.length() <= r + past + 1e-4
+        };
+        let plane = |v: &Vertex| Vec2::new(v.a2[0] * PAGE_WIDTH, (v.a2[1] - 0.5) * PAGE_HEIGHT);
+        let (mut faces, mut edges, mut boards) = (Vec::new(), Vec::new(), Vec::new());
+        rounded_faces(&book, &design, &|_| -1.0, &mut faces);
+        rounded_edges(&book, &design, &mut edges);
+        append(&book, &design, &mut boards);
+        assert!(!faces.is_empty() && !edges.is_empty() && !boards.is_empty());
+        assert!(faces.iter().all(|v| within(plane(v), 0.0)));
+        assert!(edges.iter().all(|v| within(Vec2::new(v.a3[1], v.a0[1]), 0.0)));
+        assert!(boards.iter().filter(|v| v.a0[3] != DETAIL).all(|v| within(plane(v), crate::BOARD_SQUARE)));
+        // It reaches the fore-edge and the head, short of the corner itself.
+        assert!(faces.iter().any(|v| (plane(v).x - PAGE_WIDTH).abs() < 1e-4) && faces.iter().any(|v| (plane(v).y - 0.5 * PAGE_HEIGHT).abs() < 1e-4));
+        assert!(!faces.iter().any(|v| (plane(v).x - PAGE_WIDTH).abs() < 1e-4 && plane(v).y.abs() > c.y + 1e-3));
+    }
+
+    #[test]
+    fn a_square_grid_is_the_renderers_and_a_board_books_is_cut_round_at_its_corners() {
+        assert_eq!(grid(0.0), crate::gpu::grid().0);
+        let r = Vec2::new(BOARD_CORNER / PAGE_WIDTH, BOARD_CORNER / PAGE_HEIGHT);
+        let c = Vec2::new(1.0, 0.5) - r;
+        let g = grid(1.0);
+        assert_eq!(g.len(), crate::gpu::grid().0.len());
+        for p in &g {
+            let d = (Vec2::new(p[0], (p[1] - 0.5).abs()) - c) / r;
+            assert!(d.min_element() <= 0.0 || d.length() <= 1.0 + 1e-4, "{p:?}");
+        }
+        // The fore-edge's corner itself is now on the arc, half way round.
+        let corner = g[(ROWS as usize + 1) * (COLS as usize + 1) - 1];
+        assert!((corner[0] - (c.x + r.x * 0.5f32.sqrt())).abs() < 1e-4, "{corner:?}");
     }
 
     #[test]

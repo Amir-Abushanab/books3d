@@ -182,6 +182,9 @@ const CLOSED_PITCH: f32 = -10.0 * PI / 180.0;
 const CLOSED_NEAR: f32 = 28.0;
 /// The board's reach past the head and foot of the pages.
 pub(crate) const BOARD_SQUARE: f32 = 0.36;
+/// A board book's leaves' fore-edge corners are rounded this much (its boards' round the same
+/// centres).
+pub(crate) const BOARD_CORNER: f32 = 1.0;
 /// The closed book's spine bulges this far past the block's spine edge.
 pub(crate) const SPINE_BULGE: f32 = 0.35;
 
@@ -1629,7 +1632,16 @@ impl Stage {
         mesh::append(&mut meshes, &own, counts, self.active - first, false, slot.design.details[0] > 0.5, &mut draws);
         let globals = self.globals();
         let leaves = self.leaf_slots(self.active - first);
-        let frame = gpu::Frame { globals, books: &books, leaves: &leaves, fixed, meshes: &meshes, draws: &draws, shadow_size: SHADOW_MAP };
+        let frame = gpu::Frame {
+            globals,
+            books: &books,
+            leaves: &leaves,
+            fixed,
+            meshes: &meshes,
+            draws: &draws,
+            shadow_size: SHADOW_MAP,
+            rounded: if slot.design.binding == BOARD_BOOK { slot.design.stretch } else { 0.0 },
+        };
         self.renderer.render(device, queue, target, width, height, &frame);
     }
 }
