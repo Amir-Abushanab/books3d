@@ -190,6 +190,9 @@ export interface Design {
    *   round it with no gutter curve (a gap where the coil is), its covers paper or board (`covers`);
    *   its left-hand side folds all the way round behind it (`Book.fold()`, or dragging a left-hand
    *   leaf on to the left), as a notebook is held;
+   * - `"board"`: a board book: a hardcover's boards over a few leaves of thick card that turn rigidly
+   *   about the spine (no gutter curve), their thickness showing at their edges as they turn (give it
+   *   few leaves and a good thickness, as the studio's 10 leaves at 4.2);
    * - `"zine"`: a stapled booklet (as `zine: true`).
    */
   binding: Binding;
@@ -276,10 +279,10 @@ export function rgb(hex: string): [number, number, number] {
 }
 
 /** A design's binding (`Design.binding`). */
-export type Binding = "case" | "paperback" | "zine" | "spiral";
+export type Binding = "case" | "paperback" | "zine" | "spiral" | "board";
 
 /** The engine's code for a binding (`books3d_engine::Design::binding`). */
-const BINDINGS: Record<Binding, number> = { case: 0, paperback: 1, zine: 2, spiral: 3 };
+const BINDINGS: Record<Binding, number> = { case: 0, paperback: 1, zine: 2, spiral: 3, board: 5 };
 
 /** The page edges' finishes, in the engine's order. */
 const EDGES = ["plain", "gilt", "sprayed", "deckled"] as const;
@@ -296,7 +299,7 @@ export const isZine = (d: Partial<Design>): boolean => d.zine === true || d.bind
 /** Whether a design in `designArray`'s layout, starting at `offset`, starts open, is a zine, or draws extras (another binding's parts, or details): what parts of the engine it needs. */
 export function designFlag(designs: Float32Array, offset: number, flag: "open" | "zine" | "extras"): boolean {
   if (flag === "extras")
-    return [1, 3, 4].includes(designs[offset + 24] ?? 0) || (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) + (designs[offset + 32] ?? 0) > 0;
+    return [1, 3, 4, 5].includes(designs[offset + 24] ?? 0) || (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) + (designs[offset + 32] ?? 0) > 0;
   return (designs[offset + (flag === "open" ? 19 : 20)] ?? 0) > 0.5;
 }
 

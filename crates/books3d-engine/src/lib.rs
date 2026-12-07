@@ -74,6 +74,8 @@ pub const PAPERBACK: u8 = 1;
 /// Spiral-bound with paper covers, and with board covers.
 pub const SPIRAL: u8 = 3;
 pub const SPIRAL_BOARDS: u8 = 4;
+/// A board book: thick card leaves turning rigidly about the spine, under a hardcover's boards.
+pub const BOARD_BOOK: u8 = 5;
 
 impl Design {
     /// The fields in a fixed order, for hosts that pass numbers: leaves, page, thickness, dark (0 or
@@ -552,6 +554,10 @@ impl Stage {
             SPIRAL | SPIRAL_BOARDS => {
                 book.set_binding(books3d_sim::Binding::Spiral);
                 book.set_bound(parts::spiral());
+            }
+            BOARD_BOOK => {
+                book.set_binding(books3d_sim::Binding::Board);
+                book.set_bound(parts::boards());
             }
             _ => {}
         }

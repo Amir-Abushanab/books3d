@@ -137,6 +137,14 @@ export const PRESETS: Preset[] = [
     bookOnly: true,
   },
   {
+    id: "book-board",
+    group: "book",
+    name: "Board book",
+    description: "A square board book of thick card leaves in a glossy printed cover, for small hands.",
+    parts: ["board", "glossy", "white", "shape-square", "details-plain"],
+    bookOnly: true,
+  },
+  {
     id: "book-jacketed",
     group: "book",
     name: "Jacketed hardcover",
@@ -283,10 +291,10 @@ export const PRESETS: Preset[] = [
     id: "board",
     group: "feel",
     name: "Board pages",
-    description: "Card leaves for small hands: they barely bend, hardly curl and stand up off the spine.",
+    description: "A board book: ten leaves of thick card for small hands, turning flat about the spine, their edges showing.",
     allParams: true,
     params: { damping: 0.3, sweepMaxDeg: 165, flop: 0.1, tipFlop: 0.3, endReverse: 0.02, curlRad: 2.2, span: 40, hoverFrac: 0.06 },
-    design: { binding: "case", thickness: 4.5 },
+    design: { binding: "board", thickness: 4.2, leaves: 10 },
   },
   {
     id: "spiral",

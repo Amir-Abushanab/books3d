@@ -210,12 +210,13 @@ fn shelf_part() -> Result<NewRow, ChunkUnavailable> {
 pub(crate) struct Kit {
     zine: &'static dyn Zine,
     spiral: &'static dyn Bound,
+    boards: &'static dyn Bound,
     extras: Extras,
 }
 
 #[wasm_split_helpers::wasm_split(binding, fallible)]
 fn binding_part() -> Result<Kit, ChunkUnavailable> {
-    Ok(Kit { zine: &books3d_sim::ZINE, spiral: &books3d_sim::SPIRAL, extras: crate::extras::append })
+    Ok(Kit { zine: &books3d_sim::ZINE, spiral: &books3d_sim::SPIRAL, boards: &books3d_sim::BOARDS, extras: crate::extras::append })
 }
 
 #[wasm_split_helpers::wasm_split(read, fallible)]
@@ -266,6 +267,10 @@ pub(crate) fn shelf() -> Option<NewRow> {
 
 pub(crate) fn hand() -> Option<NewHand> {
     SPIN.get().copied()
+}
+
+pub(crate) fn boards() -> Option<&'static dyn Bound> {
+    BINDING.get().map(|k| k.boards)
 }
 
 pub(crate) fn spiral() -> Option<&'static dyn Bound> {

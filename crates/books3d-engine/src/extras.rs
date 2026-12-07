@@ -3,7 +3,7 @@
 //! loaded only for a book that needs it, so a plain hardcover carries none of it.
 
 use crate::mesh::{at, quad, slab, spine_curve, vtx, Vertex};
-use crate::{Design, PAPERBACK, SPIRAL_BOARDS};
+use crate::{Design, BOARD_BOOK, PAPERBACK, SPIRAL_BOARDS};
 use books3d_sim::{Blocks, Book, BLOCK_NODES, BOARD_GAP, BOARD_OVERHANG, COVER_NODES, NODES, PAGE_HEIGHT, PAGE_WIDTH};
 use glam::{Vec2, Vec3};
 use std::f32::consts::PI;
@@ -15,6 +15,8 @@ const BULGE: f32 = 0.06;
 const RIBBON_WIDTH: f32 = 0.32;
 const RIBBON_AT: f32 = 0.42;
 const RIBBON_TAIL: f32 = 3.4;
+/// Shut, how far its tail lies out along the surface the book stands on.
+const RIBBON_REST: f32 = 1.4;
 /// A headband's radius.
 const BAND: f32 = 0.11;
 /// The details' mesh kind (the board shader's ribbon and headband material: their colour in the
@@ -29,6 +31,9 @@ pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
     coil(book, out);
     if design.binding == SPIRAL_BOARDS {
         spiral_boards(book, out);
+    }
+    if design.binding == BOARD_BOOK {
+        board_leaves(book, design.paper, out);
     }
     let [.., ribbon_colour, bands, round, jacketed] = design.details;
     if jacketed > 0.0 && !book.paper_covers() {
@@ -202,6 +207,35 @@ fn jacket(book: &Book, round: f32, out: &mut Vec<Vertex>) {
     strip(out, &spine, 5.0);
 }
 
+/// A board book's leaves in the air: each live leaf's rim (its fore-edge, head and foot) as thick as a
+/// leaf's share of the block, in the paper's colour, a little darker, so a turning page reads as card.
+/// Its faces are the leaf's own, printed, between them.
+fn board_leaves(book: &Book, paper: [f32; 3], out: &mut Vec<Vertex>) {
+    let half = 0.46 * book.leaf_step();
+    let edge = [0.86 * paper[0], 0.85 * paper[1], 0.82 * paper[2], 0.0];
+    let h = 0.5 * PAGE_HEIGHT;
+    if !book.leaves_shown() {
+        return;
+    }
+    for l in book.live().iter().filter(|l| l.visible() && l.leaf > 0 && l.leaf + 1 < book.leaf_count()) {
+        let p = &l.nodes;
+        let n = p.len();
+        let t = (p[n - 1] - p[0]).normalize_or(Vec2::X);
+        let up = Vec2::new(-t.y, t.x) * half;
+        let face = |q: Vec2, y: f32, s: f32, nrm: Vec3| vtx(at(q + up * s, y), DETAIL, nrm, 0.0, Vec2::ZERO, edge);
+        // The fore-edge.
+        let fore = Vec3::new(t.x, 0.0, t.y);
+        quad(out, face(p[n - 1], -h, -1.0, fore), face(p[n - 1], -h, 1.0, fore), face(p[n - 1], h, -1.0, fore), face(p[n - 1], h, 1.0, fore));
+        // Head and foot, along the leaf.
+        for (y, ny) in [(h, 1.0), (-h, -1.0)] {
+            let nrm = Vec3::new(0.0, ny, 0.0);
+            for k in 0..n - 1 {
+                quad(out, face(p[k], y, -1.0, nrm), face(p[k + 1], y, -1.0, nrm), face(p[k], y, 1.0, nrm), face(p[k + 1], y, 1.0, nrm));
+            }
+        }
+    }
+}
+
 /// The headbands: a two-tone bead of thread across the spine at the head and the foot, half out of
 /// the block, following the back of the block from one side to the other.
 fn headbands(book: &Book, packed: f32, out: &mut Vec<Vertex>) {
@@ -273,9 +307,17 @@ fn ribbon(book: &Book, packed: f32, out: &mut Vec<Vertex>) {
         let across: [Vec2; 3] = std::array::from_fn(|i| on(RIBBON_AT + (i as f32 - 1.0) * 0.5 * width, lift));
         let mid = across[1];
         let mut rows: Vec<(f32, Vec3)> = vec![(h + 0.05, Vec3::ZERO), (-h, Vec3::ZERO)];
-        for j in 1..=6 {
-            let t = j as f32 / 6.0;
-            rows.push((-h, Vec3::new(swing * t * t, -t * RIBBON_TAIL, -0.5 * t * t)));
+        if book.cover_progress() > 0.5 {
+            for j in 1..=6 {
+                let t = j as f32 / 6.0;
+                rows.push((-h, Vec3::new(swing * t * t, -t * RIBBON_TAIL, -0.5 * t * t)));
+            }
+        } else {
+            // Shut, the book stands on its foot: the tail comes out level with the boards' foot and
+            // lies along the surface, out past the spine, never below the book.
+            let foot = -crate::BOARD_SQUARE + 0.02;
+            rows.push((-h, Vec3::new(0.0, foot, 0.0)));
+            rows.push((-h, Vec3::new(-RIBBON_REST, foot, 0.0)));
         }
         let point = |i: usize, (y, d): (f32, Vec3)| {
             // The tail hangs flat (as the middle of the band at the foot), the rest lies on the page.

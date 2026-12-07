@@ -300,7 +300,7 @@ export const DESIGN: { [K in keyof Design]?: string } = {
   leaves: "How many leaves (the first and last are endpapers). More leaves means thinner paper, not a thicker book.",
   open: "Starts open, or closed on its front board until clicked.",
   binding:
-    "Hardcover: boards hinged at the spine. Paperback: a soft cover glued flush to the block, turning as a stiff leaf and curling less than the pages. Spiral: wire through the leaves, which turn flat round it and fold back behind the book. Zine: a stapled booklet of 16 leaves, every leaf live, no cursor lean.",
+    "Hardcover: boards hinged at the spine. Paperback: a soft cover glued flush to the block, turning as a stiff leaf and curling less than the pages. Spiral: wire through the leaves, which turn flat round it and fold back behind the book. Board book: a few thick card leaves turning flat about the spine. Zine: a stapled booklet of 16 leaves, every leaf live, no cursor lean.",
   covers: "A spiral book's covers: paper (its first and last leaves) or board (card over them, the art outside).",
   thickness: "How thick the block of pages is. The spine widens and the cover is drawn again to fit (3.37 is a usual novel).",
   dark: "The lights only: warmer and dimmer, with a spotlight casting shadows. Book colours stay as they are.",

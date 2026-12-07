@@ -2,7 +2,8 @@
 //! spine edge, the leaves turning rigidly about the coil (no gutter curve), leaving a gap round it,
 //! and able to fold all the way back behind the book. A book holds them by reference
 //! (`Book::set_bound`), so a host loads them only for a book that has them (the web build in its
-//! `binding` part); `SPIRAL` is a spiral's. The book poses itself as any book does, then hands its
+//! `binding` part); `SPIRAL` is a spiral's, and `BOARDS` a board book's, whose card leaves turn rigidly
+//! about the spine itself (no coil, no gap, no fold). The book poses itself as any book does, then hands its
 //! leaves and blocks to `repose`, which lays them out rigidly.
 
 use crate::curve::{clamp01, smoothstep01};
@@ -22,6 +23,8 @@ pub trait Bound: Sync {
     fn repose(&self, book: &mut Book);
     /// One frame of its own motion: the fold eases round (or back).
     fn step(&self, book: &mut Book, fdt: f32);
+    /// Whether its left-hand side folds round behind the book.
+    fn folds(&self) -> bool;
 }
 
 pub struct Spiral;
@@ -40,18 +43,20 @@ const FOLD_EASE: f32 = 0.12;
 /// lying left … 2π folded round behind the right-hand stack), lying at stack level `c` (a book's
 /// convention: on the right at `c`, on the left at `−c`), folded behind at `behind`, the coil's
 /// middle at `mid`, into `out` from the spine edge to the fore-edge, `width` long.
-/// The page frame's turn, `yaw`, is taken off its direction (not its level), laying it flat in the
-/// world.
-fn rigid(r: f32, a: f32, yaw: f32, c: f32, behind: f32, mid: f32, width: f32, out: &mut [Vec2]) {
+/// The page frame's turn, `yaw`, is taken off the whole (about the frame's origin), laying it level in
+/// the world.
+fn rigid(r: f32, a: f32, yaw: f32, c: f32, behind: f32, mid: f32, width: f32, hole: f32, out: &mut [Vec2]) {
     // The leaf's level goes from its place on the right to its place on the left, then on round to
     // behind; half way over, its hole is at the top of the coil (folding, the bottom).
     let level = if a <= PI { c * (1.0 - 2.0 * smoothstep01(a / PI)) } else { -c + (behind + c) * smoothstep01((a - PI) / PI) };
-    let t = a - yaw;
-    let hole = Vec2::new(-r + r * t.cos(), level + mid * t.sin().abs() + r * t.sin());
-    let d = Vec2::new(t.cos(), t.sin());
+    let at = Vec2::new(-r + r * a.cos(), level + mid * a.sin().abs() + r * a.sin());
+    let d = Vec2::new(a.cos(), a.sin());
     let n = out.len().max(2) - 1;
+    // Laid out level, then shifted to the stack's place (`-mid`) and turned back by the frame's turn
+    // as one, so the leaves keep their spacing.
+    let rot = Vec2::from_angle(-yaw);
     for (k, o) in out.iter_mut().enumerate() {
-        *o = hole + d * (width * k as f32 / n as f32 - HOLE);
+        *o = rot.rotate(at + d * (width * k as f32 / n as f32 - hole) - Vec2::new(0.0, mid));
     }
 }
 
@@ -61,11 +66,71 @@ impl Bound for Spiral {
     }
 
     fn repose(&self, book: &mut Book) {
+        repose(self.radius(book.stack_half()), HOLE, book);
+    }
+
+    fn step(&self, book: &mut Book, fdt: f32) {
+        // Shut, it unfolds.
+        if !book.look.opening() {
+            book.folded = false;
+        }
+        let goal = if book.folded { 1.0 } else { 0.0 };
+        book.fold = ease_pf(book.fold, goal, FOLD_EASE, fdt);
+        if (book.fold - goal).abs() < 1e-3 {
+            book.fold = goal;
+        }
+    }
+
+    fn folds(&self) -> bool {
+        true
+    }
+}
+
+pub struct Boards;
+
+/// A board book's rules.
+pub static BOARDS: Boards = Boards;
+
+impl Bound for Boards {
+    fn radius(&self, _: f32) -> f32 {
+        0.0
+    }
+
+    fn repose(&self, book: &mut Book) {
+        repose(0.0, 0.0, book);
+        // Card doesn't curl under the hand or in flight.
+        for l in &mut book.leaves {
+            l.curl_uniforms.amount = 0.0;
+        }
+    }
+
+    fn step(&self, _: &mut Book, _: f32) {}
+
+    fn folds(&self) -> bool {
+        false
+    }
+}
+
+/// A board turned rigidly `a` about its root at `z` (no bending in its joint), then the page frame's
+/// turn `yaw` taken off it, as the leaves have it.
+fn board(z: f32, a: f32, yaw: f32, up: bool, len: f32) -> crate::Cover {
+    let mut c = crate::Cover::hinged(z, 0.0, up, len);
+    let root = Vec2::new(0.0, z);
+    let (rot, back) = (Vec2::from_angle(a), Vec2::from_angle(-yaw));
+    for p in c.inner.iter_mut().chain(c.outer.iter_mut()) {
+        *p = back.rotate(root + rot.rotate(*p - root));
+    }
+    c
+}
+
+/// Lays a book's live leaves, blocks and leaves turning together out rigidly round a coil of radius
+/// `r` (0: about the spine itself), the pages starting `hole` inside it.
+fn repose(r: f32, hole: f32, book: &mut Book) {
+    {
         let n = book.leaf_step();
         let split = book.split_f();
         let off = book.stack_offset();
         let count = book.leaf_count;
-        let r = self.radius(book.stack_half());
         let fold = book.fold;
         // Laid flat in the world: the page frame turns with the reading (a bending page curls back
         // against it; a rigid one is turned back by it).
@@ -77,10 +142,7 @@ impl Bound for Spiral {
             let pa = clamp01(l.render_angle / PI);
             let c = (split - l.leaf as f32) * n + l.cursor_lift_offset;
             // A leaf lying left folds round with the side.
-            rigid(r, l.render_angle + fold * PI * pa.powi(8), yaw, c, back + c, -off, w, &mut l.nodes);
-            for v in &mut l.nodes {
-                v.y += off;
-            }
+            rigid(r, l.render_angle + fold * PI * pa.powi(8), yaw, c, back + c, -off, w, hole, &mut l.nodes);
         }
         let halves = book.blocks_mode == Blocks::Halves;
         let pivot = if halves { book.half_split() as f32 } else { split };
@@ -98,11 +160,21 @@ impl Bound for Spiral {
             let top = (pivot - top_leaf as f32) * n + dir * 0.5 * n;
             let bottom = (pivot - bottom_leaf as f32) * n - dir * 0.5 * n;
             for (layer, o) in b.layers.iter_mut().zip([top, 0.5 * (top + bottom), bottom]) {
-                rigid(r, a, yaw_blocks, o, back + o, -pivot_off, w, layer);
-                for v in layer.iter_mut() {
-                    v.y += pivot_off;
-                }
+                rigid(r, a, yaw_blocks, o, back + o, -pivot_off, w, hole, layer);
             }
+        }
+        // Open, the boards lie with the blocks they hold (a hinge's whole turn is `CHAIN_GAIN` times its
+        // root's).
+        if !halves {
+            let half = book.stack_half() + crate::BOARD_GAP + 0.5 * crate::BOARD;
+            let len = crate::PAGE_WIDTH + crate::BOARD_OVERHANG;
+            let [front, _] = angles;
+            // The front board goes over to lie under the left-hand stack (its first leaf), turning
+            // about a root that moves there from the top of the stack as the book opens.
+            let under = -split * n + off - 0.5 * n - crate::BOARD_GAP - 0.5 * crate::BOARD;
+            let root = half + (under - half) * smoothstep01(book.open);
+            book.covers[0] = board(root, front, yaw, true, len);
+            book.covers[1] = board(-half, 0.0, yaw, false, len);
         }
         if let Some(a) = book.chunk.as_ref().map(crate::Chunk::angle) {
             let b = &mut book.blocks[2];
@@ -110,24 +182,9 @@ impl Bound for Spiral {
                 let top = (split - b.lo as f32) * n + 0.5 * n;
                 let bottom = (split - (b.hi - 1) as f32) * n - 0.5 * n;
                 for (layer, o) in b.layers.iter_mut().zip([top, 0.5 * (top + bottom), bottom]) {
-                    rigid(r, a, yaw, o, back + o, -off, w, layer);
-                    for v in layer.iter_mut() {
-                        v.y += off;
-                    }
+                    rigid(r, a, yaw, o, back + o, -off, w, hole, layer);
                 }
             }
-        }
-    }
-
-    fn step(&self, book: &mut Book, fdt: f32) {
-        // Shut, it unfolds.
-        if !book.look.opening() {
-            book.folded = false;
-        }
-        let goal = if book.folded { 1.0 } else { 0.0 };
-        book.fold = ease_pf(book.fold, goal, FOLD_EASE, fdt);
-        if (book.fold - goal).abs() < 1e-3 {
-            book.fold = goal;
         }
     }
 }

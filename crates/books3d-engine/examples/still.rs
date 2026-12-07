@@ -45,6 +45,18 @@ fn main() {
         Some(a) => design.with_aspect(a),
         None => design,
     };
+    // `binding=N`: another binding (`books3d_engine::PAPERBACK`, `SPIRAL`, `BOARD_BOOK`…), with
+    // `leaves=N` and `thickness=X`.
+    let num = |k: &str| args.iter().find_map(|a| a.strip_prefix(k)).and_then(|n| n.parse::<f32>().ok());
+    let design = Design {
+        binding: num("binding=").map_or(design.binding, |b| b as u8),
+        leaves: num("leaves=").map_or(design.leaves, |n| n as usize),
+        thickness: num("thickness=").unwrap_or(design.thickness),
+        ..design
+    };
+    if design.extras() {
+        pollster::block_on(books3d_engine::load(books3d_engine::Part::Binding)).expect("binding part");
+    }
     // `shelf`: twenty-one books in a row, the middle one face-out; `seconds` after a step along it.
     let mut stage = if mode == "shelf" {
         let hex = |h: u32| [((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0];

@@ -30,7 +30,7 @@ mod shelf;
 mod spin;
 mod zine;
 
-pub use bound::{Bound, Spiral, SPIRAL};
+pub use bound::{Boards, Bound, Spiral, BOARDS, SPIRAL};
 pub use chunk::{duration_ms, turn_progress, Chunk, Phase};
 pub use cover::{bone_angles, BlockSpring, Cover, BOARD, BOARD_GAP, BOARD_OVERHANG, CHAIN_GAIN, COVER_NODES};
 pub use curve::{clamp01, front_relax, integrate, lerp_exp, smooth_damp, smoothstep, smoothstep01, thin_ramp, within, Curve, Thin};
@@ -105,6 +105,9 @@ pub enum Binding {
     /// Spiral-bound: its leaves (its first and last its covers) turn rigidly round a coil, by the
     /// rules `Book::set_bound` gives it (`SPIRAL`), and fold all the way back behind the book.
     Spiral,
+    /// A board book: a hardcover's boards, and leaves of thick card that turn rigidly about the spine
+    /// (`BOARDS`).
+    Board,
 }
 
 /// A spiral's left-hand leaf dragged on to the left by this share of the view's width folds the side
@@ -692,7 +695,7 @@ impl Book {
     /// Whether its first and last leaves are its covers (a zine's, a paperback's or a spiral's), with
     /// no boards.
     pub fn paper_covers(&self) -> bool {
-        self.zine.is_some() || self.binding != Binding::Case
+        self.zine.is_some() || matches!(self.binding, Binding::Paperback | Binding::Spiral)
     }
 
     /// Gives its leaves rigid rules (a spiral's, `SPIRAL`), or (`None`) none.
@@ -708,7 +711,7 @@ impl Book {
     /// Folds a spiral's left-hand side all the way round behind the book (`true`), or back. Returns
     /// whether it will move.
     pub fn set_folded(&mut self, folded: bool) -> bool {
-        let moves = self.bound.is_some() && folded != self.folded;
+        let moves = self.bound.is_some_and(|b| b.folds()) && folded != self.folded;
         if moves {
             self.folded = folded;
             self.moving = true;
@@ -1539,10 +1542,6 @@ impl Book {
             }
             self.blocks[2] = b;
         }
-        // Rigid leaves (a spiral's) are posed by their rules instead.
-        if let Some(b) = self.bound {
-            b.repose(self);
-        }
         // The boards, hinged either side of the stack; the hinge moves in when a side droops far.
         let half = self.stack_half() + BOARD_GAP + 0.5 * BOARD;
         let cover = self.look.cover;
@@ -1550,6 +1549,10 @@ impl Book {
         let inset = [cover::hinge_inset(self.open, cover, 1.0 - pushed), cover::hinge_inset(self.open, cover, pushed)];
         self.covers[0] = Cover::hinged(half * inset[0], self.alpha[0], true, length);
         self.covers[1] = Cover::hinged(-half * inset[1], self.alpha[1], false, length);
+        // Rigid leaves (a spiral's, a board book's) are posed by their rules instead, boards and all.
+        if let Some(b) = self.bound {
+            b.repose(self);
+        }
     }
 
     /// The leaf a press or hover on one half takes: a moving leaf heading (or lying) that way, the most

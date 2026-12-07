@@ -218,7 +218,14 @@ const coverArt = (): Cover | undefined => {
 const demo = (): BookContent =>
   rtl
     ? { ...rtlBook(design.aspect), coverArt: coverArt() }
-    : { title: TITLE, author: AUTHOR, pages: demoPagesAt(design.aspect), pageStyle: STYLE, coverArt: coverArt() };
+    : {
+        title: TITLE,
+        author: AUTHOR,
+        // A board book holds the first few pages only.
+        pages: design.binding === "board" ? demoPagesAt(design.aspect).slice(0, 18) : demoPagesAt(design.aspect),
+        pageStyle: STYLE,
+        coverArt: coverArt(),
+      };
 const shown = (): BookContent => (content.demo ? demo() : { coverArt: coverArt() });
 // Pages given, the book takes as many leaves as they need; the panel's count is for the placeholder.
 // The demo book opens at its title page, after its front matter.
@@ -245,6 +252,8 @@ const shelfBooks: ShelfBook[] = (
     ["#4a6a3a", "#e8d8a0", 2.2, 90, "The Wind in the Willows", "Kenneth Grahame", { aspect: 1.35 }],
     ["#2f5a7a", "#f0d890", 1.9, 70, "Peter Pan", "J. M. Barrie", { aspect: 1 }],
     ["#5a4632", "#d8b878", 2.6, 120, "Leaves of Grass", "Walt Whitman", { aspect: 0.5 }],
+    // A board book for small hands.
+    ["#e0703a", "#fff4d8", 3.6, 10, "The Tale of Peter Rabbit", "Beatrix Potter", { binding: "board", aspect: 1 }],
     // Dust-jacketed hardbacks.
     ["#2f3d2c", "#e8d9a8", 2.4, 90, "The Great Gatsby", "F. Scott Fitzgerald", { jacket: true, headbands: "#e8d9a8" }],
     // Spiral-bound: board covers and paper ones.
@@ -417,6 +426,8 @@ const redesign = () => {
 };
 /** A zine is a thin booklet of a few leaves. */
 const zineFit = () => {
+  // A board book is a few thick card leaves.
+  if (design.binding === "board") Object.assign(design, { leaves: Math.min(design.leaves, 12), thickness: Math.max(design.thickness, 3) });
   if (isZine(design)) Object.assign(design, { leaves: Math.min(design.leaves, 16), thickness: 0.4, page: Math.min(design.page, 2) });
 };
 // The cover drawn again (the book's, or on a shelf the cover of the book with picture `key`, in place):
@@ -871,7 +882,9 @@ if (!asShelf) {
   const openBlade = bookFolder.addBinding(design, "open", { label: "starts open" });
   explain(openBlade, "starts open", DESIGN.open ?? "", "open");
   onChange(openBlade, redesign);
-  const bindingBlade = bookFolder.addBinding(design, "binding", { options: { hardcover: "case", paperback: "paperback", spiral: "spiral", zine: "zine" } });
+  const bindingBlade = bookFolder.addBinding(design, "binding", {
+    options: { hardcover: "case", paperback: "paperback", spiral: "spiral", "board book": "board", zine: "zine" },
+  });
   explain(bindingBlade, "binding", DESIGN.binding ?? "", "binding");
   onChange(bindingBlade, () => {
     zineFit();

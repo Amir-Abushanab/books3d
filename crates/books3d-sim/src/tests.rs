@@ -2111,3 +2111,32 @@ fn a_spiral_folds_its_left_side_all_the_way_round_behind_and_back_at_any_frame_r
         assert!(!c.book.set_folded(true));
     }
 }
+
+#[test]
+fn a_board_books_card_leaves_turn_flat_and_uncurled_about_the_spine_keeping_their_thickness() {
+    let mut r = Run::new(10, 4, 60.0);
+    r.book.set_binding(Binding::Board);
+    r.book.set_bound(Some(&BOARDS));
+    r.seconds(1.0);
+    assert!(!r.book.paper_covers());
+    assert!(!r.book.set_folded(true));
+    assert!(r.book.flip(1));
+    for _ in 0..30 {
+        r.frame();
+        for l in r.book.live() {
+            assert_eq!(l.curl_uniforms.amount, 0.0);
+            let d = (l.nodes[NODES - 1] - l.nodes[0]).normalize();
+            assert!(l.nodes.iter().all(|p| (*p - l.nodes[0]).perp_dot(d).abs() < 1e-3));
+            // Turning about the spine itself: no gap, no coil.
+            assert!(l.nodes[0].length() < 1.5);
+        }
+    }
+    r.settle(5.0);
+    // At rest, the leaves lie level in the world a leaf's thickness apart.
+    let rot = Vec2::from_angle(r.book.frame_yaw());
+    let mut right: Vec<f32> = r.book.live().iter().filter(|l| l.leaf >= r.book.split()).map(|l| rot.rotate(l.nodes[NODES / 2]).y).collect();
+    right.sort_by(f32::total_cmp);
+    for w in right.windows(2) {
+        assert!((w[1] - w[0] - r.book.leaf_step()).abs() < 1e-3, "{right:?}");
+    }
+}
