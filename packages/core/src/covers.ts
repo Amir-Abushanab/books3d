@@ -70,30 +70,59 @@ const CLOTH: Record<CoverMaterial["grain"], [number, number, number, number, num
 
 const GRAINS = ["cloth", "board", "paper", "none"] as const;
 
-/** A material with the defaults filled in, in the engine's layout (`books3d_engine`'s `COVER_MATERIAL`), its masks from layer `masks`. */
-function materialArray(m: Partial<CoverMaterial> = {}, masks = 0): Float32Array {
+/**
+ * A cover material with every value not given at its default: the cloth values (`clothGloss` to
+ * `clothWrap`) default by `grain` (cloth unless given). `coverMaterial()` is the default material.
+ */
+export function coverMaterial(m: Partial<CoverMaterial> = {}): CoverMaterial {
   const grain = m.grain ?? "cloth";
-  const [cg, cs, cw, cf, cr, wrap] = CLOTH[grain];
+  const [clothGloss, clothSheen, clothWeave, clothFibre, clothSheenRoughness, clothWrap] = CLOTH[grain];
+  return {
+    grain,
+    shininess: m.shininess ?? 8,
+    reflectiveness: m.reflectiveness ?? 0.35,
+    grainBump: m.grainBump ?? 0.05,
+    embossBump: m.embossBump ?? 0.12,
+    foilSpecular: m.foilSpecular ?? 0.4,
+    foilDetail: m.foilDetail ?? 2,
+    foilOpacity: m.foilOpacity ?? 1,
+    foilOffset: m.foilOffset ?? 0,
+    foilSilver: m.foilSilver ?? 0,
+    glossOpacity: m.glossOpacity ?? 0.06,
+    glossSpecular: m.glossSpecular ?? 0.5,
+    glitter: m.glitter ?? 0,
+    clothGloss: m.clothGloss ?? clothGloss,
+    clothSheen: m.clothSheen ?? clothSheen,
+    clothWeave: m.clothWeave ?? clothWeave,
+    clothFibre: m.clothFibre ?? clothFibre,
+    clothSheenRoughness: m.clothSheenRoughness ?? clothSheenRoughness,
+    clothWrap: m.clothWrap ?? clothWrap,
+  };
+}
+
+/** A material with the defaults filled in, in the engine's layout (`books3d_engine`'s `COVER_MATERIAL`), its masks from layer `masks`. */
+function materialArray(partial: Partial<CoverMaterial> = {}, masks = 0): Float32Array {
+  const m = coverMaterial(partial);
   return Float32Array.from([
-    m.shininess ?? 8,
-    m.reflectiveness ?? 0.35,
-    m.grainBump ?? 0.05,
-    m.embossBump ?? 0.12,
-    m.foilSpecular ?? 0.4,
-    m.foilDetail ?? 2,
-    m.foilOpacity ?? 1,
-    m.foilOffset ?? 0,
-    m.foilSilver ?? 0,
-    m.glossOpacity ?? 0.06,
-    m.glossSpecular ?? 0.5,
-    m.glitter ?? 0,
-    m.clothGloss ?? cg,
-    m.clothSheen ?? cs,
-    m.clothWeave ?? cw,
-    m.clothFibre ?? cf,
-    m.clothSheenRoughness ?? cr,
-    m.clothWrap ?? wrap,
-    GRAINS.indexOf(grain),
+    m.shininess,
+    m.reflectiveness,
+    m.grainBump,
+    m.embossBump,
+    m.foilSpecular,
+    m.foilDetail,
+    m.foilOpacity,
+    m.foilOffset,
+    m.foilSilver,
+    m.glossOpacity,
+    m.glossSpecular,
+    m.glitter,
+    m.clothGloss,
+    m.clothSheen,
+    m.clothWeave,
+    m.clothFibre,
+    m.clothSheenRoughness,
+    m.clothWrap,
+    GRAINS.indexOf(m.grain),
     masks,
   ]);
 }
@@ -106,8 +135,25 @@ function materialArray(m: Partial<CoverMaterial> = {}, masks = 0): Float32Array 
  * `<video>` given: the frame it shows).
  */
 export type CoverSource = CanvasImageSource | Blob | string;
-/** An image of the whole atlas, or of its parts, each stretched over its region. */
-export type CoverImage = CoverSource | { front?: CoverSource; spine?: CoverSource; back?: CoverSource; swatch?: CoverSource };
+/**
+ * A source placed in its region (the whole atlas, a part, or the case): `fill` (the default) stretches
+ * it over the region; `cover` fills the region at the source's own proportions, cropping what runs
+ * over; `contain` shows it whole, the cloth round it. `x` and `y` (0 to 1, default 0.5) say where it
+ * sits: what a crop keeps, or where a smaller picture stands. A moving source plays placed the same way.
+ */
+export interface CoverPlacement {
+  source: CoverSource;
+  fit?: "fill" | "cover" | "contain";
+  x?: number;
+  y?: number;
+}
+/** A source, as it is (stretched over its region) or placed. */
+export type CoverPart = CoverSource | CoverPlacement;
+/**
+ * An image of the whole atlas, or of its parts, each over its region: `case` is the back board, the
+ * spine and the front board as one (the swatch left as it is), drawn before the parts.
+ */
+export type CoverImage = CoverPart | { front?: CoverPart; spine?: CoverPart; back?: CoverPart; swatch?: CoverPart; case?: CoverPart };
 /** What is being drawn: the art (colour), or where the foil, the gloss and the emboss go. */
 export type CoverPass = "art" | "foil" | "gloss" | "emboss";
 
@@ -140,6 +186,11 @@ export interface CoverLayout {
  * on the emboss, darker is pressed in and lighter raised (foil is pressed in a little anyway). The gloss
  * and emboss are drawn at half size: `draw` gets a context scaled to the layout either way. Without
  * `art` or `draw`, the cover is the design's colour with its title and author stamped in foil.
+ *
+ * Over moving `art` (a video or an animated image), `draw`'s art pass is drawn once, on its own, and
+ * laid over every frame where the art moves (so a title or a swatch drawn there stays on top, as on
+ * a still); it should draw with ordinary source-over painting, as anything that reads or blends with
+ * what is under it sees only its own drawing. The foil, gloss and emboss are drawn once and stay.
  */
 export interface Cover {
   art?: CoverImage;
@@ -167,13 +218,53 @@ export interface CoverLook {
 /** The atlas's regions, in units of its height. */
 const REGIONS = { swatch: [0, 0.05], back: [0.05, 0.7], spine: [0.7, 0.85], front: [0.85, 1.5] } as const;
 export const PARTS = ["swatch", "back", "spine", "front"] as const;
-export type Part = (typeof PARTS)[number];
+type Part = (typeof PARTS)[number];
 
-/** An image's sources: one over the whole atlas (part null), or each part's. */
-export function sourcesOf(img: CoverImage): [Part | null, CoverSource][] {
-  if (typeof img === "string" || !("front" in img || "spine" in img || "back" in img || "swatch" in img)) return [[null, img as CoverSource]];
-  const parts = img as Partial<Record<Part, CoverSource>>;
-  return PARTS.flatMap((part): [Part, CoverSource][] => (parts[part] ? [[part, parts[part]]] : []));
+/** Where an image's source goes: the whole atlas (null), the case, or a part. */
+export type Region = Part | "case" | null;
+
+/** One source of an image, placed in its region. */
+export interface Placed {
+  region: Region;
+  source: CoverSource;
+  fit: "fill" | "cover" | "contain";
+  x: number;
+  y: number;
+}
+
+const placed = (region: Region, p: CoverPart): Placed =>
+  typeof p === "object" && "source" in p
+    ? { region, source: p.source, fit: p.fit ?? "fill", x: p.x ?? 0.5, y: p.y ?? 0.5 }
+    : { region, source: p, fit: "fill", x: 0.5, y: 0.5 };
+
+/** An image's sources in the order they are drawn: one over the whole atlas, or the case's and each part's. */
+export function sourcesOf(img: CoverImage): Placed[] {
+  if (typeof img === "string" || !("front" in img || "spine" in img || "back" in img || "swatch" in img || "case" in img))
+    return [placed(null, img as CoverPart)];
+  const parts = img as Partial<Record<Part | "case", CoverPart>>;
+  return (["case", ...PARTS] as const).flatMap((r) => (parts[r] ? [placed(r, parts[r])] : []));
+}
+
+/** A region's rectangle in the layout. */
+export function regionOf(L: CoverLayout, region: Region): CoverRect {
+  if (region === "case") return { x: L.back.x, y: 0, width: L.front.x + L.front.width - L.back.x, height: L.height };
+  return region ? L[region] : { x: 0, y: 0, width: L.width, height: L.height };
+}
+
+/** Where a `w` × `h` source goes for placement `p` in `r` (its whole rectangle, which may run past `r`). */
+export function fitIn(r: CoverRect, w: number, h: number, p: Pick<Placed, "fit" | "x" | "y">): CoverRect {
+  if (p.fit === "fill" || !w || !h) return r;
+  const k = p.fit === "cover" ? Math.max(r.width / w, r.height / h) : Math.min(r.width / w, r.height / h);
+  return { x: r.x + (r.width - w * k) * p.x, y: r.y + (r.height - h * k) * p.y, width: w * k, height: h * k };
+}
+
+/** A drawable's own size. */
+function sizeOf(s: CanvasImageSource): [number, number] {
+  if (s instanceof HTMLImageElement) return [s.naturalWidth, s.naturalHeight];
+  if (s instanceof HTMLVideoElement) return [s.videoWidth, s.videoHeight];
+  if ("displayWidth" in s) return [s.displayWidth, s.displayHeight];
+  if (s instanceof SVGImageElement) return [s.width.baseVal.value, s.height.baseVal.value];
+  return [s.width, s.height];
 }
 
 export function coverLayout(height: number, spineAspect: number, look: CoverLook): CoverLayout {
@@ -310,16 +401,21 @@ type Frame = (s: CoverSource) => Promise<CanvasImageSource | null>;
 /** Draws a cover image over the layout (the atlas, or its parts into their regions), moving ones at the frame they are at. */
 async function drawImage(g: CanvasRenderingContext2D, img: CoverImage, layout: CoverLayout, frame?: Frame): Promise<void> {
   const from = async (s: CoverSource) => (frame && (await frame(s))) || source(s);
-  if (typeof img === "string" || !("front" in img || "spine" in img || "back" in img || "swatch" in img)) {
-    g.drawImage(await from(img as CoverSource), 0, 0, layout.width, layout.height);
-    return;
-  }
-  const parts = img as Partial<Record<(typeof PARTS)[number], CoverSource>>;
-  for (const part of PARTS) {
-    const s = parts[part];
-    if (!s) continue;
-    const r = layout[part];
-    g.drawImage(await from(s), r.x, r.y, r.width, r.height);
+  for (const p of sourcesOf(img)) {
+    const r = regionOf(layout, p.region);
+    const src = await from(p.source);
+    if (p.fit === "fill") {
+      g.drawImage(src, r.x, r.y, r.width, r.height);
+      continue;
+    }
+    const at = fitIn(r, ...sizeOf(src), p);
+    g.save();
+    g.beginPath();
+    g.rect(r.x, r.y, r.width, r.height);
+    g.clip();
+    g.imageSmoothingQuality = "high";
+    g.drawImage(src, at.x, at.y, at.width, at.height);
+    g.restore();
   }
 }
 
@@ -867,7 +963,7 @@ export class CoverStore {
   /** The animator, for a cover whose art has a video or an animated image (and may move); else null. */
   private async animator(cover: Cover | null): Promise<Animator | null> {
     if (!cover?.art || cover.animate === false) return null;
-    const kinds = await Promise.all(sourcesOf(cover.art).map(([, s]) => kindOf(s)));
+    const kinds = await Promise.all(sourcesOf(cover.art).map((p) => kindOf(p.source)));
     if (!kinds.some(Boolean)) return null;
     const { Animator } = await motion();
     if (this.destroyed) return null;

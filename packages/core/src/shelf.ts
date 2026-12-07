@@ -1,5 +1,6 @@
 import { contentDesign } from "./book.ts";
 import { resolveContent, type BookContent } from "./content.ts";
+import type { Cover } from "./covers.ts";
 import { DEFAULT_PARAMS, designArray, paramsArray, type Design, type Params } from "./model.ts";
 import { lookOf, mount, type Backend } from "./mount.ts";
 
@@ -55,6 +56,8 @@ export interface Shelf {
   setReadMode(on: boolean): void;
   /** Sound on or off. */
   setSound(on: boolean): void;
+  /** Gives book `index` another cover (`undefined`: its design colour with its title stamped), drawn afresh; nothing else on the shelf changes. */
+  setCover(index: number, cover?: Cover): void;
   destroy(): void;
 }
 
@@ -71,10 +74,11 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
   let params: Params = { ...DEFAULT_PARAMS, ...options.params };
   const all = new Float32Array(designs.length * designArray({}).length);
   designs.forEach((d, i) => all.set(designArray(d, contents[i].dir === "rtl"), i * designArray({}).length));
+  const looks = designs.map(lookOf);
   const m = await mount(canvas, {
     designs: all,
     contents,
-    looks: designs.map(lookOf),
+    looks,
     params: paramsArray(params),
     shelf: true,
     selected: options.selected ?? 0,
@@ -122,6 +126,11 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
     },
     setReadMode: (on) => m.setReadMode(on),
     setSound: (on) => m.setSound(on),
+    setCover(index, cover) {
+      const i = Math.round(index);
+      if (!contents[i]) return;
+      m.setContent(i, { ...contents[i], cover: cover ?? null }, looks[i]);
+    },
     destroy: () => m.destroy(),
   };
   return shelf;

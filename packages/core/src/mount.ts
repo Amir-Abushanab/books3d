@@ -487,10 +487,14 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     setSound: (on) => sound.set(on),
     need,
     setContent(i, content, look) {
+      const was = contents[i];
+      const ink = looks[i]?.ink;
       contents[i] = content;
       looks[i] = look;
       covers.set(i, content, look);
-      if (i === selected) pages.setBook(i, content, look.ink);
+      // Only a change to what the pages show draws them again (not a new cover).
+      const samePages = (["pages", "pageStyle", "pageSize", "fonts", "lang", "dir"] as const).every((k) => was?.[k] === content[k]) && ink === look.ink;
+      if (i === selected && !samePages) pages.setBook(i, content, look.ink);
       settled();
       wake();
     },

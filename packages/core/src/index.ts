@@ -1,13 +1,16 @@
 export { createBook, type Backend, type Book, type BookOptions } from "./book.ts";
 export {
   coverLayout,
+  coverMaterial,
   metalSwatch,
   onSpine,
   type Cover,
   type CoverImage,
   type CoverLayout,
   type CoverMaterial,
+  type CoverPart,
   type CoverPass,
+  type CoverPlacement,
   type CoverRect,
   type CoverSource,
 } from "./covers.ts";

@@ -18,9 +18,11 @@
 import type { BookView } from "../wasm/pkg/books3d_web.js";
 import {
   canvas,
+  fitIn,
   metalSwatch,
   mirrorParts,
   PARTS,
+  regionOf,
   sourcesOf,
   type Cover,
   type CoverLayout,
@@ -442,9 +444,11 @@ onmessage = ({ data: m }) => {
 
 /** One moving region of a strip: where it goes (in the strip), the clip, and the share of its frame it shows. */
 interface Run {
+  /** The part it moves in (filled with the cloth, then the frame drawn clipped to it). */
   dest: CoverRect;
+  /** Where the clip's whole frame goes (as placed: it may run past `dest`, or not fill it). */
+  frame: CoverRect;
   clip: Clip;
-  crop: [number, number, number, number];
   swatch: boolean;
 }
 
@@ -486,12 +490,14 @@ class Strip {
       if (!f || !r.clip.width) continue;
       const { x, y, width, height } = r.dest;
       g.save();
+      g.beginPath();
+      g.rect(x, y, width, height);
+      g.clip();
       if (this.mirror) g.setTransform(-1, 0, 0, 1, 2 * x + width, 0);
       g.fillStyle = this.look.cover;
       g.fillRect(x, y, width, height);
       if (r.swatch) metalSwatch(g, r.dest, this.look.accent);
-      const [cx, cy, cw, ch] = r.crop;
-      g.drawImage(f, cx * r.clip.width, cy * r.clip.height, cw * r.clip.width, ch * r.clip.height, x, y, width, height);
+      g.drawImage(f, r.frame.x, r.frame.y, r.frame.width, r.frame.height);
       g.restore();
     }
     if (this.over) g.drawImage(this.over, 0, 0);
@@ -646,11 +652,13 @@ export class Animator {
     if (!art || this.dead) return null;
     const L = d.layout;
     const runs: (Run & { part: (typeof PARTS)[number] })[] = [];
-    for (const [part, s] of sourcesOf(art)) {
-      const clip = this.clips.get(s);
+    for (const placed of sourcesOf(art)) {
+      const clip = this.clips.get(placed.source);
       if (!clip?.moving) continue;
-      if (part) runs.push({ part, dest: L[part], clip, crop: [0, 0, 1, 1], swatch: part === "swatch" });
-      else for (const p of PARTS) runs.push({ part: p, dest: L[p], clip, crop: [L[p].x / L.width, 0, L[p].width / L.width, 1], swatch: p === "swatch" });
+      const frame = fitIn(regionOf(L, placed.region), clip.width, clip.height, placed);
+      // Every part the region holds moves (each mirrored where it is, for a right-to-left book).
+      const parts = placed.region === null ? PARTS : placed.region === "case" ? (["back", "spine", "front"] as const) : [placed.region];
+      for (const part of parts) runs.push({ part, dest: L[part], frame, clip, swatch: part === "swatch" });
     }
     if (!runs.length) return null;
     // `draw`'s art, painted alone (it goes over the moving runs each frame).
@@ -673,7 +681,7 @@ export class Animator {
     const H = L.height;
     const slot = this.strip(
       d,
-      spines.map((r) => ({ ...r, dest: { x: 0, y: 0, width: 0.15 * H, height: H } })),
+      spines.map((r) => ({ ...r, dest: { x: 0, y: 0, width: 0.15 * H, height: H }, frame: { ...r.frame, x: r.frame.x - r.dest.x } })),
       over,
     );
     return { i: d.i, whole: null, slot, clips };
@@ -693,7 +701,7 @@ export class Animator {
       else g.drawImage(src, from, 0, w, H, 0, 0, w, H);
       return g;
     };
-    const local = runs.map((r) => ({ ...r, dest: { ...r.dest, x: r.dest.x - from } }));
+    const local = runs.map((r) => ({ ...r, dest: { ...r.dest, x: r.dest.x - from }, frame: { ...r.frame, x: r.frame.x - from } }));
     // The art as written: its colour (opaque) the strip's base, its alpha the foil.
     const stride = d.art.length / 4 / H;
     const foil = new Uint8Array(w * H);
@@ -775,8 +783,12 @@ export class Animator {
     this.retire(m.whole?.full);
     this.retire(m.whole?.spine);
     this.retire(m.slot);
-    for (const c of m.clips) c.users--;
-    this.sweep();
+    // Its clips wait for the next drawing (a cover changed to the same video goes on playing it, not
+    // loading it again); the ones it doesn't take go then.
+    for (const c of m.clips) {
+      c.users--;
+      this.fresh.add(c);
+    }
     this.refresh();
   }
 

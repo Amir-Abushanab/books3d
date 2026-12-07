@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sniff } from "./covers.ts";
+import { coverLayout, coverMaterial, fitIn, regionOf, sniff, sourcesOf } from "./covers.ts";
 
 const bytes = (...parts: (string | number[])[]) => Uint8Array.from(parts.flatMap((p) => (typeof p === "string" ? [...p].map((c) => c.charCodeAt(0)) : p)));
 const u32 = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
@@ -32,5 +32,34 @@ describe("cover sources", () => {
     expect(sniff(bytes([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0]))).toBe("video");
     expect(sniff(bytes([0xff, 0xd8, 0xff, 0xe0]))).toBeNull();
     expect(sniff(new Uint8Array(0))).toBeNull();
+  });
+});
+
+describe("cover placement", () => {
+  const L = coverLayout(1000, 0.15, { cover: "#000", accent: "#fff" });
+  it("reads an image's sources in drawing order, the case first, placed or as given", () => {
+    expect(sourcesOf("a.png")).toEqual([{ region: null, source: "a.png", fit: "fill", x: 0.5, y: 0.5 }]);
+    expect(sourcesOf({ source: "a.mp4", fit: "cover", y: 0 })).toEqual([{ region: null, source: "a.mp4", fit: "cover", x: 0.5, y: 0 }]);
+    expect(sourcesOf({ front: "f.png", case: { source: "c.png", fit: "contain" } }).map((p) => [p.region, p.source, p.fit])).toEqual([
+      ["case", "c.png", "contain"],
+      ["front", "f.png", "fill"],
+    ]);
+  });
+  it("lays the case over the back board, the spine and the front board", () => {
+    expect(regionOf(L, "case")).toEqual({ x: 50, y: 0, width: 1450, height: 1000 });
+    expect(regionOf(L, null)).toEqual({ x: 0, y: 0, width: 1500, height: 1000 });
+    expect(regionOf(L, "front")).toBe(L.front);
+  });
+  it("fits a source as object-fit does, placed by x and y", () => {
+    const r = { x: 0, y: 0, width: 100, height: 200 };
+    expect(fitIn(r, 400, 400, { fit: "fill", x: 0.5, y: 0.5 })).toBe(r);
+    expect(fitIn(r, 400, 400, { fit: "cover", x: 0.5, y: 0.5 })).toEqual({ x: -50, y: 0, width: 200, height: 200 });
+    expect(fitIn(r, 400, 400, { fit: "cover", x: 0, y: 0.5 })).toEqual({ x: 0, y: 0, width: 200, height: 200 });
+    expect(fitIn(r, 400, 400, { fit: "contain", x: 0.5, y: 1 })).toEqual({ x: 0, y: 100, width: 100, height: 100 });
+  });
+  it("fills a material's defaults, the cloth ones by its grain", () => {
+    expect(coverMaterial()).toMatchObject({ grain: "cloth", shininess: 8, clothGloss: 0.3, clothWrap: 0.3 });
+    expect(coverMaterial({ grain: "board", shininess: 12 })).toMatchObject({ grain: "board", shininess: 12, clothGloss: 0.6, clothSheen: 0.2 });
+    expect(Object.keys(coverMaterial())).toHaveLength(19);
   });
 });
