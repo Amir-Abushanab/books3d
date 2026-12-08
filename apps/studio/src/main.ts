@@ -760,6 +760,8 @@ const applyFamous = async (b: FamousBook, tile: HTMLElement) => {
     book.setContent(shown());
     pagedFor = design.aspect;
   }
+  // Its page count (the page it opens at may be the one the last showed, so no page event says so).
+  showPage();
   showStrip();
   refresh();
   showFeel();
