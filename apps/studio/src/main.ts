@@ -774,12 +774,8 @@ if (!asShelf) {
   presetMarks.push(() => {
     for (const { b, tile } of items) {
       const on = content.famous === b.id;
-      // The page shape's slider steps from where it started, so its shape is taken within a step.
-      const { aspect, ...rest } = b.design;
       const now =
-        on &&
-        Math.abs(design.aspect - (aspect ?? design.aspect)) < 0.01 &&
-        matches({ id: b.id, group: "book", name: b.name, description: "", allParams: true, params: b.params, design: rest }, params, design, look);
+        on && matches({ id: b.id, group: "book", name: b.name, description: "", allParams: true, params: b.params, design: b.design }, params, design, look);
       tile.classList.toggle("is-on", on);
       tile.classList.toggle("is-modified", on && !now);
       tile.setAttribute("aria-pressed", String(on));
@@ -1221,7 +1217,21 @@ if (!asShelf) {
   });
   const shape = section("Shape", true, bookFolder);
   presets(shape, "shape");
-  const aspect = shape.addBinding(design, "aspect", { label: "page shape", min: 0.4, max: 1.6, step: 0.01, format: (v: number) => v.toFixed(2) });
+  // The slider snaps to its step counted from the value it was made with (Tweakpane's step
+  // constraint), and writes the snapped value back whenever it is refreshed: bound to the design
+  // directly, a preset's 0.7 came back as 0.6956 (snapped from the default 0.4756) and showed as
+  // modified. It is bound through a proxy that shows the shape to the step and made at a value on
+  // it, and that keeps the design's own value unless the knob is moved off it by a step.
+  const shapeKnob = {
+    get aspect() {
+      return Math.round(design.aspect * 100) / 100;
+    },
+    set aspect(v: number) {
+      const r = Math.round(v * 100) / 100;
+      if (r !== Math.round(design.aspect * 100) / 100) design.aspect = r;
+    },
+  };
+  const aspect = shape.addBinding(shapeKnob, "aspect", { label: "page shape", min: 0.4, max: 1.6, step: 0.01, format: (v: number) => v.toFixed(2) });
   explain(aspect, "page shape", DESIGN.aspect ?? "", "aspect");
   onChange(aspect, () => {
     redesign();
