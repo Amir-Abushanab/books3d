@@ -18,12 +18,12 @@ mod strip;
 mod textures;
 mod thumbs;
 
-use books3d_sim::{Book, Hit, Hover, Params, ReadView, BLOCK_NODES, BOARD, BOARD_GAP, BOARD_OVERHANG, COVER_NODES, NODES, PAGE_HEIGHT, PAGE_WIDTH};
+use books3d_sim::{clamp01, Book, Hit, Hover, Params, ReadView, BLOCK_NODES, BOARD, BOARD_GAP, BOARD_OVERHANG, COVER_NODES, NODES, PAGE_HEIGHT, PAGE_WIDTH};
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4, Vec4Swizzles};
 pub use gpu::Renderer;
 use mesh::Vertex;
 pub use parts::{load, loaded, LoadError, Part};
-use std::f32::consts::PI;
+use std::f32::consts::{FRAC_PI_2, PI};
 
 /// What the book looks like. Colours are sRGB (0…1): page and endpaper art is decoded from sRGB when
 /// lit, the board cloth is used as is.
@@ -1831,7 +1831,18 @@ impl Stage {
         // A thumb index's first notch through each leaf.
         let design = &self.slots[self.active].design;
         let cut = |leaf: usize| parts::thumbs().map_or(0.0, |t| (t.first)(design, leaves, leaf));
-        for l in book.live().iter().filter(|l| l.visible()) {
+        // Vellum's cockle (its own pipelines draw it): a leaf's waves rise off the stack it lies on,
+        // so a leaf under another lies flat; its waves come in over the first 0.15 rad the leaf above
+        // it lifts off (on the right the one before it, on the left the one after; leaves turning
+        // together at their chunk's angle) and go as one lands on it, and go as the boards close.
+        let live = book.live();
+        let angle = |i: usize| match (live.get(i), book.chunk()) {
+            (Some(l), Some(c)) if c.contains(l.leaf) => PI * if c.forward { c.progress } else { 1.0 - c.progress },
+            (l, _) => l.map_or(9.0, |l| l.render_angle),
+        };
+        for (i, l) in live.iter().enumerate().filter(|(_, l)| l.visible()) {
+            let above = if angle(i) < FRAC_PI_2 { i.wrapping_sub(1) } else { i + 1 };
+            let cockle = (3.0 * book.cover_progress()).min(clamp01((angle(above) - angle(i)).abs() / 0.15));
             let nodes: [[f32; 4]; NODES] = std::array::from_fn(|i| {
                 let a = l.nodes[i.saturating_sub(1)];
                 let b = l.nodes[(i + 1).min(NODES - 1)];
@@ -1859,7 +1870,7 @@ impl Stage {
                 curl2: [cu.pivot_u, cu.pivot_v, cu.stretch, cu.lift_sign],
                 info: [front, back, (l.render_angle / PI).clamp(0.0, 1.0), d],
                 info2: [if front < 0.0 { 0.0 } else { 1.0 }, if back < 0.0 { 0.0 } else { 1.0 }, gpu_index as f32, cut(l.leaf)],
-                layers: [slot.layer(front), slot.layer(back), 0.0, 0.0],
+                layers: [slot.layer(front), slot.layer(back), cockle, 0.0],
                 pad: [[0.0; 4]; 10],
             });
         }
@@ -1954,6 +1965,7 @@ impl Stage {
             rounded: if slot.design.rounded() { slot.design.stretch } else { 0.0 },
             through: slot.design.more[8] + slot.design.more[65] > 0.0 && slot.book.cover_progress() > 0.0,
             cut: slot.design.more[9] > 0.5,
+            vellum: slot.design.more[65] > 0.5,
         };
         self.renderer.render(device, queue, target, width, height, &frame);
     }

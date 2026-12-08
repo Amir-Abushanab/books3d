@@ -207,7 +207,7 @@ A scroll is one long sheet rolled on two wooden rollers (in the `cover` colour) 
 | `stock` | `"paper"` | `"vellum"`: prepared skin, as medieval manuscripts are written on. |
 | `showThrough` | 0 | 0 to 1: thin paper, as a Bible's or a dictionary's India paper is, each page's other side faintly visible through it, mirrored as it lies behind. |
 
-Vellum leaves bend less on their way over (down to 0.72 of a page's bend half way, lying on their stack at rest) and curl half as much under the hand. They are warm where the light comes through, a little translucent and cockled in slow waves. Book Studio's Vellum leaves feel gives it the motion to match.
+Vellum leaves bend less on their way over (down to 0.72 of a page's bend half way, lying on their stack at rest) and curl half as much under the hand. They are warm where the light comes through, a little translucent and cockled: the top leaf of each stack and the leaves in the air rise in slow waves of their own, the same as they lie and turn, that catch a raking light. Book Studio's Vellum leaves feel gives it the motion to match.
 
 ### Edges and details
 

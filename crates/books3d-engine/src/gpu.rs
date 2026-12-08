@@ -137,6 +137,8 @@ pub(crate) struct Frame<'a> {
     pub(crate) through: bool,
     /// Whether the book in hand has a thumb index (its leaves are drawn cut).
     pub(crate) cut: bool,
+    /// Whether the book in hand is vellum (its leaves are drawn cockled, by their own pipelines).
+    pub(crate) vellum: bool,
 }
 
 struct Targets {
@@ -162,6 +164,8 @@ struct Pipelines {
     /// The leaves, block faces and a chunk's faces of a book with a thumb index, its notches left out.
     cut: [wgpu::RenderPipeline; 3],
     metal: wgpu::RenderPipeline,
+    /// A vellum book's leaves (`vs_leaf_vellum`, cockled): drawn, cut, shown through, gilt, and their shadow.
+    vellum: [wgpu::RenderPipeline; 5],
 }
 
 pub struct Renderer {
@@ -487,6 +491,13 @@ impl Renderer {
                 main("through", "vs_page_face", "fs_through", MESH_LAYOUT, None, false, mesh::BLOCK_SLOPE, &multiplied),
                 main("through", "vs_page_face", "fs_through", MESH_LAYOUT, None, false, mesh::CHUNK_SLOPE, &multiplied),
             ],
+            vellum: [
+                main("vellum", "vs_leaf_vellum", "fs_page", GRID_LAYOUT, Some(wgpu::Face::Back), true, LEAF_SLOPE, &opaque),
+                main("vellum", "vs_leaf_vellum", "fs_page_cut", GRID_LAYOUT, Some(wgpu::Face::Back), true, LEAF_SLOPE, &opaque),
+                main("vellum", "vs_leaf_vellum", "fs_through", GRID_LAYOUT, Some(wgpu::Face::Back), false, LEAF_SLOPE, &multiplied),
+                main("vellum", "vs_leaf_vellum", "fs_gold", GRID_LAYOUT, Some(wgpu::Face::Back), false, LEAF_SLOPE, &blended),
+                shadow("vellum", "vs_leaf_vellum_shadow", GRID_LAYOUT),
+            ],
         };
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
@@ -811,7 +822,7 @@ impl Renderer {
                 pass.set_vertex_buffer(0, self.fixed.slice(..fixed_bytes));
                 pass.draw(0..self.fixed_len, 0..1);
             }
-            pass.set_pipeline(&p.leaf_shadow);
+            pass.set_pipeline(if frame.vellum { &p.vellum[4] } else { &p.leaf_shadow });
             pass.set_vertex_buffer(0, self.grid.slice(..));
             pass.set_index_buffer(self.grid_index.slice(..), wgpu::IndexFormat::Uint32);
             for i in 0..n {
@@ -868,10 +879,19 @@ impl Renderer {
                     pass.draw_indexed(0..self.grid_count, 0, 0..1);
                 }
             };
-            leaves(&mut pass, if frame.cut { &p.cut[0] } else { &p.leaf });
+            leaves(
+                &mut pass,
+                if frame.vellum {
+                    &p.vellum[usize::from(frame.cut)]
+                } else if frame.cut {
+                    &p.cut[0]
+                } else {
+                    &p.leaf
+                },
+            );
             // Over the pages: thin paper's other side, then the gold; each the page faces again (the
             // book in hand's), then the leaves.
-            for (on, pipes) in [(frame.through, &p.through), (self.gilt, &p.gold)] {
+            for (on, pipes, vellum) in [(frame.through, &p.through, &p.vellum[2]), (self.gilt, &p.gold, &p.vellum[3])] {
                 if !on {
                     continue;
                 }
@@ -885,7 +905,7 @@ impl Renderer {
                     pass.set_pipeline(pipe);
                     pass.draw(d.start..d.end, 0..1);
                 }
-                leaves(&mut pass, &pipes[0]);
+                leaves(&mut pass, if frame.vellum { vellum } else { &pipes[0] });
             }
             pass.set_pipeline(&p.wall);
             pass.set_vertex_buffer(0, self.wall.slice(..));

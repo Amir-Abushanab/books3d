@@ -616,6 +616,60 @@ fn vs_leaf_shadow(@location(0) a: vec4<f32>) -> @builtin(position) vec4<f32> {
     return g.light_view_proj * (books[min(u32(leaf.info2.z), MAX_BOOKS - 1u)].model * vec4<f32>(local, 1.0));
 }
 
+// Vellum's cockle (`stock: "vellum"`): the leaf rises off the stack it lies on in slow waves of its own,
+// seeded by its page, so they are the same as it lies and turns; flat at the spine. `leaf.layers.z`
+// says how much (the CPU lays a leaf under another flat, easing in as the one above lifts off it).
+// Its own entry points (copies of `vs_leaf`'s and `vs_leaf_shadow`'s) and pipelines, used only for
+// a vellum book's leaves: a branch in the paper's shader, or its body moved into a shared function,
+// changes how the GPU compilers lay it out, and every book's pixels with it.
+fn cockle(u: f32, v: f32, seed: f32) -> f32 {
+    let s = fract(seed * 0.618034) * 6.2832;
+    let w = sin(u * 11.0 + s + 1.7 * sin(v * 6.0 + s)) * sin(v * 13.0 - s + 1.3 * sin(u * 7.0 - s));
+    return leaf.layers.z * 0.12 * (0.5 + 0.5 * w) * smoothstep(0.0, 0.3, u);
+}
+
+fn cockled(u: f32, v: f32, face: f32) -> Deformed {
+    let df = deform(u, v, face);
+    let n = df.normal * face;
+    let c = cockle(u, v, leaf.info.x);
+    let du = (cockle(u + 0.004, v, leaf.info.x) - c) / (0.004 * g.page.x);
+    let dv = (cockle(u, v + 0.004, leaf.info.x) - c) / (0.004 * g.page.y);
+    let cs = chain_at(u);
+    let tu = normalize(vec3<f32>(cs.tan.x, 0.0, cs.tan.y));
+    return Deformed(df.pos + n * c, normalize(n - du * tu - vec3<f32>(0.0, dv, 0.0)) * face);
+}
+
+@vertex
+fn vs_leaf_vellum(@location(0) a: vec4<f32>) -> PageOut {
+    let bk = books[min(u32(leaf.info2.z), MAX_BOOKS - 1u)];
+    let face = select(a.z, -a.z, bk.content.z > 0.5);
+    let df = cockled(a.x, a.y, face);
+    var local = df.pos;
+    local.z += FACE_OFFSET * face;
+    let world = (bk.model * vec4<f32>(local, 1.0)).xyz;
+    var out: PageOut;
+    out.clip = g.view_proj * vec4<f32>(world, 1.0);
+    out.clip.z += leaf.info.w * DEPTH_UNIT * out.clip.w;
+    out.world = world;
+    out.normal = normalize((bk.rot * vec4<f32>(df.normal, 0.0)).xyz);
+    let back = face < 0.0;
+    let flip = select(0.0, 1.0, back);
+    out.uv = vec2<f32>(mix(a.x, 1.0 - a.x, flip), 1.0 - a.y);
+    let p = leaf.info.z;
+    out.page = select(vec4<f32>(leaf.info.x, leaf.info.y, 0.0, p), vec4<f32>(leaf.info.y, leaf.info.x, 1.0, 1.0 - p), back);
+    out.misc = vec4<f32>(select(leaf.info2.x, leaf.info2.y, back), leaf.info2.w, 0.0, leaf.info2.z);
+    out.layers = select(leaf.layers.xy, leaf.layers.yx, back);
+    return out;
+}
+
+@vertex
+fn vs_leaf_vellum_shadow(@location(0) a: vec4<f32>) -> @builtin(position) vec4<f32> {
+    let df = cockled(a.x, a.y, a.z);
+    var local = df.pos;
+    local.z += FACE_OFFSET * a.z;
+    return g.light_view_proj * (books[min(u32(leaf.info2.z), MAX_BOOKS - 1u)].model * vec4<f32>(local, 1.0));
+}
+
 // The blocks' page faces: positions from the CPU (page frame), the same page shading.
 // a0: position; a1: normal, bleed scale; a2: plane uv (x from the spine), the first thumb-index
 // notch through it, depth-bias units; a3: front id, back id, flip, and the two pages' layers packed as (front + 1) + 4096 (back + 1).
