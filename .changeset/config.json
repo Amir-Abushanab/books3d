@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/@changesets/config@3.1.4/schema.json",
   "changelog": ["@changesets/changelog-github", { "repo": "Amir-Abushanab/books3d" }],
   "commit": false,
-  "fixed": [["@books3d/core", "@books3d/element", "@books3d/react"]],
+  "fixed": [],
   "linked": [],
   "access": "public",
   "baseBranch": "main",

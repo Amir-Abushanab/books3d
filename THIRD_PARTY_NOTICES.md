@@ -632,6 +632,11 @@ authorization of the copyright holder.
 
 <!-- END rust-crates -->
 
+## Book Studio's demo book
+
+Book Studio's demo book (`apps/studio/src/demo.ts`) is the first four chapters of Lewis Carroll's
+*Alice's Adventures in Wonderland* (1865), in the public domain. It is part of no `@books3d/*` package.
+
 ## Book Studio's Holy Quran
 
 Book Studio (`apps/studio`, not published) shows the Holy Quran as one of its famous books, made from
