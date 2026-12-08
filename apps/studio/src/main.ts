@@ -1057,6 +1057,7 @@ if (!asShelf) {
       "board book": "board",
       "thread-bound": "stab",
       accordion: "accordion",
+      scroll: "scroll",
       zine: "zine",
     },
   });

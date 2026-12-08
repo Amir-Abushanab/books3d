@@ -13,6 +13,7 @@ mod hardware;
 mod mesh;
 mod parts;
 mod read;
+mod scroll;
 mod textures;
 mod thumbs;
 
@@ -106,6 +107,8 @@ pub const BOARD_BOOK: u8 = 5;
 pub const STAB: u8 = 6;
 /// Accordion-folded: one strip folded back and forth between two boards, no spine.
 pub const ACCORDION: u8 = 7;
+/// A scroll: one long sheet rolled on two rollers, read by rolling it along (`crate::scroll`).
+pub const SCROLL: u8 = 8;
 
 impl Design {
     /// The fields in a fixed order, for hosts that pass numbers: leaves, page, thickness, dark (0 or
@@ -161,7 +164,7 @@ impl Design {
 
     /// Whether its blocks are drawn by the `binding` part: rounded, or cut by a thumb index.
     pub(crate) fn own_blocks(&self) -> bool {
-        self.rounded() || self.more[9] > 0.5
+        self.rounded() || self.more[9] > 0.5 || self.binding == SCROLL
     }
 
     /// Whether its fore-edge corners are rounded: a board book's, or any with rounded corners.
@@ -636,6 +639,8 @@ impl Stage {
                 book.set_bound(parts::boards());
             }
             STAB => book.set_binding(books3d_sim::Binding::Stab),
+            // A scroll turns as a paperback's leaves do, none of them drawn.
+            SCROLL => book.set_binding(books3d_sim::Binding::Paperback),
             CASE if design.more[5] > 0.5 => book.set_bound(parts::limp(design.more[6] > 0.5)),
             ACCORDION => {
                 book.set_binding(books3d_sim::Binding::Accordion);
@@ -1650,7 +1655,8 @@ impl Stage {
         let split = book.split();
         let leaves = book.leaf_count();
         let mut out = Vec::with_capacity(book.live().len());
-        if !book.leaves_shown() {
+        // A scroll's sheet is drawn in their place.
+        if !book.leaves_shown() || self.design().binding == SCROLL {
             return out;
         }
         // A thumb index's first notch through each leaf.

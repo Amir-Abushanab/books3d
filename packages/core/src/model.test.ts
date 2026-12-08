@@ -49,6 +49,8 @@ describe("model", () => {
     expect(designArray({ covers: "board" })[24]).toBe(0);
     expect(designArray({ binding: "board" })[24]).toBe(5);
     expect(designArray({ binding: "accordion" })[24]).toBe(7);
+    expect(designArray({ binding: "scroll" })[24]).toBe(8);
+    expect(designFlag(designArray({ binding: "scroll" }), 0, "extras")).toBe(true);
     expect(designFlag(designArray({ binding: "accordion" }), 0, "extras")).toBe(true);
     expect(designFlag(designArray({ binding: "board" }), 0, "extras")).toBe(true);
     expect(designArray({ binding: "stab" })[24]).toBe(6);

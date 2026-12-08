@@ -209,6 +209,11 @@ export interface Design {
    *   that fold (no gutter curve), curling only under the hand; both edges of the stack show the
    *   strip's zigzag of folds; its first and last leaves are boards (card 0.16 thick over
    *   them, the cover's art outside, blank paper inside, as the strip's end panels pasted down);
+   * - `"scroll"`: a scroll, one long sheet rolled on two wooden rollers (in the cover's colour) with
+   *   handles at the head and foot, read by rolling it along rather than turning: the two pages a spread
+   *   would show lie flat between the rollers, each roller as thick as the sheet wound on it, and a drag,
+   *   a key, `next()` or `goTo()` rolls the sheet on as it would turn a leaf; shut, the rollers lie
+   *   together;
    * - `"zine"`: a stapled booklet (as `zine: true`).
    */
   binding: Binding;
@@ -370,10 +375,10 @@ export function rgb(hex: string): [number, number, number] {
 }
 
 /** A design's binding (`Design.binding`). */
-export type Binding = "case" | "paperback" | "zine" | "spiral" | "board" | "stab" | "accordion";
+export type Binding = "case" | "paperback" | "zine" | "spiral" | "board" | "stab" | "accordion" | "scroll";
 
 /** The engine's code for a binding (`books3d_engine::Design::binding`). */
-const BINDINGS: Record<Binding, number> = { case: 0, paperback: 1, zine: 2, spiral: 3, board: 5, stab: 6, accordion: 7 };
+const BINDINGS: Record<Binding, number> = { case: 0, paperback: 1, zine: 2, spiral: 3, board: 5, stab: 6, accordion: 7, scroll: 8 };
 
 /** The page edges' finishes, in the engine's order. */
 const EDGES = ["plain", "gilt", "sprayed", "deckled"] as const;
@@ -411,7 +416,7 @@ function packLabel(label: string): number {
 export function designFlag(designs: Float32Array, offset: number, flag: "open" | "zine" | "extras"): boolean {
   if (flag === "extras")
     return (
-      [1, 3, 4, 5, 6, 7].includes(designs[offset + 24] ?? 0) ||
+      [1, 3, 4, 5, 6, 7, 8].includes(designs[offset + 24] ?? 0) ||
       (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) + (designs[offset + 32] ?? 0) + (designs[offset + 33] ?? 0) > 0 ||
       designs.subarray(offset + 34, offset + BINDING_END).some((x) => x > 0) ||
       (designs[offset + THUMBS_AT] ?? 0) > 0 ||

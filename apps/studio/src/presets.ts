@@ -204,6 +204,14 @@ export const PRESETS: Preset[] = [
     bookOnly: true,
   },
   {
+    id: "book-scroll",
+    group: "book",
+    name: "Scroll",
+    description: "A scroll of cream paper on dark wooden rollers with turned handles, read by rolling it from one roller onto the other.",
+    parts: ["scroll", "walnut", "cream", "shape-tall", "details-plain"],
+    bookOnly: true,
+  },
+  {
     id: "book-jacketed",
     group: "book",
     name: "Jacketed hardcover",
@@ -595,6 +603,15 @@ export const PRESETS: Preset[] = [
     design: { binding: "accordion", thickness: 2 },
   },
   {
+    id: "scroll",
+    group: "feel",
+    name: "Scroll",
+    description: "One long sheet rolled on two wooden rollers, read by rolling it along: a drag or a key rolls the sheet on by a spread, unhurried.",
+    allParams: true,
+    params: { damping: 0.4, timeScale: 0.85 },
+    design: { binding: "scroll", thickness: 2 },
+  },
+  {
     id: "zine",
     group: "feel",
     name: "Zine",
@@ -740,6 +757,15 @@ export const PRESETS: Preset[] = [
     description: "Deep violet cloth shot with flakes that flash as it moves, under pale silver foil.",
     design: { cover: "#2b2346", accent: "#d9c9ff" },
     look: { material: { ...CLOTH, glitter: 0.55, foilSilver: 0.5, foilSpecular: 0.8 }, swatch: "metal", varnish: false },
+  },
+
+  {
+    id: "walnut",
+    group: "cover",
+    name: "Walnut",
+    description: "Dark oiled walnut: a scroll's rollers and handles (a book's boards take it as brown cloth).",
+    design: { cover: "#4a3020", accent: "#d6b25e" },
+    look: { material: { ...LEATHER, grain: "board" }, swatch: "metal", varnish: false },
   },
 
   {

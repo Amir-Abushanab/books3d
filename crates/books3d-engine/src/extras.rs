@@ -29,6 +29,10 @@ pub(crate) const DETAIL: f32 = 6.0;
 
 /// Appends book `book`'s extras for `design`.
 pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
+    if design.binding == crate::SCROLL {
+        crate::scroll::rollers(book, design, out);
+        return;
+    }
     if design.binding == PAPERBACK {
         paperback_spine(book, out);
     }
@@ -530,6 +534,13 @@ pub(crate) fn rounded_edges(book: &Book, design: &Design, out: &mut Vec<Vertex>)
 /// A book's blocks with their corners rounded (a board book's, straight; any other's along their
 /// curves): their faces (given the page store's layers), or their edges.
 fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out: &mut Vec<Vertex>) -> u32 {
+    // A scroll's sheet in place of the blocks' faces, and no edges.
+    if design.binding == crate::SCROLL {
+        if let Some(layer_of) = faces {
+            crate::scroll::sheet(book, layer_of, out);
+        }
+        return 0;
+    }
     let h = 0.5 * PAGE_HEIGHT;
     let curved = design.binding != BOARD_BOOK;
     let cols: Vec<f32> = (0..BLOCK_NODES).map(|k| k as f32 / (BLOCK_NODES - 1) as f32).collect();
