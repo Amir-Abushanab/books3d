@@ -248,6 +248,10 @@ const CLOSED_TURN: f32 = 30.0 * PI / 180.0;
 const CLOSED_LEAN: f32 = 6.0 * PI / 180.0;
 const CLOSED_PITCH: f32 = -10.0 * PI / 180.0;
 const CLOSED_NEAR: f32 = 28.0;
+/// A clasped book's clasps take this long to open (s), and the book in hand turns its fore-edge this
+/// much toward the reader as they do, so their swing round it shows (radians), until it opens.
+const CLASP_TIME: f32 = 1.0;
+const CLASP_TURN: f32 = 0.8;
 /// The board's reach past the head and foot of the pages.
 pub(crate) const BOARD_SQUARE: f32 = 0.36;
 /// A board book's leaves' fore-edge corners are rounded this much (its boards' round the same
@@ -1015,6 +1019,7 @@ impl Stage {
                 drop +=
                     b.turn * 0.5 * MODEL_SCALE * ((PAGE_HEIGHT + 2.0 * BOARD_SQUARE) * slot.design.stretch - (PAGE_WIDTH + BOARD_OVERHANG)) * slot.design.size;
             }
+            let clasp_turn = if slot.design.clasped() { CLASP_TURN * books3d_sim::smoothstep(0.0, 0.35, slot.design.clasp_open) } else { 0.0 };
             // Its spine flush with the others' along the front of the row: a deeper book stands back.
             let recess = 0.5 * MODEL_SCALE * (PAGE_WIDTH + BOARD_OVERHANG - SPINE_BULGE) * (slot.design.size - 1.0);
             let (closed, mirror) = match self.shelved.get(i) {
@@ -1033,7 +1038,9 @@ impl Stage {
                 None => (
                     Pose {
                         pos: near,
-                        rot: Quat::from_rotation_z(CLOSED_LEAN) * Quat::from_rotation_x(CLOSED_PITCH + spin.0) * Quat::from_rotation_y(CLOSED_TURN + spin.1),
+                        rot: Quat::from_rotation_z(CLOSED_LEAN)
+                            * Quat::from_rotation_x(CLOSED_PITCH + spin.0)
+                            * Quat::from_rotation_y(CLOSED_TURN + spin.1 - clasp_turn),
                         scale: MODEL_SCALE * (EYE.z - near.z) / (EYE.z - BOOK_Z) * fit,
                     },
                     1.0,
@@ -1497,13 +1504,13 @@ impl Stage {
         self.sync_selection();
         // On a shelf the boards wait for the book to come forward out of the row.
         let lead = self.row.as_ref().map_or(1.0, |r| r.lead());
-        // Clasps swing open before the boards may (0.45 s), and shut after them.
+        // Clasps swing open before the boards may (1 s), and shut after them.
         let (clasped, book) = (self.design().clasped(), self.book());
         let goal = if book.is_open() || book.cover_progress() > 0.0 { 1.0 } else { 0.0 };
         let clasp = self.slots[self.active].design.clasp_open;
         let clasping = clasped && clasp != goal;
         if clasped {
-            let step = if self.reduced_motion { 1.0 } else { dt / 0.45 };
+            let step = if self.reduced_motion { 1.0 } else { dt / CLASP_TIME };
             self.slots[self.active].design.clasp_open = if goal > clasp { (clasp + step).min(1.0) } else { (clasp - step).max(0.0) };
         }
         self.book_mut().hold_open(lead < 1.0 || (clasped && clasp < 1.0));

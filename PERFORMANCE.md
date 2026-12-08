@@ -277,6 +277,8 @@ just above it:
 | Change | part | before | after |
 | --- | --- | ---: | ---: |
 | A yapp's head and foot meet its fore-edge | `binding` | 9,137 / 9,054 | 9,416 / 9,332 |
+| Clasps open where they can be seen | `metal` | 3,332 / 3,343 | 3,482 / 3,500 |
+| | main module | 117,194 / 756,055 | 117,200 / 756,164 |
 
 ## Very large books
 

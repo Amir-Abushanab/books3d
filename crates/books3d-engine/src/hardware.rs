@@ -16,6 +16,8 @@ const STRAP_THICK: f32 = 0.05;
 const BACK_REACH: f32 = 1.5;
 const FRONT_REACH: f32 = 1.15;
 const SWING: f32 = 2.4;
+/// How far a clasp's end springs up off its catch before it swings (radians).
+const LIFT: f32 = 0.45;
 /// A corner piece's legs, a boss's radius and height, and the plates' thickness.
 const CORNER: f32 = 2.1;
 const BOSS: f32 = 1.05;
@@ -92,11 +94,17 @@ fn clasp(book: &Book, y: f32, open: f32, c: [f32; 4], out: &mut Vec<Vertex>) {
         let a = 0.5 * PI - PI * k as f32 / 12.0;
         path.push(Vec2::new(0.1 + r * a.cos(), -0.5 * t + r * a.sin()));
     }
-    path.extend([Vec2::new(0.1, -t - 0.02), Vec2::new(-FRONT_REACH, -t - 0.02)]);
-    // Swung open about its hinge, away from the book.
+    path.extend([Vec2::new(0.1, -t - 0.02), Vec2::new(-0.5 * FRONT_REACH, -t - 0.02), Vec2::new(-FRONT_REACH, -t - 0.02)]);
+    // Sprung off its catch first (its end lifting off the front board about the fore-edge, toward the
+    // reader), then swung open about its hinge, away from the book, round the fore-edge.
+    let bend = path[path.len() - 3];
+    let lift = Vec2::from_angle(LIFT * books3d_sim::smoothstep(0.0, 0.35, open));
+    let n = path.len();
+    for p in &mut path[n - 2..] {
+        *p = bend + lift.rotate(*p - bend);
+    }
     let pivot = path[0];
-    let s = books3d_sim::smoothstep01(open);
-    let rot = Vec2::from_angle(SWING * s);
+    let rot = Vec2::from_angle(SWING * books3d_sim::smoothstep(0.2, 1.0, open));
     for p in &mut path {
         *p = pivot + rot.rotate(*p - pivot);
     }
