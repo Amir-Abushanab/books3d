@@ -229,6 +229,8 @@ export function styleOf(g: Geometry): string {
 .y-clr { clear: both; }
 .y-fig { position: relative; }
 .y-fig > div { position: absolute; top: 0; line-height: 0; }
+/* A plate keeps its size, running into the margin (the pages' own svg rule would shrink it to its float, leaving a gap below). */
+.y-fig svg { max-width: none; }
 .y-fl { float: left; margin: 0.2em 0.9em 0.3em 0; }
 .y-fr { float: right; margin: 0.2em 0 0.3em 0.9em; }
 .y-fc { margin: 0.4em 0; }
