@@ -1,0 +1,10 @@
+// Book Studio on Cloudflare Workers, as static assets only (no Worker script): the fallback to GitHub
+// Pages. Build it for the site's root (`pnpm build`, STUDIO_BASE unset), then from apps/studio:
+// `pnpm dlx wrangler deploy`. Cloudflare serves .wasm as application/wasm.
+{
+  "name": "book-studio",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist",
+  },
+}

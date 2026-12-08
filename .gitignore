@@ -6,6 +6,8 @@ dist
 docs/
 # pnpm pack output
 *.tgz
+# Wrangler's local state (apps/studio/wrangler.jsonc)
+.wrangler/
 # Rust build output
 /target/
 packages/core/wasm/pkg/

@@ -492,6 +492,21 @@ The demo book is the first four chapters of *Alice's Adventures in Wonderland*, 
 | `?commentary` | The commentary page sample (in Hebrew with `?rtl`). |
 | `?closed` | A book that doesn't open (`openable: false`). |
 
+### Hosting
+
+Book Studio builds to static files in `apps/studio/dist`. `STUDIO_BASE` sets the path it is served under (`/` by default), so every asset, the wasm and the famous books' files included, loads from there:
+
+```sh
+STUDIO_BASE=/books3d/ pnpm build                         # for https://<user>.github.io/books3d/
+pnpm -F book-studio exec vite preview --base /books3d/   # serve the build locally under that path
+```
+
+The server must send `.wasm` as `application/wasm`. GitHub Pages and Cloudflare do.
+
+**GitHub Pages.** `.github/workflows/pages.yml` builds the wasm, the package and Book Studio with CI's toolchain (`.github/actions/wasm-toolchain`) for the site's path, and deploys it on every push to `main` (or by hand from the Actions tab). Turn it on once in the repository's Settings, Pages, Build and deployment: set Source to GitHub Actions. Pages on the free plan needs the repository to be public.
+
+**Cloudflare.** `apps/studio/wrangler.jsonc` serves the build as Workers static assets, with no Worker script. Build it for the root (`pnpm build`), then deploy from `apps/studio` with `pnpm dlx wrangler deploy`.
+
 ## Building from source
 
 You need Node 24.11 or later (or 22.18 or later), [pnpm](https://pnpm.io), and Rust with:

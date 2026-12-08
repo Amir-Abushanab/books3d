@@ -1,0 +1,52 @@
+# The web builds' toolchain, at the versions crates/books3d-web/build-web.sh names: Rust with the
+# wasm32 target and clippy, wasm-bindgen, wasm-split-cli, binaryen's wasm-opt and brotli (for the size
+# report). Shared by CI's web job and the Pages workflow, so both build the same wasm.
+name: wasm toolchain
+description: Rust for wasm32, wasm-bindgen, wasm-split-cli, wasm-opt and brotli
+inputs:
+  toolchain:
+    description: The Rust toolchain
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+      with:
+        toolchain: ${{ inputs.toolchain }}
+        targets: wasm32-unknown-unknown
+        components: clippy
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        # wasm-split-cli has its own cache below.
+        cache-bin: "false"
+    - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+      with:
+        tool: wasm-bindgen@0.2.130
+    - name: Cache wasm-split-cli
+      id: wasm-split
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cargo/bin/wasm-split-cli
+        key: wasm-split-cli-0.2.5-${{ runner.os }}-${{ runner.arch }}-rust-${{ inputs.toolchain }}
+    - name: Install wasm-split-cli
+      if: steps.wasm-split.outputs.cache-hit != 'true'
+      shell: bash
+      run: cargo install wasm_split_cli_support --version 0.2.5 --features build-binary --locked
+    - name: Install binaryen (wasm-opt)
+      shell: bash
+      env:
+        BINARYEN: version_133
+        SHA256: 2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489
+      run: |
+        curl -fsSL -o "$RUNNER_TEMP/binaryen.tar.gz" "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN/binaryen-$BINARYEN-x86_64-linux.tar.gz"
+        echo "$SHA256  $RUNNER_TEMP/binaryen.tar.gz" | sha256sum -c -
+        tar -xzf "$RUNNER_TEMP/binaryen.tar.gz" -C "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/binaryen-$BINARYEN/bin" >> "$GITHUB_PATH"
+    - name: Tool versions
+      shell: bash
+      run: |
+        wasm-bindgen --version
+        wasm-split-cli --help >/dev/null && echo "wasm-split-cli 0.2.5"
+        wasm-opt --version
+        command -v brotli >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends brotli; }
+        brotli --version
