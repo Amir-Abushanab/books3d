@@ -79,6 +79,8 @@ struct Book {
     // sheen, weave, fibre; sheen roughness, wrap, the base grain (0 cloth, 1 board, 2 paper, 3 none),
     // and the first layer of the masks.
     mat: array<vec4<f32>, 5>,
+    // x: how much the paper shows its other side through (0: none, its pass not drawn).
+    more: vec4<f32>,
 };
 
 const MAX_BOOKS: u32 = 32u;
@@ -809,6 +811,25 @@ fn fs_gold(in: PageOut) -> @location(0) vec4<f32> {
     let core = 1.0 - smoothstep(0.0, 0.045, spine);
     c *= 1.0 - min(0.6, 0.18 * band * band + 0.34 * core * core * core);
     return vec4<f32>(raw_out(c), gold);
+}
+
+// Thin paper showing its other side through (`fs_through`, a pass over the leaves and the blocks'
+// faces after them, only while such a book is in hand): the other side's print, mirrored as it lies
+// behind, softened a mip level and faded by `more.x`, multiplied into what the page drew.
+@fragment
+fn fs_through(in: PageOut) -> @location(0) vec4<f32> {
+    let page_uv = vec2<f32>(in.uv.x, 1.0 - in.uv.y);
+    let fw = max(fwidth(page_uv.x) * PAGE_W, fwidth(page_uv.y) * PAGE_H);
+    let tdx = dpdx(in.uv);
+    let tdy = dpdy(in.uv);
+    let bi = u32(in.misc.w);
+    let bk = books[bi];
+    let raw = bk.look.z > 0.5;
+    let back_t = vec2<f32>(1.0 - in.uv.x, in.uv.y);
+    let art = page_art(bi, in.page.y, vec2<f32>(1.0 - page_uv.x, page_uv.y), fw, fw * 2.0);
+    let print = ink(raw, in.layers.y, back_t, vec2<f32>(-tdx.x, tdx.y) * 5.0, vec2<f32>(-tdy.x, tdy.y) * 5.0) * min(art / max(bk.paper.rgb, vec3<f32>(0.05)), vec3<f32>(1.0));
+    let k = select(0.34 * bk.more.x * in.misc.x, 0.0, in.page.y < 0.0);
+    return vec4<f32>(raw_out(mix(vec3<f32>(1.0), print, k)), 1.0);
 }
 
 // ---------------------------------------------------------------------------------------------

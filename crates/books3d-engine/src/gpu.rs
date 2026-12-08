@@ -69,6 +69,8 @@ pub(crate) struct BookData {
     pub(crate) content: [f32; 4],
     /// The cover's material (`COVER_MATERIAL` in lib.rs).
     pub(crate) mat: [[f32; 4]; 5],
+    /// x: how much its paper shows its other side through.
+    pub(crate) more: [f32; 4],
 }
 
 /// Books drawn at once (`MAX_BOOKS` in book.wgsl).
@@ -126,6 +128,8 @@ pub(crate) struct Frame<'a> {
     pub(crate) shadow_size: u32,
     /// The book in hand's stretch when it is a board book (its leaves' corners are rounded), else 0.
     pub(crate) rounded: f32,
+    /// Whether the book in hand's paper shows its other side through (its pass is drawn).
+    pub(crate) through: bool,
 }
 
 struct Targets {
@@ -146,6 +150,8 @@ struct Pipelines {
     finished: wgpu::RenderPipeline,
     /// The gold laid on the pages, drawn over the leaves, the block faces and a chunk's faces.
     gold: [wgpu::RenderPipeline; 3],
+    /// Thin paper's other side showing through, multiplied over the same.
+    through: [wgpu::RenderPipeline; 3],
 }
 
 pub struct Renderer {
@@ -396,6 +402,15 @@ impl Renderer {
             }),
             write_mask: wgpu::ColorWrites::ALL,
         })];
+        // Multiplied into what is there, its alpha kept.
+        let multiplied = [Some(wgpu::ColorTargetState {
+            format,
+            blend: Some(wgpu::BlendState {
+                color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Dst, dst_factor: wgpu::BlendFactor::Zero, operation: wgpu::BlendOperation::Add },
+                alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+            }),
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
         let main = |label: &str,
                     vs: &str,
                     fs: &str,
@@ -450,6 +465,11 @@ impl Renderer {
                 main("gold", "vs_leaf", "fs_gold", GRID_LAYOUT, Some(wgpu::Face::Back), false, LEAF_SLOPE, &blended),
                 main("gold", "vs_page_face", "fs_gold", MESH_LAYOUT, None, false, mesh::BLOCK_SLOPE, &blended),
                 main("gold", "vs_page_face", "fs_gold", MESH_LAYOUT, None, false, mesh::CHUNK_SLOPE, &blended),
+            ],
+            through: [
+                main("through", "vs_leaf", "fs_through", GRID_LAYOUT, Some(wgpu::Face::Back), false, LEAF_SLOPE, &multiplied),
+                main("through", "vs_page_face", "fs_through", MESH_LAYOUT, None, false, mesh::BLOCK_SLOPE, &multiplied),
+                main("through", "vs_page_face", "fs_through", MESH_LAYOUT, None, false, mesh::CHUNK_SLOPE, &multiplied),
             ],
         };
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
@@ -830,19 +850,23 @@ impl Renderer {
                 }
             };
             leaves(&mut pass, &p.leaf);
-            // The gold over the pages: the page faces again, then the leaves.
-            if self.gilt {
+            // Over the pages: thin paper's other side, then the gold; each the page faces again (the
+            // book in hand's), then the leaves.
+            for (on, pipes) in [(frame.through, &p.through), (self.gilt, &p.gold)] {
+                if !on {
+                    continue;
+                }
                 for d in frame.draws.iter().filter(|d| d.end > d.start) {
                     let pipe = match d.pipe {
-                        Pipe::Face => &p.gold[1],
-                        Pipe::ChunkFace => &p.gold[2],
+                        Pipe::Face => &pipes[1],
+                        Pipe::ChunkFace => &pipes[2],
                         _ => continue,
                     };
                     pass.set_vertex_buffer(0, if d.fixed { self.fixed.slice(..fixed_bytes.max(1)) } else { self.mesh.slice(..bytes.max(1)) });
                     pass.set_pipeline(pipe);
                     pass.draw(d.start..d.end, 0..1);
                 }
-                leaves(&mut pass, &p.gold[0]);
+                leaves(&mut pass, &pipes[0]);
             }
             pass.set_pipeline(&p.wall);
             pass.set_vertex_buffer(0, self.wall.slice(..));

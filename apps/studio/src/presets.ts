@@ -175,8 +175,8 @@ export const PRESETS: Preset[] = [
     id: "book-pocket-leather",
     group: "book",
     name: "Pocket leather edition",
-    description: "Limp leather with yapp edges and rounded corners, gilt edges and two ribbons, over thin cream pages.",
-    parts: ["limp", "leather", "cream", "shape-octavo", "details-yapp"],
+    description: "Limp leather with yapp edges and rounded corners, gilt edges and two ribbons, over India paper that shows its other side through.",
+    parts: ["limp", "leather", "india", "shape-octavo", "details-yapp"],
     bookOnly: true,
   },
   {
@@ -689,7 +689,7 @@ export const PRESETS: Preset[] = [
     group: "paper",
     name: "White",
     description: "Bright white pages and endpapers, near-black ink.",
-    design: { paper: DEFAULT_DESIGN.paper, ink: DEFAULT_DESIGN.ink, endpaper: DEFAULT_DESIGN.endpaper },
+    design: { paper: DEFAULT_DESIGN.paper, ink: DEFAULT_DESIGN.ink, endpaper: DEFAULT_DESIGN.endpaper, showThrough: 0 },
     bookOnly: true,
   },
   {
@@ -697,7 +697,7 @@ export const PRESETS: Preset[] = [
     group: "paper",
     name: "Cream",
     description: "Warm off-white book paper, softer on the eye, with buff endpapers.",
-    design: { paper: "#f6efdc", ink: "#2b2620", endpaper: "#efe3c2" },
+    design: { paper: "#f6efdc", ink: "#2b2620", endpaper: "#efe3c2", showThrough: 0 },
     bookOnly: true,
   },
   {
@@ -705,7 +705,7 @@ export const PRESETS: Preset[] = [
     group: "paper",
     name: "Aged",
     description: "Yellowed pages from an old shelf, brown-black ink, ochre endpapers.",
-    design: { paper: "#ead9b0", ink: "#3a2e22", endpaper: "#d9c08a" },
+    design: { paper: "#ead9b0", ink: "#3a2e22", endpaper: "#d9c08a", showThrough: 0 },
     bookOnly: true,
   },
   {
@@ -713,7 +713,7 @@ export const PRESETS: Preset[] = [
     group: "paper",
     name: "Recycled grey",
     description: "Cool grey stock with a little texture to it, graphite ink.",
-    design: { paper: "#e6e4de", ink: "#2f3033", endpaper: "#c9c6bd" },
+    design: { paper: "#e6e4de", ink: "#2f3033", endpaper: "#c9c6bd", showThrough: 0 },
     bookOnly: true,
   },
   {
@@ -721,7 +721,15 @@ export const PRESETS: Preset[] = [
     group: "paper",
     name: "Bamboo paper",
     description: "Thin, warm bamboo paper as East Asian books are printed on, soft black ink.",
-    design: { paper: "#f1e7cf", ink: "#1f1c19", endpaper: "#eadfc4" },
+    design: { paper: "#f1e7cf", ink: "#1f1c19", endpaper: "#eadfc4", showThrough: 0 },
+    bookOnly: true,
+  },
+  {
+    id: "india",
+    group: "paper",
+    name: "India paper",
+    description: "Thin, opaque-white paper as a Bible or a dictionary is printed on: each page's other side shows faintly through it.",
+    design: { paper: "#f7f3e8", ink: "#1f1d1a", endpaper: "#efe6cf", showThrough: 0.7 },
     bookOnly: true,
   },
   {
@@ -729,7 +737,7 @@ export const PRESETS: Preset[] = [
     group: "paper",
     name: "Night",
     description: "Charcoal pages with pale ink, for reading in the dark theme.",
-    design: { paper: "#2a2a2e", ink: "#e6e1d6", endpaper: "#1f1f23" },
+    design: { paper: "#2a2a2e", ink: "#e6e1d6", endpaper: "#1f1f23", showThrough: 0 },
     bookOnly: true,
   },
 ];

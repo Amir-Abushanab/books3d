@@ -27,8 +27,8 @@ describe("model", () => {
     expect(rgb("#000000")).toEqual([0, 0, 0]);
     expect(rgb("#808080")[0]).toBeCloseTo(128 / 255, 5);
   });
-  it("writes a design in the engine's 42 fields", () => {
-    expect(designArray({})).toHaveLength(42);
+  it("writes a design in the engine's 43 fields", () => {
+    expect(designArray({})).toHaveLength(43);
     expect(designArray({ zine: true })[20]).toBe(1);
     expect(designArray({}, true)[21]).toBe(1);
     expect(designArray({})[21]).toBe(0);
@@ -73,7 +73,7 @@ describe("model", () => {
     expect(designFlag(designArray({ edges: "gilt" }), 0, "extras")).toBe(false);
   });
   it("writes up to three ribbons, each at its own place or the open page's", () => {
-    expect(Array.from(designArray({}).subarray(34))).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(Array.from(designArray({}).subarray(34))).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
     const one = designArray({ ribbon: "#8a1c2b" });
     expect(one[29]).toBe(0x8a1c2b + 1);
     const three = designArray({ ribbon: ["#8a1c2b", "#c9a24a", "#1f3a5f", "#ffffff"], ribbonPages: [null, 30, 0] });
@@ -90,7 +90,13 @@ describe("model", () => {
     expect(designFlag(designArray({ corners: "round" }), 0, "extras")).toBe(true);
     // In a shelf's run of designs, each is read in its own place.
     const run = new Float32Array([...designArray({}), ...designArray({ corners: "round" })]);
-    expect([designFlag(run, 0, "extras"), designFlag(run, 42, "extras")]).toEqual([false, true]);
+    expect([designFlag(run, 0, "extras"), designFlag(run, 43, "extras")]).toEqual([false, true]);
+  });
+  it("writes how much the paper shows through, clamped, without the binding part", () => {
+    expect(designArray({ showThrough: 0.6 })[42]).toBeCloseTo(0.6);
+    expect(designArray({ showThrough: 3 })[42]).toBe(1);
+    expect(designArray({ showThrough: Number.NaN })[42]).toBe(0);
+    expect(designFlag(designArray({ showThrough: 1 }), 0, "extras")).toBe(false);
   });
   it("writes the reference's page shape exactly, and keeps a page's area", () => {
     expect(Array.from(designArray({}).subarray(22, 24))).toEqual([1, 1]);

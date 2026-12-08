@@ -1187,6 +1187,12 @@ if (!asShelf) {
       edited();
     });
   }
+  const through = paper.addBinding(design, "showThrough", { label: "show-through", min: 0, max: 1, step: 0.01 });
+  explain(through, "show-through", DESIGN.showThrough ?? "", "showThrough");
+  onChange(through, () => {
+    redesign();
+    edited();
+  });
 }
 
 // Shelf ---------------------------------------------------------------------------------------
@@ -1303,6 +1309,7 @@ const code = (): string => {
     "paper",
     "ink",
     "endpaper",
+    "showThrough",
     "accent",
   ]);
   if (content.demo) delete d.leaves;

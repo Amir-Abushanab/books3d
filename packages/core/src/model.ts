@@ -222,6 +222,12 @@ export interface Design {
   covers: "paper" | "board" | "limp";
   /** Limp covers with yapp edges: the leather overhangs the block and is folded round its fore-edge, head and foot, the two covers' edges meeting over it shut; open, the folds relax. */
   yapp: boolean;
+  /**
+   * How much the paper shows its other side through, 0 (the default: opaque, a book paper's own faint
+   * ghost) to 1: thin paper, as a Bible's or a dictionary's India paper is, each page's other side
+   * faintly visible through it, mirrored as it lies behind.
+   */
+  showThrough: number;
   /** The fore-edge corners: `"square"` (the default) or `"round"`, the leaves', the blocks' and the boards' (as a board book's always are). */
   corners: "square" | "round";
   /** A zine: a stapled booklet of at most 32 leaves with paper covers, every leaf live, stiffer paper that bends half as far; tapping a cover closes it. The same as `binding: "zine"`. */
@@ -301,6 +307,7 @@ export const DEFAULT_DESIGN: Design = {
   covers: "paper",
   yapp: false,
   corners: "square",
+  showThrough: 0,
   zine: false,
   thickness: 3.374,
   dark: false,
@@ -350,8 +357,8 @@ function packed(hex: string): number {
 /** Whether a design is a zine (`zine: true`, or `binding: "zine"`). */
 export const isZine = (d: Partial<Design>): boolean => d.zine === true || d.binding === "zine";
 
-/** How many numbers a design is in `designArray`'s layout. */
-const DESIGN_FIELDS = 42;
+/** Where the more details the `binding` part draws end in `designArray`'s layout. */
+const BINDING_END = 42;
 
 /** Whether a design in `designArray`'s layout, starting at `offset`, starts open, is a zine, or draws extras (another binding's parts, or details): what parts of the engine it needs. */
 export function designFlag(designs: Float32Array, offset: number, flag: "open" | "zine" | "extras"): boolean {
@@ -359,7 +366,7 @@ export function designFlag(designs: Float32Array, offset: number, flag: "open" |
     return (
       [1, 3, 4, 5, 6, 7].includes(designs[offset + 24] ?? 0) ||
       (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) + (designs[offset + 32] ?? 0) + (designs[offset + 33] ?? 0) > 0 ||
-      designs.subarray(offset + 34, offset + DESIGN_FIELDS).some((x) => x > 0)
+      designs.subarray(offset + 34, offset + BINDING_END).some((x) => x > 0)
     );
   return (designs[offset + (flag === "open" ? 19 : 20)] ?? 0) > 0.5;
 }
@@ -402,5 +409,7 @@ export function designArray(d: Partial<Design>, rtl = false): Float32Array {
     full.covers === "limp" ? 1 : 0,
     full.covers === "limp" && full.yapp ? 1 : 0,
     full.corners === "round" ? 1 : 0,
+    // How much the paper shows through (the engine's main module, not the binding part).
+    Math.min(1, Math.max(0, full.showThrough || 0)),
   ]);
 }

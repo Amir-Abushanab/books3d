@@ -312,6 +312,8 @@ export const DESIGN: { [K in keyof Design]?: string } = {
   paper: "The pages' colour.",
   ink: "The text's colour, and the small mark printed on the endpapers.",
   endpaper: "The sheets pasted inside the boards, and the first and last leaves.",
+  showThrough:
+    "How much each page's other side shows through it, mirrored: 0 for ordinary book paper, up to 1 for thin India paper as Bibles and dictionaries are printed on.",
   edges:
     "The page edges' finish: plain paper, gilt (gold leaf, dark but for its glints as the book turns), sprayed in a colour, or deckled (rough-cut, torn and uneven).",
   edgeColor: "The gilt's or the spray's colour.",
