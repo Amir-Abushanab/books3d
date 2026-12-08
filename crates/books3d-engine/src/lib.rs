@@ -62,6 +62,8 @@ pub struct Design {
     pub binding: u8,
     /// The details, as `DETAILS` lays them out.
     pub details: [f32; 9],
+    /// More details, as `MORE` lays them out.
+    pub more: [f32; MORE_LEN],
 }
 
 /// `Design::details`: the page edges' finish (0 plain, 1 gilt, 2 sprayed, 3 deckled) and their colour
@@ -70,6 +72,12 @@ pub struct Design {
 /// is drawn a quarter turn round, flipping upward). The edges and the jacket go to the shader; the
 /// rest is the `binding` part's, but the top's, which the stage turns.
 pub const DETAILS: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+/// `Design::more`, after the details: the second and third ribbons' colours (packed as the first's, 0
+/// for none) and where each of the three lies (its leaf + 1, as `page` counts; 0: at the page the
+/// book is open at, beside any others there). All the `binding` part's.
+pub const MORE: [f32; MORE_LEN] = [0.0; MORE_LEN];
+pub const MORE_LEN: usize = 5;
 
 /// `Design::binding`'s values.
 pub const CASE: u8 = 0;
@@ -88,8 +96,8 @@ impl Design {
     /// The fields in a fixed order, for hosts that pass numbers: leaves, page, thickness, dark (0 or
     /// 1), then the cover, paper, ink, endpaper and accent colours (sRGB, 0…1), then open, zine and
     /// rtl (0 or 1), then the page's stretch and the book's scale (see `with_aspect`), the binding and
-    /// the details (`DETAILS`). `@books3d/core` writes the same.
-    pub const FIELDS: usize = 34;
+    /// the details (`DETAILS`, then `MORE`). `@books3d/core` writes the same.
+    pub const FIELDS: usize = 34 + MORE_LEN;
 
     /// Reads that layout; missing or non-finite values keep the defaults.
     pub fn from_slice(v: &[f32]) -> Self {
@@ -116,6 +124,7 @@ impl Design {
             size: at(23, 1.0).clamp(0.3, 3.0),
             binding: at(24, 0.0) as u8,
             details: std::array::from_fn(|i| at(25 + i, DETAILS[i])),
+            more: std::array::from_fn(|i| at(34 + i, MORE[i])),
         }
     }
 
@@ -153,6 +162,7 @@ impl Default for Design {
             size: 1.0,
             binding: CASE,
             details: DETAILS,
+            more: MORE,
         }
     }
 }

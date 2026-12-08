@@ -313,7 +313,9 @@ export const DESIGN: { [K in keyof Design]?: string } = {
     "The page edges' finish: plain paper, gilt (gold leaf, dark but for its glints as the book turns), sprayed in a colour, or deckled (rough-cut, torn and uneven).",
   edgeColor: "The gilt's or the spray's colour.",
   ribbon:
-    "A ribbon bookmark: from the head of the spine down the gutter of the page the book is open at, its tail hanging out of the foot and swinging as the book leans.",
+    "Ribbon bookmarks (none to three): from the head of the spine down the gutter of the page each marks, its tail hanging out of the foot and swinging as the book leans.",
+  ribbonPages:
+    "Together: every ribbon at the page the book is open at, side by side. Spread: the first there, the others a few openings on, each lying between its leaves (only its tail showing at the foot) until you reach it.",
   headbands:
     "Headbands: a bead of thread in two colours at the head and foot of the spine, seen at the top and bottom of the gutter and the spine. On a thread-bound book, the colour of its sewing thread.",
   jacket:

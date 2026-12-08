@@ -17,6 +17,8 @@ const BULGE: f32 = 0.06;
 const RIBBON_WIDTH: f32 = 0.32;
 const RIBBON_AT: f32 = 0.42;
 const RIBBON_TAIL: f32 = 3.4;
+/// Ribbons at one place lie this far apart across it.
+const RIBBON_STEP: f32 = 0.46;
 /// Shut, how far its tail lies out along the surface the book stands on.
 const RIBBON_REST: f32 = 1.4;
 /// A headband's radius.
@@ -59,8 +61,13 @@ pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
     if bands > 0.0 && !stabbed {
         headbands(book, bands, out);
     }
-    if ribbon_colour > 0.0 {
-        ribbon(book, ribbon_colour, out);
+    // The ribbons: up to three, each at its own place (or the open page), side by side where they
+    // share one.
+    let colours = [ribbon_colour, design.more[0], design.more[1]];
+    let place = |i: usize| (design.more[2 + i] > 0.5).then(|| design.more[2 + i] as usize - 1).filter(|p| *p != book.split());
+    for (i, c) in colours.into_iter().enumerate().filter(|(_, c)| *c > 0.0) {
+        let slot = (0..i).filter(|j| colours[*j] > 0.0 && place(*j) == place(i)).count();
+        ribbon(book, c, place(i), slot, out);
     }
 }
 
@@ -595,28 +602,18 @@ fn headbands(book: &Book, packed: f32, out: &mut Vec<Vertex>) {
     }
 }
 
-/// The ribbon bookmark: from the head of the spine down the gutter of the page it marks (the reading
-/// position) and out past the foot, where its tail hangs, swinging a little as the cursor pushes the
-/// book. Across, it follows the page's curve into the gutter, a little off it (clear of the leaves'
-/// depth bias, which draws them over what lies on them), its colour deepening toward its edges as a
-/// ribbon's satin rounds into them.
-fn ribbon(book: &Book, packed: f32, out: &mut Vec<Vertex>) {
-    let split = book.split();
-    let n = book.leaf_step();
-    // The page it lies on: the right page at the reading position (a live leaf, else the right
-    // block's top, else the left's, reversed), or between the leaves where a shut book is open.
-    let live = book.leaves_shown().then(|| book.live().iter().find(|l| l.leaf == split && l.visible())).flatten();
-    let (right, left) = (book.block(1), book.block(0));
-    let open = book.blocks_mode() != Blocks::Halves;
-    let page: Vec<Vec2> = if let Some(l) = live {
-        l.nodes.to_vec()
-    } else if open && right.hi > right.lo && right.lo == split {
-        right.layers[0].to_vec()
-    } else if open && left.hi > left.lo && left.hi == split {
-        left.layers[0].to_vec()
-    } else {
-        let z = ((book.leaf_count() as f32 - 1.0) * 0.5 - split as f32 + 0.5) * n;
-        vec![Vec2::new(0.0, z), Vec2::new(PAGE_WIDTH, z)]
+/// A ribbon bookmark: from the head of the spine down the gutter of the page it marks (the reading
+/// position, or `place`: the front of that leaf, wherever it lies) and out past the foot, where its
+/// tail hangs, swinging a little as the cursor pushes the book. Across, it follows the page's curve
+/// into the gutter, a little off it (clear of the leaves' depth bias, which draws them over what lies
+/// on them), its colour deepening toward its edges as a ribbon's satin rounds into them; `slot` of
+/// them at one place lie side by side out from the gutter. Inside a block only its tail shows.
+fn ribbon(book: &Book, packed: f32, place: Option<usize>, slot: usize, out: &mut Vec<Vertex>) {
+    let Some(page) = (match place {
+        None => Some(open_page(book)),
+        Some(p) => leaf_front(book, p),
+    }) else {
+        return;
     };
     // A point `s` across the page from the spine, and the page's normal there (toward the reader).
     let seg = PAGE_WIDTH / (page.len() - 1) as f32;
@@ -627,26 +624,30 @@ fn ribbon(book: &Book, packed: f32, out: &mut Vec<Vertex>) {
         page[k].lerp(page[k + 1], f) + Vec2::new(-t.y, t.x) * lift
     };
     let h = 0.5 * PAGE_HEIGHT;
-    // The tail swings with the cursor's push, and falls back behind the book.
-    let swing = 2.2 * (book.pushed() - book.progress()).clamp(-0.3, 0.3);
+    // The tail swings with the cursor's push, and falls back behind the book; side by side, each a
+    // little apart.
+    let k = slot as f32;
+    let swing = 2.2 * (book.pushed() - book.progress()).clamp(-0.3, 0.3) * (1.0 + 0.2 * k);
     let c = colour(packed);
     let (lift, width) = (0.075, RIBBON_WIDTH);
+    let at = RIBBON_AT + k * RIBBON_STEP;
     {
         // Across: three points on the page's curve; down: from the head to the foot, then the tail.
-        let across: [Vec2; 3] = std::array::from_fn(|i| on(RIBBON_AT + (i as f32 - 1.0) * 0.5 * width, lift));
+        let across: [Vec2; 3] = std::array::from_fn(|i| on(at + (i as f32 - 1.0) * 0.5 * width, lift));
         let mid = across[1];
         let mut rows: Vec<(f32, Vec3)> = vec![(h + 0.05, Vec3::ZERO), (-h, Vec3::ZERO)];
         if book.cover_progress() > 0.5 {
+            let tail = RIBBON_TAIL * (1.0 - 0.07 * k);
             for j in 1..=6 {
                 let t = j as f32 / 6.0;
-                rows.push((-h, Vec3::new(swing * t * t, -t * RIBBON_TAIL, -0.5 * t * t)));
+                rows.push((-h, Vec3::new(swing * t * t, -t * tail, -0.5 * t * t)));
             }
         } else {
             // Shut, the book stands on its foot: the tail comes out level with the boards' foot and
             // lies along the surface, out past the spine, never below the book.
             let foot = -crate::BOARD_SQUARE + 0.02;
             rows.push((-h, Vec3::new(0.0, foot, 0.0)));
-            rows.push((-h, Vec3::new(-RIBBON_REST, foot, 0.0)));
+            rows.push((-h, Vec3::new(-RIBBON_REST - 0.3 * k, foot, 0.0)));
         }
         let point = |i: usize, (y, d): (f32, Vec3)| {
             // The tail hangs flat (as the middle of the band at the foot), the rest lies on the page.
@@ -675,6 +676,44 @@ fn ribbon(book: &Book, packed: f32, out: &mut Vec<Vertex>) {
             along += l;
         }
     }
+}
+
+/// The page the book is open at: the right page at the reading position (a live leaf, else the right
+/// block's top, else the left's, reversed), or between the leaves where a shut book is open.
+fn open_page(book: &Book) -> Vec<Vec2> {
+    let split = book.split();
+    let n = book.leaf_step();
+    let live = book.leaves_shown().then(|| book.live().iter().find(|l| l.leaf == split && l.visible())).flatten();
+    let (right, left) = (book.block(1), book.block(0));
+    let open = book.blocks_mode() != Blocks::Halves;
+    if let Some(l) = live {
+        l.nodes.to_vec()
+    } else if open && right.hi > right.lo && right.lo == split {
+        right.layers[0].to_vec()
+    } else if open && left.hi > left.lo && left.hi == split {
+        left.layers[0].to_vec()
+    } else {
+        let z = ((book.leaf_count() as f32 - 1.0) * 0.5 - split as f32 + 0.5) * n;
+        vec![Vec2::new(0.0, z), Vec2::new(PAGE_WIDTH, z)]
+    }
+}
+
+/// Where the front of leaf `p` lies this frame, from the spine to the fore-edge: a live leaf's, or
+/// between the layers of the block it is in (none while it is hidden).
+fn leaf_front(book: &Book, p: usize) -> Option<Vec<Vec2>> {
+    if let Some(l) = book.live().iter().find(|l| l.leaf == p) {
+        return (l.visible() && book.leaves_shown()).then(|| l.nodes.to_vec());
+    }
+    (0..3).find_map(|side| {
+        let b = book.block(side);
+        if b.hi <= b.lo || p < b.lo || p > b.hi {
+            return None;
+        }
+        // The left block lies turned over: its top is the front of its last leaf's next.
+        let f = if side == 0 { b.hi - p } else { p - b.lo } as f32 / (b.hi - b.lo) as f32;
+        let (a, c, t) = if f < 0.5 { (0, 1, 2.0 * f) } else { (1, 2, 2.0 * f - 1.0) };
+        Some((0..BLOCK_NODES).map(|k| b.layers[a][k].lerp(b.layers[c][k], t)).collect())
+    })
 }
 
 #[cfg(test)]
@@ -844,6 +883,52 @@ mod tests {
         let half = shut.stack_half();
         let front: Vec<f32> = out.iter().filter(|v| v.a0[3] == 0.0).map(|v| v.a0[2]).collect();
         assert!(!front.is_empty() && front.iter().all(|z| *z > half - 0.2 && *z < half + 0.4), "{front:?}");
+    }
+
+    #[test]
+    fn several_ribbons_lie_side_by_side_at_the_open_page_or_each_at_its_own_place() {
+        let book = Book::new(60, 10, 1.0, Params::default());
+        let red = 0x8a_1c2b as f32 + 1.0;
+        let (gold, blue) = (0xc9_a24a as f32 + 1.0, 0x1f_3a5f as f32 + 1.0);
+        let with = |v: [f32; 5]| {
+            let mut more = crate::MORE;
+            more[..5].copy_from_slice(&v);
+            let mut out = Vec::new();
+            append(&book, &Design { details: [0.0, 0.0, 0.0, 0.0, red, 0.0, 1.0, 0.0, 0.0], more, ..Design::default() }, &mut out);
+            out
+        };
+        // A ribbon's vertices: its colour, deepened toward its edges by one factor on every channel.
+        let tinted = |out: &[Vertex], packed: f32| {
+            let c = colour(packed);
+            let of = |v: &Vertex| (0..3).map(|i| v.a3[i] / c[i]).collect::<Vec<_>>();
+            out.iter()
+                .filter(|v| v.a0[3] == DETAIL && of(v).iter().all(|k| (k - of(v)[0]).abs() < 1e-4))
+                .map(|v| Vec3::from_slice(&v.a0[..3]))
+                .collect::<Vec<_>>()
+        };
+        let one = with([0.0; 5]);
+        // Three at the open page: side by side out from the gutter, the first where a lone ribbon lies.
+        let three = with([gold, blue, 0.0, 0.0, 0.0]);
+        let mean_x = |pts: &[Vec3]| {
+            let on: Vec<f32> = pts.iter().filter(|p| p.y > -0.5 * PAGE_HEIGHT).map(|p| p.x).collect();
+            on.iter().sum::<f32>() / on.len().max(1) as f32
+        };
+        let (r1, r3) = (tinted(&one, red), tinted(&three, red));
+        assert!(r1 == r3, "the first ribbon is drawn as a lone one");
+        let (g, b) = (tinted(&three, gold), tinted(&three, blue));
+        assert!(!g.is_empty() && !b.is_empty());
+        assert!(mean_x(&r3) < mean_x(&g) && mean_x(&g) < mean_x(&b), "{} {} {}", mean_x(&r3), mean_x(&g), mean_x(&b));
+        // Placed deeper in the right-hand block (leaves 30 and 50): each lies at its leaf's depth, under
+        // the open page, its tail hanging out of the foot.
+        let spread = with([gold, blue, 0.0, 31.0, 51.0]);
+        let depth = |pts: &[Vec3]| pts.iter().map(|p| p.z).fold(f32::MIN, f32::max);
+        let (g, b) = (tinted(&spread, gold), tinted(&spread, blue));
+        assert!(depth(&r1) > depth(&g) && depth(&g) > depth(&b), "{} {} {}", depth(&r1), depth(&g), depth(&b));
+        assert!(g.iter().any(|p| p.y < -0.5 * PAGE_HEIGHT - 3.0) && b.iter().any(|p| p.y < -0.5 * PAGE_HEIGHT - 3.0));
+        // A place on the left-hand side lies there, under its pages.
+        let left = with([gold, 0.0, 0.0, 4.0, 0.0]);
+        let g = tinted(&left, gold);
+        assert!(!g.is_empty() && mean_x(&g) < mean_x(&r1) - 0.3, "{}", mean_x(&g));
     }
 
     #[test]

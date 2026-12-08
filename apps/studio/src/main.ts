@@ -40,7 +40,7 @@ import {
   type MediaFile,
   type Placement,
 } from "./media.ts";
-import { matches, PLAIN_LOOK, presetById, PRESETS, type Group, type Look, type Preset } from "./presets.ts";
+import { matches, PLAIN_LOOK, presetById, PRESETS, RIBBON_SPREAD, type Group, type Look, type Preset } from "./presets.ts";
 import { buttons, explain, flash, h, mount, segmented, type Blade } from "./ui.ts";
 import "./studio.css";
 
@@ -1080,16 +1080,30 @@ if (!asShelf) {
   });
   const details = section("Details", true, bookFolder);
   presets(details, "details");
-  const detailUi = { ribbon: false, ribbonColor: "#8a1c2b", headbands: false, headbandColor: "#8a1c2b" };
+  const detailUi = {
+    ribbons: 0,
+    ribbonColor: "#8a1c2b",
+    ribbonColor2: "#c9a24a",
+    ribbonColor3: "#1f3a5f",
+    ribbonPlaces: "together",
+    headbands: false,
+    headbandColor: "#8a1c2b",
+  };
+  const ribbonKeys = ["ribbonColor", "ribbonColor2", "ribbonColor3"] as const;
   const readDetails = () => {
-    detailUi.ribbon = design.ribbon != null;
-    if (design.ribbon) detailUi.ribbonColor = design.ribbon;
+    const r = design.ribbon == null ? [] : typeof design.ribbon === "string" ? [design.ribbon] : design.ribbon;
+    detailUi.ribbons = r.length;
+    r.slice(0, 3).forEach((c, i) => (detailUi[ribbonKeys[i]] = c));
+    detailUi.ribbonPlaces = design.ribbonPages.some((p) => p != null) ? "spread" : "together";
     detailUi.headbands = design.headbands != null;
     if (design.headbands) detailUi.headbandColor = design.headbands;
   };
   readDetails();
   const writeDetails = () => {
-    design.ribbon = detailUi.ribbon ? detailUi.ribbonColor : null;
+    const r = ribbonKeys.slice(0, detailUi.ribbons).map((k) => detailUi[k]);
+    design.ribbon = r.length === 0 ? null : r.length === 1 ? r[0] : r;
+    // Spread: the first at the open page, the others a few openings on (a lectern Bible's ribbons, left at the day's readings).
+    design.ribbonPages = detailUi.ribbonPlaces === "spread" && r.length > 1 ? RIBBON_SPREAD.slice(0, r.length) : [];
     design.headbands = detailUi.headbands ? detailUi.headbandColor : null;
     redesign();
     edited();
@@ -1103,15 +1117,26 @@ if (!asShelf) {
       redesign();
       edited();
     });
-  const ribbonOn = details.addBinding(detailUi, "ribbon");
-  explain(ribbonOn, "ribbon", DESIGN.ribbon ?? "", "ribbon");
-  const ribbonColor = details.addBinding(detailUi, "ribbonColor", { label: "ribbon colour" });
-  explain(ribbonColor, "ribbon colour", "The ribbon's colour.", "ribbonColor");
+  const ribbonCount = details.addBinding(detailUi, "ribbons", { min: 0, max: 3, step: 1 });
+  explain(ribbonCount, "ribbons", DESIGN.ribbon ?? "", "ribbon");
+  const ribbonColors = ribbonKeys.map((k, i) => {
+    const b = details.addBinding(detailUi, k, { label: i === 0 ? "ribbon colour" : `ribbon ${i + 1} colour` });
+    explain(
+      b,
+      i === 0 ? "ribbon colour" : `ribbon ${i + 1} colour`,
+      i === 0 ? "The ribbon's colour." : `The ${i === 1 ? "second" : "third"} ribbon's colour.`,
+      k,
+    );
+    return b;
+  });
+  const ribbonPlaces = details.addBinding(detailUi, "ribbonPlaces", { label: "ribbon places", options: { together: "together", spread: "spread" } });
+  explain(ribbonPlaces, "ribbon places", DESIGN.ribbonPages ?? "", "ribbonPages");
   const bandsOn = details.addBinding(detailUi, "headbands");
   explain(bandsOn, "headbands", DESIGN.headbands ?? "", "headbands");
   const bandColor = details.addBinding(detailUi, "headbandColor", { label: "headband colour" });
   explain(bandColor, "headband colour", "The headbands' thread, wound with a pale one.", "headbandColor");
-  for (const b of [ribbonOn, ribbonColor, bandsOn, bandColor]) onChange(b, writeDetails);
+  const detailBlades = [ribbonCount, ...ribbonColors, ribbonPlaces, bandsOn, bandColor];
+  for (const b of detailBlades) onChange(b, writeDetails);
   const jacketBlade = details.addBinding(design, "jacket", { label: "dust jacket" });
   explain(jacketBlade, "dust jacket", DESIGN.jacket ?? "", "jacket");
   onChange(jacketBlade, () => {
@@ -1127,9 +1152,10 @@ if (!asShelf) {
   });
   refreshers.push(() => {
     readDetails();
-    for (const b of [ribbonOn, ribbonColor, bandsOn, bandColor]) b.refresh();
+    for (const b of detailBlades) b.refresh();
     edgeColor.hidden = design.edges === "plain" || design.edges === "deckled";
-    ribbonColor.hidden = !detailUi.ribbon;
+    ribbonColors.forEach((b, i) => (b.hidden = detailUi.ribbons <= i));
+    ribbonPlaces.hidden = detailUi.ribbons < 2;
     bandColor.hidden = !detailUi.headbands;
   });
   const shape = section("Shape", true, bookFolder);
@@ -1253,6 +1279,7 @@ const code = (): string => {
     "edges",
     "edgeColor",
     "ribbon",
+    "ribbonPages",
     "headbands",
     "spine",
     "jacket",

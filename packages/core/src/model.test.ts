@@ -27,8 +27,8 @@ describe("model", () => {
     expect(rgb("#000000")).toEqual([0, 0, 0]);
     expect(rgb("#808080")[0]).toBeCloseTo(128 / 255, 5);
   });
-  it("writes a design in the engine's 34 fields", () => {
-    expect(designArray({})).toHaveLength(34);
+  it("writes a design in the engine's 39 fields", () => {
+    expect(designArray({})).toHaveLength(39);
     expect(designArray({ zine: true })[20]).toBe(1);
     expect(designArray({}, true)[21]).toBe(1);
     expect(designArray({})[21]).toBe(0);
@@ -56,7 +56,7 @@ describe("model", () => {
     expect(designFlag(designArray({ binding: "spiral" }), 0, "extras")).toBe(true);
   });
   it("writes the details: the edges' finish and colour, the ribbon and headbands packed, the spine's rounding", () => {
-    expect(Array.from(designArray({}).subarray(25))).toEqual([0, ...rgb("#c9a24a").map(Math.fround), 0, 0, 1, 0, 0]);
+    expect(Array.from(designArray({}).subarray(25, 34))).toEqual([0, ...rgb("#c9a24a").map(Math.fround), 0, 0, 1, 0, 0]);
     expect(designArray({ jacket: true })[32]).toBe(1);
     // Bound at the top: turned (the binding part), not mirrored, and the engine's page the reader's turned.
     const top = designArray({ bound: "top", aspect: 1.4 }, true);
@@ -71,6 +71,16 @@ describe("model", () => {
     expect(d[31]).toBe(0);
     expect(designFlag(d, 0, "extras")).toBe(true);
     expect(designFlag(designArray({ edges: "gilt" }), 0, "extras")).toBe(false);
+  });
+  it("writes up to three ribbons, each at its own place or the open page's", () => {
+    expect(Array.from(designArray({}).subarray(34))).toEqual([0, 0, 0, 0, 0]);
+    const one = designArray({ ribbon: "#8a1c2b" });
+    expect(one[29]).toBe(0x8a1c2b + 1);
+    const three = designArray({ ribbon: ["#8a1c2b", "#c9a24a", "#1f3a5f", "#ffffff"], ribbonPages: [null, 30, 0] });
+    expect([three[29], three[34], three[35]]).toEqual([0x8a1c2b + 1, 0xc9a24a + 1, 0x1f3a5f + 1]);
+    expect(Array.from(three.subarray(36, 39))).toEqual([0, 31, 1]);
+    expect(designFlag(designArray({ ribbon: ["#8a1c2b"] }), 0, "extras")).toBe(true);
+    expect(designArray({ ribbon: [] })[29]).toBe(0);
   });
   it("writes the reference's page shape exactly, and keeps a page's area", () => {
     expect(Array.from(designArray({}).subarray(22, 24))).toEqual([1, 1]);

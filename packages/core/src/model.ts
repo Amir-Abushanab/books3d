@@ -244,8 +244,20 @@ export interface Design {
   edges: "plain" | "gilt" | "sprayed" | "deckled";
   /** The gilt's or the spray's colour. */
   edgeColor: string;
-  /** A ribbon bookmark in this colour (null: none): it marks the page the book is open at, from the head of the spine down the gutter and out past the foot, its tail swinging a little as the book leans. */
-  ribbon: string | null;
+  /**
+   * A ribbon bookmark in this colour (null: none): it marks the page the book is open at, from the head
+   * of the spine down the gutter and out past the foot, its tail swinging a little as the book leans.
+   * Several (an array of up to three colours, as a lectern Bible or a missal has) each mark a place of
+   * their own (`ribbonPages`): those at one place lie side by side out from the gutter, and one marking
+   * a page further on lies between its leaves, only its tail showing at the foot until it is reached.
+   */
+  ribbon: string | readonly string[] | null;
+  /**
+   * Where each ribbon lies, in `ribbon`'s order: the page it marks, counted as `page` is (the leaves on
+   * the left when it is open there), or null for the page the book is open at (the default for every
+   * ribbon). A ribbon stays at its page while the book is read past it.
+   */
+  ribbonPages: readonly (number | null)[];
   /** Headbands in this colour (null: none): a bead of thread in two colours at the head and foot of the spine. A thread-bound book (`binding: "stab"`) has none: this is its thread's colour. */
   headbands: string | null;
   /** The spine's back: `"round"` (the default, a hardcover's rounded back) or `"flat"`. */
@@ -289,6 +301,7 @@ export const DEFAULT_DESIGN: Design = {
   edges: "plain",
   edgeColor: "#c9a24a",
   ribbon: null,
+  ribbonPages: [],
   headbands: null,
   spine: "round",
   jacket: false,
@@ -338,6 +351,7 @@ export function designFlag(designs: Float32Array, offset: number, flag: "open" |
 /** `Design` in the engine's layout (`books3d_engine::Design::from_slice`), for a book that reads right to left if `rtl`. */
 export function designArray(d: Partial<Design>, rtl = false): Float32Array {
   const full = { ...DEFAULT_DESIGN, ...d };
+  const ribbons = (typeof full.ribbon === "string" ? [full.ribbon] : (full.ribbon ?? [])).slice(0, 3);
   return Float32Array.from([
     full.leaves,
     full.page,
@@ -356,10 +370,17 @@ export function designArray(d: Partial<Design>, rtl = false): Float32Array {
     isZine(full) ? BINDINGS.zine : (BINDINGS[full.binding] ?? 0) + (full.binding === "spiral" && full.covers === "board" ? 1 : 0),
     Math.max(0, EDGES.indexOf(full.edges)),
     ...rgb(full.edgeColor),
-    full.ribbon ? packed(full.ribbon) + 1 : 0,
+    ribbons[0] ? packed(ribbons[0]) + 1 : 0,
     full.headbands ? packed(full.headbands) + 1 : 0,
     full.spine === "flat" ? 0 : 1,
     full.jacket ? 1 : 0,
     full.bound === "top" ? 1 : 0,
+    // More details (`books3d_engine::MORE`): the second and third ribbons, and each ribbon's place.
+    ribbons[1] ? packed(ribbons[1]) + 1 : 0,
+    ribbons[2] ? packed(ribbons[2]) + 1 : 0,
+    ...[0, 1, 2].map((i) => {
+      const p = full.ribbonPages[i];
+      return p == null || !Number.isFinite(p) ? 0 : Math.max(0, Math.round(p)) + 1;
+    }),
   ]);
 }

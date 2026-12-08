@@ -69,6 +69,9 @@ const LAMINATE: Partial<CoverMaterial> = {
 const MATTE_BOARD: Partial<CoverMaterial> = { grain: "board", shininess: 4, reflectiveness: 0.12, grainBump: 0.045, foilSpecular: -0.4, foilDetail: 0.3 };
 const D = DEFAULT_PARAMS;
 
+/** Ribbons spread over nearby openings: the first at the open page, the others a few openings on. */
+export const RIBBON_SPREAD: readonly (number | null)[] = [null, 7, 15];
+
 export const PRESETS: Preset[] = [
   // Whole books.
   {
@@ -207,35 +210,51 @@ export const PRESETS: Preset[] = [
     group: "details",
     name: "Plain",
     description: "Plain paper edges, no ribbon or headbands, a rounded spine.",
-    design: { edges: "plain", ribbon: null, headbands: null, spine: "round", jacket: false },
+    design: { edges: "plain", ribbon: null, ribbonPages: [], headbands: null, spine: "round", jacket: false },
   },
   {
     id: "details-gift",
     group: "details",
     name: "Gift edition",
     description: "Gilt edges, a red silk ribbon and red and gold headbands on a rounded spine.",
-    design: { edges: "gilt", edgeColor: "#c9a24a", ribbon: "#8a1c2b", headbands: "#8a1c2b", spine: "round", jacket: false },
+    design: { edges: "gilt", edgeColor: "#c9a24a", ribbon: "#8a1c2b", ribbonPages: [], headbands: "#8a1c2b", spine: "round", jacket: false },
   },
   {
     id: "details-jacket",
     group: "details",
     name: "Dust jacket",
     description: "A printed paper jacket over the cloth case, its flaps folded inside, with headbands.",
-    design: { edges: "plain", ribbon: null, headbands: "#e8dcc0", spine: "round", jacket: true },
+    design: { edges: "plain", ribbon: null, ribbonPages: [], headbands: "#e8dcc0", spine: "round", jacket: true },
   },
   {
     id: "details-sprayed",
     group: "details",
     name: "Sprayed edges",
     description: "Edges sprayed deep blue, with a ribbon to match, on a flat spine.",
-    design: { edges: "sprayed", edgeColor: "#2f4f7a", ribbon: "#2f4f7a", headbands: null, spine: "flat", jacket: false },
+    design: { edges: "sprayed", edgeColor: "#2f4f7a", ribbon: "#2f4f7a", ribbonPages: [], headbands: null, spine: "flat", jacket: false },
   },
   {
     id: "details-deckled",
     group: "details",
     name: "Deckled",
     description: "Rough-cut, uneven edges, as a hand-made book's, with plain headbands.",
-    design: { edges: "deckled", ribbon: null, headbands: "#e8dcc0", spine: "round", jacket: false },
+    design: { edges: "deckled", ribbon: null, ribbonPages: [], headbands: "#e8dcc0", spine: "round", jacket: false },
+  },
+
+  {
+    id: "details-lectern",
+    group: "details",
+    name: "Three ribbons",
+    description: "Gilt edges and three silk ribbons, red, gold and blue, each left at its own place a few openings apart, with red headbands.",
+    design: {
+      edges: "gilt",
+      edgeColor: "#c9a24a",
+      ribbon: ["#8a1c2b", "#c9a24a", "#1f3a5f"],
+      ribbonPages: RIBBON_SPREAD,
+      headbands: "#8a1c2b",
+      spine: "round",
+      jacket: false,
+    },
   },
 
   {
@@ -243,7 +262,7 @@ export const PRESETS: Preset[] = [
     group: "details",
     name: "Thread-bound",
     description: "Plain edges, no ribbon, and silk thread in place of headbands: a thread-bound book's sewing.",
-    design: { edges: "plain", ribbon: null, headbands: "#ebe5d5", spine: "flat", jacket: false },
+    design: { edges: "plain", ribbon: null, ribbonPages: [], headbands: "#ebe5d5", spine: "flat", jacket: false },
   },
 
   // The page's shape.
@@ -677,5 +696,5 @@ export function matches(p: Preset, params: Params, design: Design, look: Look): 
   }
   if (p.look && !same(look, p.look)) return false;
   if (p.material && !(sameMaterial(look.material, p.material.material) && look.varnish === p.material.varnish)) return false;
-  return (Object.keys(p.design ?? {}) as (keyof Design)[]).every((k) => design[k] === p.design?.[k]);
+  return (Object.keys(p.design ?? {}) as (keyof Design)[]).every((k) => same(design[k], p.design?.[k]));
 }
