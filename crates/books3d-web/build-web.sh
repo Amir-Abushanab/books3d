@@ -19,17 +19,17 @@ set -e
 cd "$(dirname "$0")"
 WASM=../../target/wasm32-unknown-unknown/web/books3d_web.wasm
 OUT=../../packages/core/wasm
-BUDGET_pkg=${BUDGET_pkg:-117300}
-BUDGET_pkg_webgl=${BUDGET_pkg_webgl:-756200}
+BUDGET_pkg=${BUDGET_pkg:-117800}
+BUDGET_pkg_webgl=${BUDGET_pkg_webgl:-756800}
 # Each chunk's budget, the same in both builds (a shared chunk_<n> takes BUDGET_chunk).
 BUDGET_split_shelf=${BUDGET_split_shelf:-5600}
 BUDGET_split_spin=${BUDGET_split_spin:-2600}
-BUDGET_split_read=${BUDGET_split_read:-2900}
+BUDGET_split_read=${BUDGET_split_read:-3300}
 BUDGET_split_binding=${BUDGET_split_binding:-9500}
 BUDGET_split_details=${BUDGET_split_details:-4800}
-BUDGET_split_thumbs=${BUDGET_split_thumbs:-5200}
+BUDGET_split_thumbs=${BUDGET_split_thumbs:-6500}
 BUDGET_split_metal=${BUDGET_split_metal:-3550}
-BUDGET_split_scroll=${BUDGET_split_scroll:-2100}
+BUDGET_split_scroll=${BUDGET_split_scroll:-2200}
 # The rounded blocks, which the `binding` and `thumbs` parts share; any other shared chunk.
 BUDGET_chunk_binding_thumbs=${BUDGET_chunk_binding_thumbs:-3800}
 BUDGET_chunk=${BUDGET_chunk:-1000}

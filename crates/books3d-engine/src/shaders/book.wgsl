@@ -665,10 +665,13 @@ fn fs_page_cut(in: PageOut) -> @location(0) vec4<f32> {
 }
 
 fn page(in: PageOut) -> vec4<f32> {
+    // A scroll's sheet (a negative bleed scale): one sheet, its pages without a gutter or edges
+    // between them, its paper's grain running on from one to the next.
+    let sheet = in.misc.x < 0.0;
     // Everything that takes derivatives first (they need uniform control flow).
     let page_uv = vec2<f32>(in.uv.x, 1.0 - in.uv.y);
     let fw = max(fwidth(page_uv.x) * PAGE_W, fwidth(page_uv.y) * PAGE_H);
-    let bump_uv = page_uv * 0.75;
+    let bump_uv = (page_uv + vec2<f32>(select(0.0, in.page.x, sheet), 0.0)) * 0.75;
     let duvx = dpdx(bump_uv);
     let duvy = dpdy(bump_uv);
     let bs = g.bounce2.w;
@@ -756,7 +759,7 @@ fn page(in: PageOut) -> vec4<f32> {
     }
 
     // 7. Light bounced into the gutter.
-    let spine = mix(page_uv.x, 1.0 - page_uv.x, in.page.z);
+    let spine = select(mix(page_uv.x, 1.0 - page_uv.x, in.page.z), 1.0, sheet);
     let fall = pow(1.0 - smoothstep(0.0, max(0.05, g.bounce2.x), spine), max(0.25, g.bounce2.y));
     let curl = pow(saturate(1.0 - abs(dot(n_geo, v))), 1.5);
     c += g.bounce.rgb * fall * (0.8 + 0.6 * curl) * g.bounce.w * 0.6 * books[bi].look.x;
@@ -777,7 +780,7 @@ fn page(in: PageOut) -> vec4<f32> {
     c += grain * mask * g.bounce2.z * 0.75;
     // 11. A fake edge thickness at the fore-edge, head and foot.
     let eb = 0.006;
-    let fore = smoothstep(1.0 - eb, 1.0, in.uv.x) * max(0.0, dot(v, edge_t));
+    let fore = select(smoothstep(1.0 - eb, 1.0, in.uv.x), 0.0, sheet) * max(0.0, dot(v, edge_t));
     let topm = smoothstep(1.0 - eb, 1.0, in.uv.y) * max(0.0, dot(v, edge_b));
     let bot = smoothstep(eb, 0.0, in.uv.y) * max(0.0, -dot(v, edge_b));
     let e = max(fore, max(topm, bot));
@@ -834,7 +837,7 @@ fn fs_gold(in: PageOut) -> @location(0) vec4<f32> {
         c += blinn_phong(n, v, lights[i], albedo * 0.2, f0, 120.0, 2.0, 0.0) + blinn_phong(n, v, lights[i], vec3<f32>(0.0), f0, 20.0, 1.4, 0.0);
     }
     // The crease at the gutter, as the page has it.
-    let spine = mix(page_uv.x, 1.0 - page_uv.x, in.page.z);
+    let spine = select(mix(page_uv.x, 1.0 - page_uv.x, in.page.z), 1.0, in.misc.x < 0.0);
     let band = 1.0 - smoothstep(0.0, 0.14, spine);
     let core = 1.0 - smoothstep(0.0, 0.045, spine);
     c *= 1.0 - min(0.6, 0.18 * band * band + 0.34 * core * core * core);
@@ -860,7 +863,7 @@ fn fs_through(in: PageOut) -> @location(0) vec4<f32> {
     let back_t = vec2<f32>(1.0 - in.uv.x, in.uv.y);
     let art = page_art(bi, in.page.y, vec2<f32>(1.0 - page_uv.x, page_uv.y), fw, fw * 2.0);
     let print = ink(raw, in.layers.y, back_t, vec2<f32>(-tdx.x, tdx.y) * 5.0, vec2<f32>(-tdy.x, tdy.y) * 5.0) * min(art / max(bk.paper.rgb, vec3<f32>(0.05)), vec3<f32>(1.0));
-    let k = select(0.34 * abs(bk.more.x) * in.misc.x, 0.0, in.page.y < 0.0);
+    let k = select(0.34 * abs(bk.more.x) * max(in.misc.x, 0.0), 0.0, in.page.y < 0.0);
     // Vellum: warm where the light comes through the skin, cockled in slow waves the light catches.
     let wave = sin(page_uv.x * 9.0 + 2.0 * sin(page_uv.y * 7.0)) * sin(page_uv.y * 11.0 + 1.5 * sin(page_uv.x * 5.0));
     let skin = select(vec3<f32>(1.0), vec3<f32>(1.0, 0.975, 0.93) * (0.955 + 0.045 * wave), bk.more.x < 0.0);
@@ -1173,7 +1176,10 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
     let key_seen = shadow_pcf(shadow_coord(in.world, n_geo), g.shadow.z, 5, ign(in.clip.xy));
     var col = g.ambient.rgb * albedo / PI;
     var sun_light = Light(g.sun_dir.xyz, g.sun_color.rgb);
-    if (paper_like) {
+    // Paper, and the small details (ribbons, headbands, a scroll's rolls and rods, a thumb index's
+    // notches and tabs): the dark theme's mint fill is the boards' light, and on a thin cylinder it
+    // reads as a mint rim, so they take it grey, as the paper does.
+    if (paper_like || kind > 5.5) {
         sun_light = paper_sun();
     }
     let lights = array<Light, 3>(Light(g.key_dir.xyz, g.key_color.rgb * key_seen), sun_light, shadowed_spot(in.world, n_geo, in.clip.xy));

@@ -6,7 +6,7 @@
 //! cut leaves' edges), their floors and the tabs, and a section's first page's tab where it lies open.
 
 use crate::extras::{along, DETAIL};
-use crate::mesh::{at, quad, vtx, Vertex};
+use crate::mesh::{at, on_leaf, quad, vtx, Vertex};
 use crate::Design;
 use books3d_sim::{Book, PAGE_HEIGHT, PAGE_WIDTH};
 use glam::{Vec2, Vec3};
@@ -16,6 +16,10 @@ use std::f32::consts::PI;
 pub(crate) const MOST: usize = 26;
 /// The tabs run down the fore-edge between these shares of the page's height from its head.
 const TOP: f32 = 0.06;
+/// A live leaf's tab stands this far off its page: the live leaves are drawn with a depth bias toward
+/// the eye (so the leaf at the reading position wins against the stack), and a tab nearer than that
+/// was hidden by its own page.
+const LIVE_LIFT: f32 = 0.06;
 const SPAN: f32 = 0.88;
 
 /// A tab's letters as strokes on a grid 4 wide and 6 high (y up): each glyph's polylines, its points
@@ -153,6 +157,49 @@ fn in_block(b: &books3d_sim::Block, x: f32, f: f32) -> (Vec2, Vec2) {
     (p.lerp(q, t), d)
 }
 
+/// Leaf `leaf`'s depth in block `side` (0 its top layer, 1 its bottom; the left block lies turned
+/// over: its top is its last leaf).
+fn depth(b: &books3d_sim::Block, side: usize, leaf: usize) -> f32 {
+    (if side == 0 { b.hi - leaf.min(b.hi) } else { leaf.max(b.lo) - b.lo }) as f32 / (b.hi - b.lo) as f32
+}
+
+/// The section whose notch is under `at` on the canvas (`screen` puts a point of the page frame
+/// there), as its first leaf: of the notches cut into the blocks' fore-edges, the nearest whose box
+/// on screen (the half-moon from the block's face down to its floor) holds it, with a few pixels'
+/// grace.
+pub(crate) fn pick(book: &Book, design: &Design, screen: &dyn Fn(Vec3) -> Vec2, at_px: Vec2) -> Option<usize> {
+    let t = Thumbs::of(design, book.leaf_count())?;
+    let mut best: Option<(f32, usize)> = None;
+    for side in 0..3 {
+        let b = book.block(side);
+        if b.hi <= b.lo {
+            continue;
+        }
+        for j in (0..t.len()).filter(|j| t.starts[*j] > b.lo) {
+            let (lo, hi, yj) = (depth(b, side, b.lo), depth(b, side, t.starts[j].min(b.hi)), t.y(j));
+            let (mut min, mut max) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+            for k in 0..8 {
+                let x = if k & 1 == 0 { PAGE_WIDTH - t.r.x } else { PAGE_WIDTH };
+                let y = if k & 2 == 0 { yj - t.r.y } else { yj + t.r.y };
+                let p = screen(at(in_block(b, x, if k & 4 == 0 { lo } else { hi }).0, y));
+                (min, max) = (min.min(p), max.max(p));
+            }
+            let d = (at_px - 0.5 * (min + max)).length();
+            if at_px.cmpge(min - 3.0).all() && at_px.cmple(max + 3.0).all() && best.is_none_or(|(e, _)| d < e) {
+                best = Some((d, t.starts[j]));
+            }
+        }
+    }
+    best.map(|(_, leaf)| leaf)
+}
+
+/// The section a key goes to, as its first leaf: the first tab whose label has character `ch` (as a
+/// label packs it: 1 to 26 for A to Z, 27 to 36 for 0 to 9).
+pub(crate) fn keyed(design: &Design, leaves: usize, ch: u8) -> Option<usize> {
+    let t = Thumbs::of(design, leaves)?;
+    t.labels.iter().position(|l| l.contains(&ch)).map(|j| t.starts[j])
+}
+
 /// Each block's fore-edge round the notches through it, their walls, floors and tabs, and the tabs on
 /// the live leaves that open a section; `corner`: the fore-edge's corners' radius up the page (0
 /// square), its edges in `edges` (the edge material), the rest (details) in `out`.
@@ -161,13 +208,13 @@ pub(crate) fn draw(book: &Book, design: &Design, thumbs: &Thumbs, corner: f32, e
     let leaves = book.leaf_count();
     let r = thumbs.r;
     let paper = [0.95 * design.paper[0], 0.94 * design.paper[1], 0.92 * design.paper[2], 0.0];
+    let bare = [0.97 * design.paper[0], 0.96 * design.paper[1], 0.93 * design.paper[2]];
     for side in 0..3 {
         let b = book.block(side);
         if b.hi <= b.lo {
             continue;
         }
-        // Each leaf's depth in the block (the left block lies turned over: its top is its last leaf).
-        let f = |leaf: usize| if side == 0 { b.hi - leaf.min(b.hi) } else { leaf.max(b.lo) - b.lo } as f32 / (b.hi - b.lo) as f32;
+        let f = |leaf: usize| depth(b, side, leaf);
         let tex = |f: f32| 0.125 + 0.875 * ((b.hi - b.lo) as f32 / leaves as f32) * f;
         let (_, t) = in_block(b, PAGE_WIDTH, 0.5);
         // The notches through this block: each from the block's first leaf down to its section's.
@@ -206,16 +253,38 @@ pub(crate) fn draw(book: &Book, design: &Design, thumbs: &Thumbs, corner: f32, e
         }
         for (j, a, e) in cuts {
             let yj = thumbs.y(j);
-            // The wall: the cut leaves' edges round the half-moon, facing into it.
+            // The wall: the cut leaves' edges round the half-moon, die-cut after the edges were
+            // finished (bare paper), facing into the half-moon and out of the block, its upper
+            // side in shade, shaded softly toward the floor it stands on, its rim catching the light.
             const SEG: usize = 12;
+            let up = if e > a { 1.0 } else { -1.0 };
+            let floor = in_block(b, PAGE_WIDTH, e).0;
             let wall = |k: usize, f: f32| {
                 let (s, c) = (PI * k as f32 / SEG as f32).sin_cos();
                 let (p, t) = in_block(b, PAGE_WIDTH - r.x * s, f);
-                let n = Vec3::new(t.x * s, -c, t.y * s);
-                vtx(at(p, yj + r.y * c), 0.0, n, 0.0, Vec2::new(tex(f), k as f32 / SEG as f32), [0.5, PAGE_WIDTH, h, h])
+                // Lit as the block's face is, its upper side (facing down) in the cut's own shade.
+                let n = (Vec3::new(t.x * s, -c, t.y * s) + Vec3::new(-t.y * up, 0.0, t.x * up)).normalize_or(Vec3::Z);
+                let lit = (0.82 + 0.18 * books3d_sim::smoothstep(0.0, 0.35, (in_block(b, PAGE_WIDTH, f).0 - floor).length())) * (0.9 - 0.12 * c);
+                let lit = if f == a { 1.02 } else { lit };
+                vtx(at(p, yj + r.y * c), DETAIL, n, 0.0, Vec2::ZERO, [lit * bare[0], lit * bare[1], lit * bare[2], 0.0])
+            };
+            // The cut's crisp edge on the page it starts in: a hairline of shade round the half-moon.
+            let (_, t0) = in_block(b, PAGE_WIDTH, a);
+            let top = Vec2::new(-t0.y, t0.x) * up;
+            let ink = [0.55 * bare[0], 0.53 * bare[1], 0.5 * bare[2], 0.0];
+            let rim = |k: usize, w: f32| {
+                let (s, c) = (PI * k as f32 / SEG as f32).sin_cos();
+                let (p, _) = in_block(b, PAGE_WIDTH - (r.x + w) * s, a);
+                vtx(at(p - top * 0.003, yj + (r.y + w * r.y / r.x) * c), DETAIL, Vec3::new(top.x, 0.0, top.y), 0.0, Vec2::ZERO, ink)
             };
             for k in 0..SEG {
-                quad(edges, wall(k, a), wall(k + 1, a), wall(k, e), wall(k + 1, e));
+                quad(out, rim(k, 0.0), rim(k + 1, 0.0), rim(k, 0.035), rim(k + 1, 0.035));
+            }
+            let rows = [a, a + 0.02 * (e - a), a + 0.5 * (e - a), a + 0.85 * (e - a), e];
+            for w in rows.windows(2) {
+                for k in 0..SEG {
+                    quad(out, wall(k, w[0]), wall(k + 1, w[0]), wall(k, w[1]), wall(k + 1, w[1]));
+                }
             }
             // Its floor: the section's first page, where the notch stops inside this block, and its tab.
             if thumbs.starts[j] < b.hi || (side != 0 && thumbs.starts[j] == b.lo) {
@@ -224,33 +293,47 @@ pub(crate) fn draw(book: &Book, design: &Design, thumbs: &Thumbs, corner: f32, e
                 let n = Vec2::new(-t.y, t.x) * up;
                 let lift = |p: Vec2, d: f32| p + n * d;
                 let centre = lift(in_block(b, PAGE_WIDTH, e).0, 0.004);
+                // The page in the notch, in the wall's soft shadow round its rim.
+                let nn = Vec3::new(n.x, 0.0, n.y);
+                let shade = |f: f32| [f * paper[0], f * paper[1], f * paper[2], 0.0];
+                let p = |k: usize, m: f32| {
+                    let (s, c) = (PI * k as f32 / SEG as f32).sin_cos();
+                    vtx(
+                        at(lift(in_block(b, PAGE_WIDTH - m * r.x * s, e).0, 0.004), yj + m * r.y * c),
+                        DETAIL,
+                        nn,
+                        0.0,
+                        Vec2::ZERO,
+                        shade(if m < 1.0 { 1.0 } else { 0.8 }),
+                    )
+                };
+                let mid = vtx(at(centre, yj), DETAIL, nn, 0.0, Vec2::ZERO, paper);
                 for k in 0..SEG {
-                    let p = |k: usize| {
-                        let (s, c) = (PI * k as f32 / SEG as f32).sin_cos();
-                        at(lift(in_block(b, PAGE_WIDTH - r.x * s, e).0, 0.004), yj + r.y * c)
-                    };
-                    let nn = Vec3::new(n.x, 0.0, n.y);
-                    let v = |p: Vec3| vtx(p, DETAIL, nn, 0.0, Vec2::ZERO, paper);
-                    quad(out, v(at(centre, yj)), v(at(centre, yj)), v(p(k)), v(p(k + 1)));
+                    quad(out, mid, mid, p(k, 0.72), p(k + 1, 0.72));
+                    quad(out, p(k, 0.72), p(k + 1, 0.72), p(k, 1.0), p(k + 1, 1.0));
                 }
                 let on = |x: f32, y: f32, d: f32| at(lift(in_block(b, x, e).0, d), y);
                 tab(design, thumbs, j, &on, Vec3::new(n.x, 0.0, n.y), out);
             }
         }
     }
-    // A section's first page lying open (a live leaf at rest): its tab.
+    // A section's first page on a live leaf, lying open or turning: its tab, on the page as the
+    // vertex shader lays it (rolled by the curl, along the chain).
     if !book.leaves_shown() {
         return;
     }
-    for l in book.live().iter().filter(|l| l.visible() && l.curl_uniforms.amount < 0.05) {
+    for l in book.live().iter().filter(|l| l.visible()) {
         let Some(j) = thumbs.starts.iter().position(|s| *s == l.leaf) else { continue };
-        let nodes = &l.nodes[..];
-        let on = |x: f32, y: f32, d: f32| {
-            let (p, t) = along(nodes, x / PAGE_WIDTH);
-            at(p + Vec2::new(-t.y, t.x) * d, y)
-        };
-        let (_, t) = along(nodes, 0.98);
-        tab(design, thumbs, j, &on, Vec3::new(-t.y, 0.0, t.x), out);
+        // The page's front's normal at the tab: across its surface there.
+        let (x, y, e) = (PAGE_WIDTH - 0.4 * r.x, thumbs.y(j), 0.05);
+        let across = on_leaf(l, x + e, y) - on_leaf(l, x - e, y);
+        let up = on_leaf(l, x, y + e) - on_leaf(l, x, y - e);
+        let n = across.cross(up).normalize_or(Vec3::Z);
+        // Off it by more than the leaf's depth bias draws the leaf nearer (the tab would be hidden),
+        // which grows as the leaf stands up (its slope).
+        let lift = LIVE_LIFT * (1.0 + 3.0 * l.render_angle.sin().abs());
+        let on = |x: f32, y: f32, d: f32| on_leaf(l, x, y) + n * (d + lift);
+        tab(design, thumbs, j, &on, n, out);
     }
 }
 
@@ -375,5 +458,24 @@ mod tests {
         assert!(details.iter().any(|v| v.a3[..3] == d.accent[..]));
         // A plain book is cut nowhere.
         assert!(Thumbs::of(&Design::default(), 82).is_none());
+        // A key goes to the first section whose label has its letter; a letter on no tab, nowhere.
+        let three = design(&["AB", "CD", "E"]);
+        assert_eq!(keyed(&three, 82, 4), Some(Thumbs::of(&three, 82).expect("three tabs").starts[1]));
+        assert_eq!(keyed(&d, 82, 26), None);
+        // A section's first leaf turning carries its tab over with it.
+        let mut turning = Book::new(82, 21, 1.0, Params::default());
+        for _ in 0..240 {
+            turning.step(1.0 / 60.0, 16.0);
+        }
+        turning.flip(1);
+        for _ in 0..12 {
+            turning.step(1.0 / 60.0, 16.0);
+        }
+        let leaf = turning.live().iter().find(|l| l.leaf == 21).expect("the turning leaf");
+        assert!(leaf.render_angle > 0.1 && leaf.render_angle < PI - 0.1, "{}", leaf.render_angle);
+        let (mut edges, mut details) = (Vec::new(), Vec::new());
+        draw(&turning, &d, &t, 0.0, &mut edges, &mut details);
+        let tip = on_leaf(leaf, PAGE_WIDTH, t.y(1));
+        assert!(details.iter().any(|v| v.a3[..3] == cover && (Vec3::from_slice(&v.a0[..3]) - tip).length() < 1.0));
     }
 }

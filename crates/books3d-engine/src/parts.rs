@@ -277,6 +277,8 @@ fn thumbs_part() -> Result<ThumbKit, ChunkUnavailable> {
         draw: crate::thumbs::draw,
         extras: crate::thumbs::extras,
         blocks: (crate::extras::rounded_faces, crate::extras::rounded_edges),
+        pick: crate::thumbs::pick,
+        keyed: crate::thumbs::keyed,
     })
 }
 
@@ -290,11 +292,13 @@ fn metal_part() -> Result<Extras, ChunkUnavailable> {
 pub(crate) struct ScrollKit {
     blocks: (Faces, Edges),
     pub(crate) extras: Extras,
+    /// A point on the open sheet's left or right page (`crate::scroll::page_point`).
+    pub(crate) point: fn(&books3d_sim::Book, bool, f32, f32) -> Option<glam::Vec3>,
 }
 
 #[wasm_split_helpers::wasm_split(scroll, fallible)]
 fn scroll_part() -> Result<ScrollKit, ChunkUnavailable> {
-    Ok(ScrollKit { blocks: (crate::scroll::faces, crate::scroll::edges), extras: crate::scroll::rollers })
+    Ok(ScrollKit { blocks: (crate::scroll::faces, crate::scroll::edges), extras: crate::scroll::rollers, point: crate::scroll::page_point })
 }
 
 #[wasm_split_helpers::wasm_split(read, fallible)]
@@ -396,7 +400,13 @@ pub(crate) struct ThumbKit {
     pub(crate) draw: Draw,
     pub(crate) extras: Extras,
     blocks: (Faces, Edges),
+    /// The section under a point on the canvas, and the one a key goes to (`thumbs::pick`, `keyed`).
+    pub(crate) pick: Pick,
+    pub(crate) keyed: fn(&crate::Design, usize, u8) -> Option<usize>,
 }
+
+/// `thumbs::pick`: the section under a point on the canvas (`screen` puts the page frame's points there).
+pub(crate) type Pick = fn(&books3d_sim::Book, &crate::Design, &dyn Fn(glam::Vec3) -> glam::Vec2, glam::Vec2) -> Option<usize>;
 
 /// `thumbs::draw`: a block's fore-edge round a thumb index's notches, and the rest of it.
 pub(crate) type Draw = fn(&books3d_sim::Book, &crate::Design, &crate::thumbs::Thumbs, f32, &mut Vec<crate::mesh::Vertex>, &mut Vec<crate::mesh::Vertex>);

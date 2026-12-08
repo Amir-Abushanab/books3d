@@ -147,6 +147,9 @@ const TOP_MARGIN: f32 = 0.82;
 /// Measures the open spread on screen without read mode's zoom: the zoom that fits a page to the
 /// width, the spread's centre, and how far a page's middle sits from it at that zoom.
 fn measure(s: &mut Stage) {
+    if s.slots[s.active].design.binding == crate::SCROLL {
+        return measure_scroll(s);
+    }
     // A top-bound page is measured where its paper is, at the block's height: fitted to the screen's
     // height with a margin, the paper's nearness to the eye would take its gutter past the edge.
     let top = s.slots[s.active].design.details[8] > 0.5;
@@ -173,6 +176,34 @@ fn measure(s: &mut Stage) {
     match &mut s.read {
         Some(view) => view.set_page(page),
         None => s.read = Some(ReadView::new(page, 1.0 / s.read_fit)),
+    }
+}
+
+/// A scroll's section in read mode: the sheet between the rollers and the rollers' edges, fitted to
+/// the screen (its width or its height, with a margin) and centred, as a scroll is held open to read;
+/// no page is singled out (it has no gutter to put at the screen's edge), so the view doesn't pan from
+/// one to the other.
+fn measure_scroll(s: &mut Stage) {
+    let keep = s.view_proj;
+    let proj = glam::camera::rh::proj::directx::perspective(crate::FOV_Y, s.aspect, 1.0, 1000.0);
+    s.view_proj = proj * glam::camera::rh::view::look_at_mat4(crate::EYE, crate::PIVOT, glam::Vec3::Y);
+    let rot = Vec2::from_angle(-s.book().frame_yaw());
+    let (x, h) = (PAGE_WIDTH + 1.2, 0.5 * PAGE_HEIGHT);
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let p = rot.rotate(Vec2::new(sx * x, 0.0));
+        let q = s.screen(glam::Vec3::new(p.x, sy * h, p.y));
+        (lo, hi) = (lo.min(q), hi.max(q));
+    }
+    s.view_proj = keep;
+    let size = (hi - lo).max(Vec2::ONE);
+    s.read_fit = (0.96 * s.css.x / size.x).min(0.9 * s.css.y / size.y).clamp(0.5, READ_FIT_MAX);
+    let mid = 0.5 * (lo + hi);
+    s.read_centre = mid.x / s.css.x * 2.0 - 1.0;
+    s.read_cross = 1.0 - 2.0 * mid.y / s.css.y;
+    match &mut s.read {
+        Some(view) => view.set_page(0.0),
+        None => s.read = Some(ReadView::new(0.0, 1.0 / s.read_fit)),
     }
 }
 

@@ -279,6 +279,10 @@ just above it:
 | A yapp's head and foot meet its fore-edge | `binding` | 9,137 / 9,054 | 9,416 / 9,332 |
 | Clasps open where they can be seen | `metal` | 3,332 / 3,343 | 3,482 / 3,500 |
 | | main module | 117,194 / 756,055 | 117,200 / 756,164 |
+| Thumb index: clean notches, tabs turning, tabs clicked and keyed; scrolls: one sheet, text on it, read mode's frame | main module | 117,200 / 756,164 | 117,700 / 756,736 |
+| | `thumbs` | 5,163 / 5,158 | 6,467 / 6,467 |
+| | `scroll` | 2,064 / 2,067 | 2,150 / 2,150 |
+| | `read` | 2,881 / 2,884 | 3,224 / 3,228 |
 
 ## Very large books
 

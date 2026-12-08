@@ -159,6 +159,12 @@ impl BookView {
         self.stage.go_to(page as usize)
     }
 
+    /// Goes to the thumb-index section whose tab's label has character `ch` (1 to 26 for A to Z, 27 to
+    /// 36 for 0 to 9), opening the book at it if it is shut. Returns whether there is one.
+    pub fn go_to_tab(&mut self, ch: u32) -> bool {
+        self.stage.go_to_tab(ch.min(63) as u8)
+    }
+
     /// The shelf's book in hand, and how many it holds.
     pub fn selected(&self) -> u32 {
         self.stage.selected() as u32

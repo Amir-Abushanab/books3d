@@ -340,7 +340,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     leaves: (i) => (i === selected ? view.leaves() : Math.round(o.designs[i * fields] ?? 0)),
   };
   const state = (): ReadState => ({ selected, open: isOpen, split: page });
-  const mirror = new Mirror(canvas, o.shelf, openable);
+  const mirror = new Mirror(canvas, o.shelf, openable, designParts(o.designs, selected * fields).includes("thumbs"));
   const announcer = new Announcer(state());
   let speaker: ReturnType<typeof setTimeout> | undefined;
   // The label and the page text follow the book once it settles, with the announcement, so a chunk
@@ -514,7 +514,11 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       const forward = (e.key === "ArrowLeft") === (contents[selected]?.dir === "rtl" && !contents[selected]?.top);
       used = view.flip(forward ? 1 : -1);
     } else if (e.key === "PageDown" || e.key === "PageUp") used = view.flip(e.key === "PageDown" ? 1 : -1);
-    else used = false;
+    // A letter or digit: the thumb index's section whose tab carries it (as labels pack them).
+    else if ((isOpen || !o.shelf) && openable && !e.altKey && !e.ctrlKey && !e.metaKey && /^[a-z0-9]$/i.test(e.key)) {
+      const c = e.key.toUpperCase().charCodeAt(0);
+      used = view.go_to_tab(c >= 65 ? c - 64 : c - 48 + 27);
+    } else used = false;
     if (used) {
       e.preventDefault();
       sync();

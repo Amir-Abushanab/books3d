@@ -31,6 +31,19 @@ pub(crate) fn place(book: &Book) -> f32 {
     first as f32 + live.iter().map(|l| (l.render_angle / PI).clamp(0.0, 1.0)).sum::<f32>()
 }
 
+/// A point on the sheet's left or right page, `x` across its image from its left and `y` up the page
+/// frame, where it lies between the rollers at rest (none while it rolls: the text over the pages
+/// waits for it).
+pub(crate) fn page_point(book: &Book, left: bool, x: f32, y: f32) -> Option<Vec3> {
+    let s = place(book);
+    if (s - s.round()).abs() > 1e-3 {
+        return None;
+    }
+    let w = PAGE_WIDTH * books3d_sim::smoothstep01(book.cover_progress());
+    let x = if left { x - 1.0 } else { x } * w;
+    Some(at(Vec2::from_angle(-book.frame_yaw()).rotate(Vec2::new(x, 0.0)), y))
+}
+
 /// A scroll's blocks' faces: its sheet in their place (no turning chunk's: returns 0), as
 /// `mesh::block_faces` draws a book's.
 pub(crate) fn faces(book: &Book, _: &Design, layer_of: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> u32 {
@@ -65,11 +78,12 @@ pub(crate) fn sheet(book: &Book, layer_of: &dyn Fn(f32) -> f32, out: &mut Vec<Ve
             let page = [id, -1.0, 0.0, pack_layers(layer_of(id), -1.0)];
             let v = |p: f32, up: bool| {
                 let x = (p - x0 - 1.0) * w;
+                // (A bleed scale of −1: one sheet, no gutter or edge between its pages.)
                 let mut v = vtx(
                     at(rot.rotate(Vec2::new(x, 0.0)), if up { 0.5 * PAGE_HEIGHT } else { -0.5 * PAGE_HEIGHT }),
                     0.0,
                     normal,
-                    0.0,
+                    -1.0,
                     Vec2::new(p - c as f32, if up { 1.0 } else { 0.0 }),
                     page,
                 );
@@ -177,6 +191,9 @@ mod tests {
         let xs: Vec<f32> = out.iter().map(|v| rot.rotate(Vec2::new(v.a0[0], v.a0[2])).x).collect();
         let (lo, hi) = (xs.iter().copied().fold(f32::MAX, f32::min), xs.iter().copied().fold(f32::MIN, f32::max));
         assert!((lo + PAGE_WIDTH).abs() < 1e-3 && (hi - PAGE_WIDTH).abs() < 1e-3, "{lo} {hi}");
+        // The text over the pages lies on the sheet: the left page's left edge at the left roller.
+        let p = page_point(&book, true, 0.0, 0.0).expect("at rest");
+        assert!((rot.rotate(Vec2::new(p.x, p.z)).x + PAGE_WIDTH).abs() < 1e-3 && p.y.abs() < 1e-6);
         // Half way through a turn the sheet has rolled a page on: three pages show, the outer two in part.
         let mut turning = scroll(10, true);
         turning.set_instant(false);
@@ -189,6 +206,7 @@ mod tests {
         }
         let s = place(&turning);
         assert!(s > 10.2 && s < 10.8, "{s}");
+        assert!(page_point(&turning, false, 0.5, 0.0).is_none());
         let mut out = Vec::new();
         sheet(&turning, &|_| -1.0, &mut out);
         assert_eq!(out.iter().map(|v| v.a3[0] as i32).collect::<std::collections::BTreeSet<_>>().len(), 3);

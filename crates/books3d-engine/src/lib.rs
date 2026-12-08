@@ -416,8 +416,24 @@ const ROW_WALL_BACK: f32 = 15.75;
 /// along it, or a click on a book: the face-out one opens, another is picked).
 #[derive(Clone, Copy, Debug)]
 enum Press {
-    Book { at: Vec2, t: f64, max_move: f32 },
-    Row { at: Vec2, t: f64, max_move: f32, over: Option<usize> },
+    Book {
+        at: Vec2,
+        t: f64,
+        max_move: f32,
+    },
+    /// On a thumb index's tab (its notch): a click goes to the section starting at `leaf`; a drag
+    /// becomes the press it would have been.
+    Tab {
+        at: Vec2,
+        t: f64,
+        leaf: usize,
+    },
+    Row {
+        at: Vec2,
+        t: f64,
+        max_move: f32,
+        over: Option<usize>,
+    },
 }
 
 /// One book on the stage.
@@ -1120,54 +1136,27 @@ impl Stage {
     /// them, across the image and across the canvas.
     pub fn page_points(&self, left: bool, pts: &[f32]) -> Vec<f32> {
         let b = self.book();
-        let Some(l) = b.split().checked_sub(usize::from(left)).and_then(|n| b.live().iter().find(|l| l.leaf == n && l.visible())) else {
-            return Vec::new();
-        };
         if !b.leaves_shown() {
             return Vec::new();
         }
-        let face = if left { -1.0 } else { 1.0 };
-        let (w, h) = (PAGE_WIDTH, PAGE_HEIGHT);
-        let seg = w / (NODES - 1) as f32;
-        let n = &l.nodes;
-        let tangent = |i: usize| (n[(i + 1).min(NODES - 1)] - n[i.saturating_sub(1)]).normalize_or(Vec2::X);
-        let c = l.curl_uniforms;
-        let dir = Vec2::new(c.angle.cos(), c.angle.sin());
         let mut out = Vec::with_capacity(pts.len());
+        // A scroll's pages lie on its sheet, flat between the rollers.
+        let sheet = parts::scroll().filter(|_| self.design().binding == SCROLL);
+        let l = b.split().checked_sub(usize::from(left)).and_then(|n| b.live().iter().find(|l| l.leaf == n && l.visible()));
+        if sheet.is_none() && l.is_none() {
+            return Vec::new();
+        }
+        let face = if left { -1.0 } else { 1.0 };
         for p in pts.as_chunks::<2>().0 {
-            let u = if left { 1.0 - p[0] } else { p[0] };
-            let (x, y) = (u * w, (0.5 - p[1]) * h);
-            // The curl: the page rolled about the pivot line, beyond it (as `deform` in book.wgsl).
-            let xi = (Vec2::new(x, y) - Vec2::new(c.pivot_u * w, (c.pivot_v - 0.5) * h)).dot(dir);
-            let (mut along, mut lift) = (0.0, 0.0);
-            if c.amount > 1e-5 && xi > 0.0 {
-                let span = c.span.max(1e-3);
-                let step = span / 64.0;
-                let mut roll = Vec2::ZERO;
-                let mut i = 0.0;
-                while i < xi / step && i < 128.0 {
-                    let sc = ((i + 0.5) * step / span).clamp(0.0, 1.0);
-                    let a = (c.amount * sc.powf(c.power)).min(PI);
-                    roll += Vec2::new(a.cos(), a.sin()) * step * (1.0 + c.stretch * sc) * (xi / step - i).clamp(0.0, 1.0);
-                    i += 1.0;
-                }
-                along = roll.x - xi;
-                lift = roll.y.max(0.0);
-            }
-            // The chain under the rolled point: a cubic Hermite through the nodes.
-            let x_land = x + along * dir.x;
-            let uc = (x_land / w).clamp(0.0, 1.0);
-            let k = uc * (NODES - 1) as f32;
-            let i0 = (k as usize).min(NODES - 2);
-            let t = k - i0 as f32;
-            let (m0, m1) = (tangent(i0) * seg, tangent(i0 + 1) * seg);
-            let (t2, t3) = (t * t, t * t * t);
-            let pos = (2.0 * t3 - 3.0 * t2 + 1.0) * n[i0] + (t3 - 2.0 * t2 + t) * m0 + (-2.0 * t3 + 3.0 * t2) * n[i0 + 1] + (t3 - t2) * m1;
-            let d = (6.0 * t2 - 6.0 * t) * n[i0] + (3.0 * t2 - 4.0 * t + 1.0) * m0 + (-6.0 * t2 + 6.0 * t) * n[i0 + 1] + (3.0 * t2 - 2.0 * t) * m1;
-            let tl = d.normalize_or(Vec2::X);
-            let tl = Vec3::new(tl.x, 0.0, tl.y);
-            let nout = tl.cross(Vec3::Y).normalize() * c.lift_sign;
-            let q = Vec3::new(pos.x, y + along * dir.y, pos.y) + tl * (x_land - uc * w) + lift * nout + Vec3::Z * (books3d_sim::FACE_OFFSET * face);
+            let y = (0.5 - p[1]) * PAGE_HEIGHT;
+            let q = match (sheet, l) {
+                (Some(k), _) => match (k.point)(b, left, p[0], y) {
+                    Some(q) => q,
+                    None => return Vec::new(),
+                },
+                (None, Some(l)) => mesh::on_leaf(l, if left { 1.0 - p[0] } else { p[0] } * PAGE_WIDTH, y) + Vec3::Z * (books3d_sim::FACE_OFFSET * face),
+                (None, None) => return Vec::new(),
+            };
             let s = self.screen(q);
             // A top-bound book is drawn turned a quarter clockwise about the view's middle.
             let s = if self.slots[self.active].turned {
@@ -1272,6 +1261,25 @@ impl Stage {
         Vec2::new(at.x / self.css.x * 2.0 - 1.0, 1.0 - at.y / self.css.y * 2.0)
     }
 
+    /// The thumb-index section whose tab (its notch) is under `at`, as its first leaf.
+    fn tab_at(&self, at: Vec2) -> Option<usize> {
+        let k = parts::thumbs()?;
+        (k.pick)(self.book(), self.design(), &|p| self.screen(p), at)
+    }
+
+    /// Goes to the thumb-index section whose tab's label has character `ch` (1 to 26 for A to Z, 27 to
+    /// 36 for 0 to 9), opening the book at it if it is shut. Returns whether there is one.
+    pub fn go_to_tab(&mut self, ch: u8) -> bool {
+        let Some(leaf) = parts::thumbs().and_then(|k| (k.keyed)(self.design(), self.book().leaf_count(), ch)) else {
+            return false;
+        };
+        self.go_to(leaf);
+        if !self.is_open() {
+            self.set_open(true);
+        }
+        true
+    }
+
     /// Whether the open book takes the pointer (the pages are out).
     fn reading(&self) -> bool {
         self.book().is_open() && self.book().leaves_shown()
@@ -1311,6 +1319,13 @@ impl Stage {
             }
         }
         self.pointer = Some(raw);
+        // A thumb index's tab, open or shut on its own.
+        if self.reading() || (self.row.is_none() && !self.is_open() && self.book().cover_progress() <= 0.0) {
+            if let Some(leaf) = self.tab_at(at) {
+                self.press = Some(Press::Tab { at, t, leaf });
+                return true;
+            }
+        }
         if !self.is_open() {
             if self.row.is_some() {
                 if !self.can_browse() {
@@ -1358,6 +1373,24 @@ impl Stage {
             }
         }
         self.pointer = Some(raw);
+        // Dragged off a tab: the press it would have been, from where it started.
+        if let Some(Press::Tab { at: a, t: t0, .. }) = self.press {
+            if (at - a).length() < books3d_sim::DRAG_SLOP {
+                return;
+            }
+            self.press = None;
+            if self.is_open() {
+                let hit = self.hit(a, false);
+                self.book_mut().pointer_down(a.x, a.y, hit, t0 * 1000.0);
+            } else {
+                self.press = Some(Press::Book { at: a, t: t0, max_move: (at - a).length() });
+                let touch = self.touch_press;
+                if let Some(h) = self.hand() {
+                    h.press(a.x, a.y, t0 * 1000.0, touch);
+                }
+                self.book_mut().set_peek(false);
+            }
+        }
         match &mut self.press {
             Some(Press::Book { at: a, max_move, .. }) => {
                 *max_move = max_move.max((at - *a).length());
@@ -1374,7 +1407,7 @@ impl Stage {
                 self.sync_selection();
                 return;
             }
-            None => {}
+            Some(Press::Tab { .. }) | None => {}
         }
         if self.row.is_some() && !self.is_open() {
             // Over the shelf: the spine under the pointer comes forward; the books tilt after the mouse.
@@ -1421,6 +1454,16 @@ impl Stage {
             }
         }
         match self.press.take() {
+            Some(Press::Tab { leaf, .. }) => {
+                if !cancel {
+                    self.go_to(leaf);
+                    if !self.is_open() {
+                        self.clicked = true;
+                        self.set_open(true);
+                    }
+                }
+                return;
+            }
             Some(Press::Book { t: t0, max_move, .. }) => {
                 let spinning = self.spin.as_ref().is_some_and(|h| h.spinning());
                 let click = !cancel && !spinning && max_move < books3d_sim::DRAG_SLOP && t - t0 < 0.5;
