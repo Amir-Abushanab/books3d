@@ -23,6 +23,7 @@ export interface PageFont {
   style?: string;
 }
 
+/** What a book says: its title and author, its pages (or a text to paginate), their style and fonts, and its cover art. */
 export interface BookContent {
   /** Stamped on the front board and the spine (unless `coverArt` has art of its own), and the book's name for screen readers. */
   title?: string;

@@ -7,6 +7,7 @@ import { lookOf, mount, type Backend } from "./mount.ts";
 /** A book on the shelf: its look, and its content (`title`, `author`, `pages`). */
 export type ShelfBook = Partial<Design> & BookContent;
 
+/** What `createShelf` puts on the shelf, and how it starts. */
 export interface ShelfOptions {
   /** The books on the shelf, left to right. */
   books: ShelfBook[];
@@ -31,6 +32,7 @@ export interface ShelfOptions {
   onPage?: (page: number) => void;
 }
 
+/** A shelf of books on a canvas (`createShelf`): the one in hand, and how to step, pick, open and change them. */
 export interface Shelf {
   readonly canvas: HTMLCanvasElement;
   readonly backend: Backend;

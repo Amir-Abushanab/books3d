@@ -8,6 +8,7 @@
 
 import { DEFAULT_PAGE_WIDTH, defaultLang, isRecto, pageBox, pageCss } from "./page.ts";
 
+/** A page of a text with commentary (`commentaryPage`): the main text and the commentary on either side. */
 export interface CommentaryText {
   /** The main text: HTML, set larger in the middle. */
   main: string;
@@ -17,6 +18,7 @@ export interface CommentaryText {
   outer?: string;
 }
 
+/** How `commentaryPage` lays a page out. */
 export interface CommentaryOptions {
   /** The page it is for (from 1): which side its gutter is on. */
   page?: number;

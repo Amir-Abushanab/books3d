@@ -97,6 +97,7 @@ export const PARAM_KEYS = [
   "maxReading",
 ] as const satisfies readonly (keyof Params)[];
 
+/** The feel every book starts with: the engine's tuning values (`Params`). */
 export const DEFAULT_PARAMS: Params = {
   stiffness: 0.621,
   damping: 0.32839134,
@@ -328,6 +329,7 @@ export interface Design {
   bound: "side" | "top";
 }
 
+/** The look every book starts with: a 120-leaf hardcover, open at its first spread (`Design`). */
 export const DEFAULT_DESIGN: Design = {
   leaves: 120,
   page: 1,

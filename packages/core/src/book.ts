@@ -57,6 +57,7 @@ export interface BookOptions extends BookContent {
   onClick?: () => void;
 }
 
+/** A book on a canvas (`createBook`): what it shows, and how to turn, open, change and snapshot it. */
 export interface Book {
   readonly canvas: HTMLCanvasElement;
   readonly backend: Backend;

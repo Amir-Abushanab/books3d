@@ -9,6 +9,7 @@
 import { DEFAULT_PAGE_WIDTH, defaultLang, isRecto, pageBox, pageCss } from "./page.ts";
 import { imageSize } from "./raster.ts";
 
+/** How `paginate` and `paginateAsync` split a text into pages. */
 export interface PaginateOptions {
   /** The width pages are laid out at, in CSS pixels (the book's `pageSize`; default 528). */
   pageSize?: number;

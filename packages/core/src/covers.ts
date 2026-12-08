@@ -159,6 +159,7 @@ export type CoverImage =
 /** What is being drawn: the art (colour), or where the foil, the gloss and the emboss go. */
 export type CoverPass = "art" | "foil" | "gloss" | "emboss";
 
+/** A rectangle in the cover atlas, in its pixels. */
 export interface CoverRect {
   x: number;
   y: number;
@@ -341,6 +342,10 @@ function sizeOf(s: CanvasImageSource): [number, number] {
   return [s.width, s.height];
 }
 
+/**
+ * The cover atlas for a board `height` pixels tall, a spine `spineAspect` (across over tall) and a
+ * look: where the swatch, the back, the spine, the front and (with a jacket) its flaps are drawn.
+ */
 export function coverLayout(height: number, spineAspect: number, look: CoverLook): CoverLayout {
   // A top-bound book's boards are drawn as the reader holds them: the engine's board turned a quarter.
   const board = look.top ? 1 / boardAspect(1 / (look.aspect ?? DEFAULT_ASPECT)) : boardAspect(look.aspect);
