@@ -136,8 +136,11 @@ function layout(html: string, options: PaginateOptions, sizes: Sizes): string[] 
   const finish = () => {
     // A heading at the foot goes over with what follows it.
     const carry: Element[] = [];
-    while (body.childElementCount > 1 && body.lastElementChild && HEADING.test(body.lastElementChild.tagName)) carry.unshift(body.lastElementChild);
-    for (const n of carry) n.remove();
+    // (Each comes off as it is taken: left on, the same heading would be taken again for ever.)
+    for (let last = body.lastElementChild; body.childElementCount > 1 && last && HEADING.test(last.tagName); last = body.lastElementChild) {
+      carry.unshift(last);
+      last.remove();
+    }
     unmark(body);
     pages.push(body.innerHTML);
     body.replaceChildren();
@@ -151,8 +154,8 @@ function layout(html: string, options: PaginateOptions, sizes: Sizes): string[] 
       const brk = getComputedStyle(node).breakBefore;
       if (body.childElementCount > 1 && /^(page|left|right|recto|verso)$/.test(brk)) {
         node.remove();
-        finish();
         queue.unshift(node);
+        finish();
         continue;
       }
       if (body.childElementCount === 1) {
@@ -173,9 +176,10 @@ function layout(html: string, options: PaginateOptions, sizes: Sizes): string[] 
         if (tail) queue.unshift(tail);
         finish();
       } else if (body.childElementCount > 0) {
-        // Nothing of it fits under what is here: it starts the next page.
-        finish();
+        // Nothing of it fits under what is here: it starts the next page (after a heading carried
+        // over with it).
         queue.unshift(node);
+        finish();
       } else {
         // Too big for a page on its own (an image, an unbreakable word): it goes alone, clipped.
         body.append(node);

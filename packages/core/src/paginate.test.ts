@@ -85,6 +85,14 @@ describe("paginate", () => {
     expect(pages[1]).toMatch(/^<h2>/);
   });
 
+  it("carries a heading that fits at the foot over with its paragraph, when none of the paragraph does", () => {
+    // Text to four lines from the foot, a heading of three, and a paragraph whose first line doesn't fit.
+    const html = `<p>${"abcd ".repeat(((LINES - 4) * CHARS) / 5).trim()}</p><h2>Chapter</h2><p>${words(30, 100)}</p>`;
+    const pages = paginate(html);
+    expect(pages[0]).not.toContain("<h2>");
+    expect(pages[1]).toMatch(/^<h2>Chapter<\/h2><p>/);
+  });
+
   it("starts a block on a new page, or a right-hand one, when its style says so", () => {
     const html = `<p>one</p><h2 style="break-before: right">I</h2><p>two</p><h2 style="break-before: page">II</h2><p>three</p>`;
     const pages = paginate(html);

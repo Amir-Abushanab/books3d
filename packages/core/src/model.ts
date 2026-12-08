@@ -174,7 +174,7 @@ export const PARAM_RANGES: { [K in keyof Params]: [number, number, number?] } = 
 
 /** What the book looks like. Colours are CSS hex (sRGB). */
 export interface Design {
-  /** Leaves in the book; the first and last are endpapers. */
+  /** Leaves in the book; the first and last are endpapers. At most 1600 (3,196 pages between them; a zine 32). */
   leaves: number;
   /** The page it opens at: leaves on the left. */
   page: number;

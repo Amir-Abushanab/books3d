@@ -204,6 +204,33 @@ code by crate puts it near 10 to 15 KB gzipped, but it is woven through the engi
 steps the leaves inline), so taking it out into a chunk is a refactor of the frame, not a split point;
 not done.
 
+## Very large books
+
+A book may have up to 1600 leaves (3,196 pages; the engine took 600 before), as a lectern Bible or an
+unabridged dictionary has. Measured in Chromium on an Apple Silicon Mac at 1280 × 800 and DPR 2 with a
+120 Hz screen, a 3,000-page book (each page two paragraphs of text, `thickness` 6), opened 40 leaves in,
+then turned a page and sent with `goTo` to its middle, near its end and back:
+
+| | WebGPU | WebGL 2 |
+| --- | --- | --- |
+| `createBook` (3,000 pages of HTML) | 49 to 53 ms | 379 ms |
+| JS heap after the jumps | +1.1 MB | +2.2 MB |
+| Frame while a page turns: median (p95, worst) | 8.3 ms (9.3, 9.4 to 17.7) | 15.6 ms (23.1, 25.8) |
+| Frame while 700 leaves go over (`goTo`) | 8.3 ms (9.2 to 9.3, 16.7 to 49.9) | 8.4 ms (17.7 to 20.3, 27.7 to 47.9) |
+
+Nothing in the engine grows with the leaves: a frame draws six live leaves and the blocks either side
+(their meshes are the same size at any count), a jump turns them as one chunk (at most 1.1 s), the page
+store holds the 12 pages in view whatever the book's length, and the book keeps one layer number a
+content page. The worst frames are a jump's first, where its pages are drawn into the store. The JS
+side holds the pages' HTML as given and draws only those wanted.
+
+`paginate()` is linear: 15,000 paragraphs (about 1.6 million characters) make 3,060 pages in 2.4 s
+(`paginateAsync` the same, after its fonts), 0.8 ms a page, on the main thread; a page that wants to
+stay responsive meanwhile should paginate a long book in parts (by chapter) or once, ahead of time.
+Measuring it found a hang: a heading that fit at a page's foot with nothing of its paragraph after it
+was taken to carry over again and again (it wasn't taken off the page as it was taken), until the tab
+ran out of memory; it is carried over once now, ahead of its paragraph (which had come before it).
+
 ## Options not taken
 
 Each would change what is drawn, or is a trade not yet worth making; savings are per canvas as above.

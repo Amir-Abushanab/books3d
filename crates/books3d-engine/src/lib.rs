@@ -112,7 +112,7 @@ impl Design {
         let at = |i: usize, or: f32| v.get(i).copied().filter(|x| x.is_finite()).unwrap_or(or);
         let rgb = |i: usize, or: [f32; 3]| [at(i, or[0]).clamp(0.0, 1.0), at(i + 1, or[1]).clamp(0.0, 1.0), at(i + 2, or[2]).clamp(0.0, 1.0)];
         let zine = at(20, 0.0) > 0.5;
-        let most = if zine { books3d_sim::ZINE_MAX } else { 600 } as f32;
+        let most = if zine { books3d_sim::ZINE_MAX } else { 1600 } as f32;
         let leaves = books3d_sim::within(at(0, d.leaves as f32).round(), 4.0, most) as usize;
         Self {
             leaves,

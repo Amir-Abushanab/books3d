@@ -1066,14 +1066,14 @@ if (!asShelf) {
     { label: "Unfold", title: "Bring the left-hand side back", onClick: () => target.fold(false) },
   ]);
   refreshers.push(() => (foldRow.hidden = design.binding !== "spiral"));
-  const leaves = bookFolder.addBinding(design, "leaves", { min: 4, max: 400, step: 1 });
+  const leaves = bookFolder.addBinding(design, "leaves", { min: 4, max: 1600, step: 1 });
   explain(leaves, "leaves", `${DESIGN.leaves} With the demo text, the pages set it.`, "leaves");
   onChange(leaves, () => {
     redesign();
     edited();
   });
   refreshers.push(() => (leaves.hidden = content.demo));
-  const thickness = bookFolder.addBinding(design, "thickness", { min: 0.3, max: 6 });
+  const thickness = bookFolder.addBinding(design, "thickness", { min: 0.3, max: 8 });
   explain(thickness, "thickness", DESIGN.thickness ?? "", "thickness");
   onChange(thickness, () => {
     redesign();
