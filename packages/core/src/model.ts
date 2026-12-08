@@ -202,6 +202,13 @@ export interface Design {
    *   are soft paper covers showing the cover's art, turning as a leaf a little stiffer than its
    *   pages; each leaf is a sheet folded at the fore-edge, so the fore-edge shows rounded folds and
    *   the spine edge the cut edges, stitched. Give it thin, floppy pages (`flop`, `curlRad`);
+   * - `"accordion"`: accordion-folded (a screenfold or concertina), as Mesoamerican codices and
+   *   East Asian folded books are: one long strip folded back and forth between two boards, with no
+   *   spine. Each leaf is two panels of the strip folded at the fore-edge and joined to the next leaf
+   *   by a fold at the spine edge, so a turn unfolds the strip there and the leaf goes over flat about
+   *   that fold (no gutter curve), curling only under the hand; both edges of the stack show the
+   *   strip's zigzag of folds; its first and last leaves are boards (card 0.16 thick over
+   *   them, the cover's art outside, blank paper inside, as the strip's end panels pasted down);
    * - `"zine"`: a stapled booklet (as `zine: true`).
    */
   binding: Binding;
@@ -301,10 +308,10 @@ export function rgb(hex: string): [number, number, number] {
 }
 
 /** A design's binding (`Design.binding`). */
-export type Binding = "case" | "paperback" | "zine" | "spiral" | "board" | "stab";
+export type Binding = "case" | "paperback" | "zine" | "spiral" | "board" | "stab" | "accordion";
 
 /** The engine's code for a binding (`books3d_engine::Design::binding`). */
-const BINDINGS: Record<Binding, number> = { case: 0, paperback: 1, zine: 2, spiral: 3, board: 5, stab: 6 };
+const BINDINGS: Record<Binding, number> = { case: 0, paperback: 1, zine: 2, spiral: 3, board: 5, stab: 6, accordion: 7 };
 
 /** The page edges' finishes, in the engine's order. */
 const EDGES = ["plain", "gilt", "sprayed", "deckled"] as const;
@@ -322,7 +329,7 @@ export const isZine = (d: Partial<Design>): boolean => d.zine === true || d.bind
 export function designFlag(designs: Float32Array, offset: number, flag: "open" | "zine" | "extras"): boolean {
   if (flag === "extras")
     return (
-      [1, 3, 4, 5, 6].includes(designs[offset + 24] ?? 0) ||
+      [1, 3, 4, 5, 6, 7].includes(designs[offset + 24] ?? 0) ||
       (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) + (designs[offset + 32] ?? 0) + (designs[offset + 33] ?? 0) > 0
     );
   return (designs[offset + (flag === "open" ? 19 : 20)] ?? 0) > 0.5;

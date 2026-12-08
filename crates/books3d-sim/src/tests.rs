@@ -2179,3 +2179,46 @@ fn a_board_books_card_leaves_turn_flat_and_uncurled_about_the_spine_keeping_thei
         assert!((w[1] - w[0] - r.book.leaf_step()).abs() < 1e-3, "{right:?}");
     }
 }
+
+#[test]
+fn an_accordions_leaves_turn_flat_about_the_spine_fold_curl_under_the_hand_and_its_boards_stay_rigid() {
+    for hz in [30.0, 60.0, 144.0] {
+        let mut r = Run::new(12, 1, hz);
+        r.book.set_binding(Binding::Accordion);
+        r.book.set_bound(Some(&ACCORDION));
+        r.seconds(1.0);
+        // Its boards are its first and last leaves; nothing folds round behind.
+        assert!(r.book.paper_covers());
+        assert!(!r.book.set_folded(true));
+        // A page under the hand curls, as paper does; the board beside it never does.
+        r.book.set_hover(Some(Hover { ndc: Vec2::new(0.5, 0.0), hit: Some(Hit { left: false, u: 0.9, v: 0.5, edge: None }) }));
+        r.seconds(1.0);
+        assert!(r.leaf(1).curl_uniforms.amount > 0.5, "{hz} Hz: {}", r.leaf(1).curl_uniforms.amount);
+        r.book.set_hover(None);
+        r.settle(12.0);
+        // The front board turns over rigidly about the fold at the spine, uncurled.
+        assert!(r.book.flip(-1));
+        for _ in 0..(hz as usize / 2) {
+            r.frame();
+            for l in r.book.live() {
+                let d = (l.nodes[NODES - 1] - l.nodes[0]).normalize();
+                assert!(l.nodes.iter().all(|p| (*p - l.nodes[0]).perp_dot(d).abs() < 1e-3), "{hz} Hz: leaf {} bends", l.leaf);
+                assert!(l.nodes[0].length() < 1.5, "{hz} Hz: no gap at the fold");
+                if l.leaf == 0 {
+                    assert_eq!(l.curl_uniforms.amount, 0.0);
+                }
+            }
+        }
+        r.settle(6.0);
+        assert_eq!(r.book.split(), 0);
+        assert!(r.book.flip(1));
+        r.settle(6.0);
+        // At rest, the leaves lie level in the world a leaf's thickness apart, as the folded strip does.
+        let rot = Vec2::from_angle(r.book.frame_yaw());
+        let mut right: Vec<f32> = r.book.live().iter().filter(|l| l.leaf >= r.book.split()).map(|l| rot.rotate(l.nodes[NODES / 2]).y).collect();
+        right.sort_by(f32::total_cmp);
+        for w in right.windows(2) {
+            assert!((w[1] - w[0] - r.book.leaf_step()).abs() < 1e-3, "{hz} Hz: {right:?}");
+        }
+    }
+}

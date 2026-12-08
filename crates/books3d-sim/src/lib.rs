@@ -30,7 +30,7 @@ mod shelf;
 mod spin;
 mod zine;
 
-pub use bound::{Boards, Bound, Spiral, BOARDS, SPIRAL};
+pub use bound::{Accordion, Boards, Bound, Spiral, ACCORDION, BOARDS, SPIRAL};
 pub use chunk::{duration_ms, turn_progress, Chunk, Phase};
 pub use cover::{bone_angles, BlockSpring, Cover, BOARD, BOARD_GAP, BOARD_OVERHANG, CHAIN_GAIN, COVER_NODES};
 pub use curve::{clamp01, front_relax, integrate, lerp_exp, smooth_damp, smoothstep, smoothstep01, thin_ramp, within, Curve, Thin};
@@ -113,6 +113,11 @@ pub enum Binding {
     /// a little stiffer on their way over (down to `STAB_COVER_BEND` of a page's bend half way, none
     /// at rest, where they lie on their stack as a page does; `STAB_COVER_CURL` of its curl).
     Stab,
+    /// Accordion-folded (a screenfold, as Mesoamerican codices and East Asian folded books are): one
+    /// long strip folded back and forth, each leaf two of its panels folded at the fore-edge and joined
+    /// to the next at the spine edge, so it turns flat about the fold (`ACCORDION`); no glued spine,
+    /// its first and last leaves its boards.
+    Accordion,
 }
 
 /// A spiral's left-hand leaf dragged on to the left by this share of the view's width folds the side
@@ -712,10 +717,10 @@ impl Book {
         self.binding
     }
 
-    /// Whether its first and last leaves are its covers (a zine's, a paperback's, a spiral's or a
-    /// thread-bound book's), with no boards.
+    /// Whether its first and last leaves are its covers (a zine's, a paperback's, a spiral's, a
+    /// thread-bound book's or an accordion's), with no boards hinged at a spine.
     pub fn paper_covers(&self) -> bool {
-        self.zine.is_some() || matches!(self.binding, Binding::Paperback | Binding::Spiral | Binding::Stab)
+        self.zine.is_some() || matches!(self.binding, Binding::Paperback | Binding::Spiral | Binding::Stab | Binding::Accordion)
     }
 
     /// Gives its leaves rigid rules (a spiral's, `SPIRAL`), or (`None`) none.

@@ -111,6 +111,35 @@ impl Bound for Boards {
     }
 }
 
+pub struct Accordion;
+
+/// An accordion's rules: its leaves (each two panels of the strip folded at the fore-edge, joined to
+/// the next at the spine edge) turn flat about that fold, as a board book's card does, but they are
+/// paper and curl under the hand and in flight; its covers are boards, rigid.
+pub static ACCORDION: Accordion = Accordion;
+
+impl Bound for Accordion {
+    fn radius(&self, _: f32) -> f32 {
+        0.0
+    }
+
+    fn repose(&self, book: &mut Book) {
+        repose(0.0, 0.0, book);
+        let last = book.leaf_count - 1;
+        for l in &mut book.leaves {
+            if l.leaf == 0 || l.leaf == last {
+                l.curl_uniforms.amount = 0.0;
+            }
+        }
+    }
+
+    fn step(&self, _: &mut Book, _: f32) {}
+
+    fn folds(&self) -> bool {
+        false
+    }
+}
+
 /// A board turned rigidly `a` about its root at `z` (no bending in its joint), then the page frame's
 /// turn `yaw` taken off it, as the leaves have it.
 fn board(z: f32, a: f32, yaw: f32, up: bool, len: f32) -> crate::Cover {

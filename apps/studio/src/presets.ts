@@ -161,6 +161,14 @@ export const PRESETS: Preset[] = [
     bookOnly: true,
   },
   {
+    id: "book-accordion",
+    group: "book",
+    name: "Accordion book",
+    description: "A screenfold: one long strip of heavy paper folded back and forth between leather boards, a tall, narrow page, no spine.",
+    parts: ["accordion", "leather", "cream", "shape-tall", "details-plain"],
+    bookOnly: true,
+  },
+  {
     id: "book-jacketed",
     group: "book",
     name: "Jacketed hardcover",
@@ -351,6 +359,16 @@ export const PRESETS: Preset[] = [
     allParams: true,
     params: { damping: 0.2, sweepMaxDeg: 220, flop: 1.25, tipFlop: 2.2, curlRad: 8.6, span: 20, endReverse: 0.12, hoverFrac: 0.3 },
     design: { binding: "stab", thickness: 1.6 },
+  },
+  {
+    id: "accordion",
+    group: "feel",
+    name: "Accordion",
+    description:
+      "One strip folded back and forth between two boards: each turn unfolds it and a leaf of heavy paper goes over flat about the fold, curling a little under the hand.",
+    allParams: true,
+    params: { damping: 0.3, sweepMaxDeg: 180, flop: 0.2, tipFlop: 0.5, endReverse: 0.03, curlRad: 3.5, span: 36, hoverFrac: 0.1 },
+    design: { binding: "accordion", thickness: 2 },
   },
   {
     id: "zine",

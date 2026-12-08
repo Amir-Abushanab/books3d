@@ -212,6 +212,7 @@ pub(crate) struct Kit {
     zine: &'static dyn Zine,
     spiral: &'static dyn Bound,
     boards: &'static dyn Bound,
+    accordion: &'static dyn Bound,
     extras: Extras,
     turn: Turn,
     rounded: (Faces, Edges),
@@ -224,6 +225,7 @@ fn binding_part() -> Result<Kit, ChunkUnavailable> {
         zine: &books3d_sim::ZINE,
         spiral: &books3d_sim::SPIRAL,
         boards: &books3d_sim::BOARDS,
+        accordion: &books3d_sim::ACCORDION,
         extras: crate::extras::append,
         turn: crate::extras::turn,
         rounded: (crate::extras::rounded_faces, crate::extras::rounded_edges),
@@ -299,6 +301,10 @@ pub(crate) fn turn() -> Option<Turn> {
 
 pub(crate) fn boards() -> Option<&'static dyn Bound> {
     BINDING.get().map(|k| k.boards)
+}
+
+pub(crate) fn accordion() -> Option<&'static dyn Bound> {
+    BINDING.get().map(|k| k.accordion)
 }
 
 pub(crate) fn spiral() -> Option<&'static dyn Bound> {

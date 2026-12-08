@@ -5,7 +5,7 @@
 
 use crate::gpu::{COLS, ROWS};
 use crate::mesh::{at, pack_layers, page_id, quad, slab, spine_curve, vtx, Vertex};
-use crate::{Design, BOARD_BOOK, BOARD_CORNER, PAPERBACK, SPIRAL_BOARDS, STAB};
+use crate::{Design, ACCORDION, BOARD_BOOK, BOARD_CORNER, PAPERBACK, SPIRAL_BOARDS, STAB};
 use books3d_sim::{Blocks, Book, BLOCK_NODES, BOARD_GAP, BOARD_OVERHANG, COVER_NODES, NODES, PAGE_HEIGHT, PAGE_WIDTH};
 use glam::{Vec2, Vec3};
 use std::f32::consts::PI;
@@ -30,9 +30,16 @@ pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
     if design.binding == PAPERBACK {
         paperback_spine(book, out);
     }
-    coil(book, out);
+    let folded = design.binding == ACCORDION;
+    if folded {
+        // An accordion's boards are thicker than a spiral's card, its strip's folds show at both edges.
+        cover_boards(book, 0.16, out);
+        folded_edges(book, design.paper, true, out);
+    } else {
+        coil(book, out);
+    }
     if design.binding == SPIRAL_BOARDS {
-        spiral_boards(book, out);
+        cover_boards(book, 0.12, out);
     }
     if design.binding == BOARD_BOOK {
         let r = corner(design.stretch);
@@ -44,7 +51,7 @@ pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
     if stabbed {
         // A thread-bound book's thread is its headbands' colour (it has none), else silk white.
         stab(book, design.stretch, if bands > 0.0 { colour(bands) } else { SILK }, out);
-        folded_edges(book, design.paper, out);
+        folded_edges(book, design.paper, false, out);
     }
     if jacketed > 0.0 && !book.paper_covers() {
         jacket(book, round, out);
@@ -115,10 +122,10 @@ fn coil(book: &Book, out: &mut Vec<Vertex>) {
     }
 }
 
-/// A spiral's board covers: card 0.12 thick over its first and last leaves (wherever those lie),
-/// a square past the head and foot, the art outside and the endpaper's stock inside.
-fn spiral_boards(book: &Book, out: &mut Vec<Vertex>) {
-    const THICK: f32 = 0.12;
+/// Board covers (a spiral's card, an accordion's boards) `thick` over its first and last leaves
+/// (wherever those lie), a square past the head and foot, the art outside and the endpaper's stock
+/// inside.
+fn cover_boards(book: &Book, thick: f32, out: &mut Vec<Vertex>) {
     let last = book.leaf_count() - 1;
     let centre = middle(book);
     for (leaf, kind) in [(0usize, 0.0), (last, 4.0)] {
@@ -130,7 +137,7 @@ fn spiral_boards(book: &Book, out: &mut Vec<Vertex>) {
         if (p + nrm - centre).length() < (p - nrm - centre).length() {
             nrm = -nrm;
         }
-        let outer: Vec<Vec2> = profile.iter().map(|q| *q + nrm * THICK).collect();
+        let outer: Vec<Vec2> = profile.iter().map(|q| *q + nrm * thick).collect();
         slab(out, &profile, &outer, PAGE_HEIGHT + 0.4, [1.0, kind, 2.0], [true, true], false);
     }
 }
@@ -231,8 +238,9 @@ fn thread(out: &mut Vec<Vertex>, pts: &[Vec3], extra: [f32; 4]) {
 
 /// A thread-bound book's fore-edges: each leaf is a sheet folded there, so the edge is a stack of
 /// rounded folds (a few leaves to a fold on a thick block), standing a little proud of one another,
-/// over the blocks' own edges, in the paper's colour.
-fn folded_edges(book: &Book, paper: [f32; 3], out: &mut Vec<Vertex>) {
+/// over the blocks' own edges, in the paper's colour. An accordion's (`zig`) strip folds at its spine
+/// edge too, between each leaf and the next, half a leaf off the fore-edge's folds: a zigzag.
+fn folded_edges(book: &Book, paper: [f32; 3], zig: bool, out: &mut Vec<Vertex>) {
     const MOST: usize = 96;
     let extra = [0.97 * paper[0], 0.96 * paper[1], 0.93 * paper[2], 0.0];
     let h = 0.5 * PAGE_HEIGHT;
@@ -245,6 +253,38 @@ fn folded_edges(book: &Book, paper: [f32; 3], out: &mut Vec<Vertex>) {
         // hidden back is), just off the block's own.
         let s = (b.layers[1][1] - b.layers[1][0]).normalize_or(Vec2::X);
         let n = Vec3::new(-s.x, 0.0, -s.y);
+        let k = BLOCK_NODES - 1;
+        let fore = (b.layers[1][k] - b.layers[1][k - 1]).normalize_or(Vec2::X);
+        let count = (b.hi - b.lo).min(MOST);
+        // Folds `t` outward from the edge at node `k` from the top layer to the bottom, `half` a
+        // fold's step in and one fewer.
+        let mut folds = |k: usize, t: Vec2, half: bool| {
+            let (top, bottom) = (b.layers[0][k], b.layers[2][k]);
+            let step = (bottom - top) / count as f32;
+            let top = if half { top + 0.5 * step } else { top };
+            for i in 0..count - usize::from(half) {
+                // Each fold stands out by its own small amount, as hand-folded leaves do.
+                let leaf = b.lo + i * (b.hi - b.lo) / count + usize::from(half) * 7;
+                let proud = 0.012 + 0.03 / 255.0 * ((leaf as u32).wrapping_mul(2_654_435_761) >> 24) as f32;
+                let base = top + step * i as f32;
+                let round = |j: usize| {
+                    let a = PI * j as f32 / 4.0;
+                    let r = 0.5 * step.length().max(1e-4);
+                    let n = (t * a.sin() - step.normalize_or(Vec2::Y) * a.cos()).normalize_or(t);
+                    (base + step * 0.5 - step.normalize_or(Vec2::Y) * r * a.cos() + t * (proud + r * a.sin()), n)
+                };
+                for j in 0..4 {
+                    let ((p, m), (q, n)) = (round(j), round(j + 1));
+                    let v = |p: Vec2, n: Vec2, y: f32| vtx(at(p, y), DETAIL, Vec3::new(n.x, 0.0, n.y), 0.0, Vec2::ZERO, extra);
+                    quad(out, v(p, m, -h), v(q, n, -h), v(p, m, h), v(q, n, h));
+                }
+            }
+        };
+        folds(k, fore, false);
+        if zig {
+            folds(0, -s, true);
+            continue;
+        }
         // In bands, a few sheets each, a shade apart, as the edges of a stack of thin paper are.
         let bands = ((b.hi - b.lo) / 3).clamp(1, 24);
         let (t0, t2) = (b.layers[0][0] - s * 0.004, b.layers[2][0] - s * 0.004);
@@ -254,28 +294,6 @@ fn folded_edges(book: &Book, paper: [f32; 3], out: &mut Vec<Vertex>) {
             let p = |j: usize| t0.lerp(t2, j as f32 / bands as f32);
             let v = |q: Vec2, y: f32| vtx(at(q, y), DETAIL, n, 0.0, Vec2::ZERO, cut);
             quad(out, v(p(i), -h), v(p(i + 1), -h), v(p(i), h), v(p(i + 1), h));
-        }
-        let k = BLOCK_NODES - 1;
-        let (top, bottom) = (b.layers[0][k], b.layers[2][k]);
-        let t = (b.layers[1][k] - b.layers[1][k - 1]).normalize_or(Vec2::X);
-        let folds = (b.hi - b.lo).min(MOST);
-        let step = (bottom - top) / folds as f32;
-        for i in 0..folds {
-            // Each fold stands out by its own small amount, as hand-folded leaves do.
-            let leaf = b.lo + i * (b.hi - b.lo) / folds;
-            let proud = 0.012 + 0.03 / 255.0 * ((leaf as u32).wrapping_mul(2_654_435_761) >> 24) as f32;
-            let base = top + step * i as f32;
-            let round = |j: usize| {
-                let a = PI * j as f32 / 4.0;
-                let r = 0.5 * step.length().max(1e-4);
-                let n = (t * a.sin() - step.normalize_or(Vec2::Y) * a.cos()).normalize_or(t);
-                (base + step * 0.5 - step.normalize_or(Vec2::Y) * r * a.cos() + t * (proud + r * a.sin()), n)
-            };
-            for j in 0..4 {
-                let ((p, m), (q, n)) = (round(j), round(j + 1));
-                let v = |p: Vec2, n: Vec2, y: f32| vtx(at(p, y), DETAIL, Vec3::new(n.x, 0.0, n.y), 0.0, Vec2::ZERO, extra);
-                quad(out, v(p, m, -h), v(q, n, -h), v(p, m, h), v(q, n, h));
-            }
         }
     }
 }
@@ -783,6 +801,33 @@ mod tests {
         let folds = out.iter().filter(|v| (v.a3[0] - 0.97 * paper[0]).abs() < 1e-6 && v.a0[3] == DETAIL);
         assert!(folds.clone().count() > 0 && folds.clone().all(|v| v.a0[0] > PAGE_WIDTH - 0.1));
         assert!(!out.iter().any(|v| v.a3[3] == 1.0));
+    }
+
+    #[test]
+    fn an_accordions_strip_folds_at_both_edges_between_boards_and_draws_no_coil() {
+        let mut book = Book::new(30, 10, 0.8, Params::default());
+        book.set_binding(books3d_sim::Binding::Accordion);
+        book.set_bound(Some(&books3d_sim::ACCORDION));
+        for _ in 0..240 {
+            book.step(1.0 / 60.0, 16.0);
+        }
+        let design = Design { binding: ACCORDION, ..Design::default() };
+        let mut out = Vec::new();
+        append(&book, &design, &mut out);
+        let paper = design.paper;
+        // Across the spread in the world, the page frame's turn with the reading taken off.
+        let rot = Vec2::from_angle(book.frame_yaw());
+        let folds: Vec<f32> = out
+            .iter()
+            .filter(|v| (v.a3[0] - 0.97 * paper[0]).abs() < 1e-6 && v.a0[3] == DETAIL)
+            .map(|v| rot.rotate(Vec2::new(v.a0[0], v.a0[2])).x.abs())
+            .collect();
+        // The strip's folds stand out at the fore-edges and at the spine edge, open on both sides.
+        assert!(folds.iter().any(|x| *x > PAGE_WIDTH - 0.1), "fore-edge folds");
+        assert!(folds.iter().any(|x| *x < 0.2), "spine-edge folds");
+        // Its boards over the first and last leaves, the art outside (kinds 0 and 4); no wire, no thread.
+        assert!(out.iter().any(|v| v.a0[3] == 0.0) && out.iter().any(|v| v.a0[3] == 4.0));
+        assert!(!out.iter().any(|v| v.a3[..3] == STEEL[..3] || v.a3[..3] == SILK[..]));
     }
 
     #[test]
