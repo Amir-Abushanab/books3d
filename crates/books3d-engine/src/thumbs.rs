@@ -16,10 +16,12 @@ use std::f32::consts::PI;
 pub(crate) const MOST: usize = 26;
 /// The tabs run down the fore-edge between these shares of the page's height from its head.
 const TOP: f32 = 0.06;
-/// A live leaf's tab stands this far off its page: the live leaves are drawn with a depth bias toward
-/// the eye (so the leaf at the reading position wins against the stack), and a tab nearer than that
-/// was hidden by its own page.
-const LIVE_LIFT: f32 = 0.06;
+/// A live leaf's tab stands this far off its page, and more as the leaf stands up: the live leaves are
+/// drawn with a depth bias toward the eye (so the leaf at the reading position wins against the
+/// stack), which the tab takes too for its constant part (`leaf_units`), but not for its slope part,
+/// which this covers.
+const LIVE_LIFT: f32 = 0.02;
+const LIVE_SLOPE: f32 = 0.18;
 const SPAN: f32 = 0.88;
 
 /// A tab's letters as strokes on a grid 4 wide and 6 high (y up): each glyph's polylines, its points
@@ -259,12 +261,15 @@ pub(crate) fn draw(book: &Book, design: &Design, thumbs: &Thumbs, corner: f32, e
             const SEG: usize = 12;
             let up = if e > a { 1.0 } else { -1.0 };
             let floor = in_block(b, PAGE_WIDTH, e).0;
-            let wall = |k: usize, f: f32| {
+            // The cut sheets' edges lie in bands a few sheets each, a shade apart, as a stack of paper's
+            // edges do (a smooth wall read as a tube), and its normal turns only part way round the
+            // half-moon, as paper's matte edges scatter the light.
+            let wall = |k: usize, f: f32, band: f32| {
                 let (s, c) = (PI * k as f32 / SEG as f32).sin_cos();
                 let (p, t) = in_block(b, PAGE_WIDTH - r.x * s, f);
-                // Lit as the block's face is, its upper side (facing down) in the cut's own shade.
-                let n = (Vec3::new(t.x * s, -c, t.y * s) + Vec3::new(-t.y * up, 0.0, t.x * up)).normalize_or(Vec3::Z);
-                let lit = (0.82 + 0.18 * books3d_sim::smoothstep(0.0, 0.35, (in_block(b, PAGE_WIDTH, f).0 - floor).length())) * (0.9 - 0.12 * c);
+                let round = Vec3::new(t.x * s, -c, t.y * s);
+                let n = (0.4 * round + 0.35 * Vec3::new(t.x, 0.0, t.y) + 0.8 * Vec3::new(-t.y * up, 0.0, t.x * up)).normalize_or(Vec3::Z);
+                let lit = (0.86 + 0.14 * books3d_sim::smoothstep(0.0, 0.35, (in_block(b, PAGE_WIDTH, f).0 - floor).length())) * (0.94 - 0.06 * c) * band;
                 let lit = if f == a { 1.02 } else { lit };
                 vtx(at(p, yj + r.y * c), DETAIL, n, 0.0, Vec2::ZERO, [lit * bare[0], lit * bare[1], lit * bare[2], 0.0])
             };
@@ -280,10 +285,14 @@ pub(crate) fn draw(book: &Book, design: &Design, thumbs: &Thumbs, corner: f32, e
             for k in 0..SEG {
                 quad(out, rim(k, 0.0), rim(k + 1, 0.0), rim(k, 0.035), rim(k + 1, 0.035));
             }
-            let rows = [a, a + 0.02 * (e - a), a + 0.5 * (e - a), a + 0.85 * (e - a), e];
-            for w in rows.windows(2) {
+            let sheets = (thumbs.starts[j].min(b.hi).abs_diff(if side == 0 { b.hi } else { b.lo })).max(1);
+            let bands = (sheets / 2).clamp(3, 40);
+            let mut rows = vec![a, a + 0.02 * (e - a)];
+            rows.extend((1..=bands).map(|i| a + (e - a) * (0.02 + 0.98 * i as f32 / bands as f32)));
+            for (i, w) in rows.windows(2).enumerate() {
+                let band = if i == 0 { 1.0 } else { 0.84 + 0.16 / 255.0 * ((i as u32 + j as u32 * 31).wrapping_mul(2_246_822_519) >> 24) as f32 };
                 for k in 0..SEG {
-                    quad(out, wall(k, w[0]), wall(k + 1, w[0]), wall(k, w[1]), wall(k + 1, w[1]));
+                    quad(out, wall(k, w[0], band), wall(k + 1, w[0], band), wall(k, w[1], band), wall(k + 1, w[1], band));
                 }
             }
             // Its floor: the section's first page, where the notch stops inside this block, and its tab.
@@ -313,7 +322,7 @@ pub(crate) fn draw(book: &Book, design: &Design, thumbs: &Thumbs, corner: f32, e
                     quad(out, p(k, 0.72), p(k + 1, 0.72), p(k, 1.0), p(k + 1, 1.0));
                 }
                 let on = |x: f32, y: f32, d: f32| at(lift(in_block(b, x, e).0, d), y);
-                tab(design, thumbs, j, &on, Vec3::new(n.x, 0.0, n.y), out);
+                tab(design, thumbs, j, &on, Vec3::new(n.x, 0.0, n.y), 0.0, out);
             }
         }
     }
@@ -329,23 +338,40 @@ pub(crate) fn draw(book: &Book, design: &Design, thumbs: &Thumbs, corner: f32, e
         let across = on_leaf(l, x + e, y) - on_leaf(l, x - e, y);
         let up = on_leaf(l, x, y + e) - on_leaf(l, x, y - e);
         let n = across.cross(up).normalize_or(Vec3::Z);
-        // Off it by more than the leaf's depth bias draws the leaf nearer (the tab would be hidden),
-        // which grows as the leaf stands up (its slope).
-        let lift = LIVE_LIFT * (1.0 + 3.0 * l.render_angle.sin().abs());
+        // With the leaf's depth bias, a little nearer, and off it by its slope's part, which grows as
+        // the leaf stands up.
+        let lift = LIVE_LIFT + LIVE_SLOPE * l.render_angle.sin().abs();
         let on = |x: f32, y: f32, d: f32| on_leaf(l, x, y) + n * (d + lift);
-        tab(design, thumbs, j, &on, n, out);
+        tab(design, thumbs, j, &on, n, leaf_units(book, l) - 6.0, out);
     }
 }
 
+/// A live leaf's depth bias toward the eye, in depth units, as the stage gives it (`Stage::leaf_slots`).
+fn leaf_units(book: &Book, l: &books3d_sim::LiveLeaf) -> f32 {
+    let split = book.split();
+    let left = l.leaf < split;
+    let c = if left { split - 1 - l.leaf } else { l.leaf - split }.min(14) as f32;
+    let mut d = -2.0 - (14.0 - c) * 8.0 - if left { 0.5 } else { 0.0 };
+    if l.angle > 0.0 && l.angle < PI {
+        d -= if c == 0.0 { 24.0 } else { 6.0 } * l.angle.cos().abs();
+    }
+    d
+}
+
 /// Tab `j`: a dark tab printed at the fore-edge in the notch's middle, its label on it in the foil's
-/// colour, read upright. `on(x, y, lift)` places a point on the page `lift` off it.
-fn tab(design: &Design, thumbs: &Thumbs, j: usize, on: &dyn Fn(f32, f32, f32) -> Vec3, n: Vec3, out: &mut Vec<Vertex>) {
+/// colour, read upright. `on(x, y, lift)` places a point on the page `lift` off it; `units`, its depth
+/// bias toward the eye (a live leaf's).
+fn tab(design: &Design, thumbs: &Thumbs, j: usize, on: &dyn Fn(f32, f32, f32) -> Vec3, n: Vec3, units: f32, out: &mut Vec<Vertex>) {
     let (r, yj) = (thumbs.r, thumbs.y(j));
     let c = design.cover;
     let ink = [c[0], c[1], c[2], 0.0];
     let (x0, x1) = (PAGE_WIDTH - 0.78 * r.x, PAGE_WIDTH);
     let (y0, y1) = (yj - 0.62 * r.y, yj + 0.62 * r.y);
-    let v = |x: f32, y: f32, d: f32, e: [f32; 4]| vtx(on(x, y, d), DETAIL, n, 0.0, Vec2::ZERO, e);
+    let v = |x: f32, y: f32, d: f32, e: [f32; 4]| {
+        let mut v = vtx(on(x, y, d), DETAIL, n, 0.0, Vec2::ZERO, e);
+        v.a2[3] = units;
+        v
+    };
     quad(out, v(x0, y0, 0.006, ink), v(x1, y0, 0.006, ink), v(x0, y1, 0.006, ink), v(x1, y1, 0.006, ink));
     // The label, as strokes, as wide as the tab allows and at most 0.55 of its height.
     let label: Vec<u8> = thumbs.labels[j].iter().copied().filter(|g| *g > 0 && (*g as usize) <= GLYPHS.len()).collect();

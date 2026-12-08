@@ -890,6 +890,8 @@ fn vs_mesh(@location(0) a0: vec4<f32>, @location(1) a1: vec4<f32>, @location(2) 
     let world = (books[bi].model * vec4<f32>(a0.xyz, 1.0)).xyz;
     var out: MeshOut;
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
+    // A depth bias toward the eye (units; a live leaf's tab takes its leaf's).
+    out.clip.z += a2.w * DEPTH_UNIT * out.clip.w;
     out.world = world;
     out.normal = normalize((books[bi].rot * vec4<f32>(a1.xyz, 0.0)).xyz);
     out.uv = a2.xy;
