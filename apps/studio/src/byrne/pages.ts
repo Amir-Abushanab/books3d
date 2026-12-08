@@ -200,7 +200,7 @@ export function styleOf(g: Geometry): string {
 .b3-page { background: #fff; }
 .b3-page .b3-head, .b3-page .b3-folio { display: none; }
 .b3-page .b3-body, .b3-recto .b3-body, .b3-verso .b3-body { top: 0; left: 0; width: ${w}px; height: ${h}px; text-align: start; -webkit-hyphens: manual; hyphens: manual; }
-.y { position: absolute; inset: 0; font-family: "${CASLON}"; color: ${INK.k}; font-variant-numeric: oldstyle-nums; }
+.y { position: absolute; inset: 0; font-family: "${CASLON}"; color: ${INK.k}; font-variant-numeric: oldstyle-nums; font-kerning: normal; text-rendering: optimizeLegibility; }
 .y-head, .y-fol { position: absolute; top: ${px(h * 0.045)}; font-size: ${px(size * 0.86)}; font-style: italic; letter-spacing: 0.04em; line-height: 1; }
 .y-head { width: ${px(m)}; text-align: center; }
 .y-r .y-head { left: ${px(inner)}; }
@@ -214,7 +214,8 @@ export function styleOf(g: Geometry): string {
 .y-body { position: absolute; top: ${px(top)}; width: ${px(m)}; height: ${px(h * (FOOT - TOP))}; line-height: 1.62; text-align: justify; }
 .y-r .y-body { left: ${px(inner)}; }
 .y-v .y-body { left: ${px(outer)}; }
-.y-body p { margin: 0; }
+/* Lines as printed: the pages' own stylesheet indents every paragraph's first line, which the layout pass (without it) doesn't measure. */
+.y-body p { margin: 0; text-indent: 0; }
 .y-band { width: ${px(m * 0.82)}; height: ${px(m * 0.1)}; margin: 0 auto; background: ${svgUrl(band)} no-repeat; }
 .y-euclid { font-family: "${FRAKTUR}"; font-size: 2.1em; text-align: center; line-height: 1.2; margin: 0.9em 0 0.45em !important; }
 .y-title { text-align: center; margin: 0.5em 0 0.9em; }

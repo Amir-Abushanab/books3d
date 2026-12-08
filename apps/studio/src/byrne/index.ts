@@ -32,7 +32,8 @@ function lines(p: HTMLElement): { count: number; last: number } {
 /**
  * Each page's type as large as fits its text block, at most full size (`pageHtml`'s scale), and the
  * printed lines that would leave a word or two on a line of their own (Libre Caslon sets a little
- * wider than Byrne's Caslon) set a little smaller, down to 0.83 of the type, to keep to one line.
+ * wider than Byrne's Caslon) set a little smaller, down to 0.83 of the type, to keep to one line,
+ * the rest of their paragraph with them.
  */
 function fit(aspect: number): { scale: number; squeeze: Map<number, number> }[] {
   const g = geometry(528, aspect);
@@ -67,6 +68,19 @@ function fit(aspect: number): { scale: number; squeeze: Map<number, number> }[] 
       if (over <= 1) break;
       scale *= 0.985 / over;
     }
+    // A paragraph's lines in one size: each run of printed lines (to the next paragraph, plate or
+    // break) takes the smallest any of them needed.
+    let run: number[] = [];
+    const settle = () => {
+      const k = Math.min(1, ...run.map((n) => squeeze.get(n) ?? 1));
+      if (k < 1) for (const n of run) squeeze.set(n, k);
+      run = [];
+    };
+    page.body.forEach((b, n) => {
+      if (b.k !== "p" || b.gap) settle();
+      if (b.k === "p") run.push(n);
+    });
+    settle();
     return { scale, squeeze };
   });
   host.remove();

@@ -814,7 +814,6 @@ export const PAGES: Page[] = [
       { k: "p", text: "ſtructed ſo that ⎩{BC} = {BD}⎭, then" },
       { k: "p", text: "draw {CD} and,", indent: 3.75 },
       { k: "p", text: "{kC rC@1.9} = {bD@1.1} (pr. 5.)", indent: 4.3 },
-      { k: "clear" },
       { k: "p", text: "∴ {rC@1.1} ⊐ {bD@1.1} and", indent: 4.2 },
       { k: "p", text: "∴ {rC@1.1} ⊐ {bD yD@1.8} ⎫", indent: 4.2 },
       { k: "p", text: "⎬ which is abſurd,", indent: 10.5 },
