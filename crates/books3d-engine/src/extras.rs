@@ -547,6 +547,8 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
     // Square corners (a book drawn here for its thumb index alone) round by nothing.
     let r = if design.rounded() { corner(design.stretch) } else { Vec2::ZERO };
     let (path, head) = if curved { outline_curved(&cols, PAGE_WIDTH, r, h) } else { (outline(PAGE_WIDTH, r, h), HEAD) };
+    // The run along the head (`head` is within the outline: taken so as not to need a panic's message).
+    let along_head = path.get(..head).unwrap_or(&path);
     let thumbs = crate::thumbs::Thumbs::of(design, book.leaf_count());
     let leaves = book.leaf_count();
     let mut chunk = 0;
@@ -577,11 +579,11 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
                 let line = line(layer);
                 let (face, s) = if curved { (None, if back { -1.0 } else { 1.0 }) } else { (Some(n), 0.0) };
                 let from = out.len();
-                band(out, &path[..head], [&line; 2], [-1.0, 1.0], PAGE_WIDTH, face, s, 0.0, if shown < 0.0 { 0.0 } else { 1.0 }, page, units);
+                band(out, along_head, [&line; 2], [-1.0, 1.0], PAGE_WIDTH, face, s, 0.0, if shown < 0.0 { 0.0 } else { 1.0 }, page, units);
                 // A thumb index's first notch through this face's leaf, for the page shader.
                 if let Some(t) = &thumbs {
                     let cut = t.first_cut(leaf) as f32;
-                    out[from..].iter_mut().for_each(|v| v.a2[2] = cut);
+                    out.iter_mut().skip(from).for_each(|v| v.a2[2] = cut);
                 }
             }
         } else {
@@ -655,13 +657,14 @@ fn curved_boards(book: &Book, r: Option<Vec2>, out: &mut Vec<Vertex>) {
         let over = len - PAGE_WIDTH;
         let r = r.map_or(Vec2::ZERO, |r| r + Vec2::new(over.max(0.0), crate::BOARD_SQUARE));
         let (path, head) = outline_curved(&cols, len, r, 0.5 * PAGE_HEIGHT + crate::BOARD_SQUARE);
+        let along_head = path.get(..head).unwrap_or(&path);
         // Inside faces the pages (the front board's inside down, the back's up), the cloth outside.
         let s = if side == 0 { -1.0 } else { 1.0 };
-        band(out, &path[..head], [&c.inner; 2], [-1.0, 1.0], len, None, s, 1.0, 0.0, [0.0; 4], 0.0);
-        band(out, &path[..head], [&c.outer; 2], [-1.0, 1.0], len, None, -s, 4.0 * side as f32, 0.0, [0.0; 4], 0.0);
+        band(out, along_head, [&c.inner; 2], [-1.0, 1.0], len, None, s, 1.0, 0.0, [0.0; 4], 0.0);
+        band(out, along_head, [&c.outer; 2], [-1.0, 1.0], len, None, -s, 4.0 * side as f32, 0.0, [0.0; 4], 0.0);
         band(out, &path, [&c.inner, &c.outer], [1.0; 2], len, None, 0.0, 2.0, 0.0, [0.0; 4], 0.0);
     }
-    for v in &mut out[start..] {
+    for v in out.iter_mut().skip(start) {
         v.a2[0] = v.a2[0].min(0.995 * BOARD_U);
     }
 }

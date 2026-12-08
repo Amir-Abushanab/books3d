@@ -18,6 +18,7 @@ pub(crate) struct Vertex {
     pub(crate) a3: [f32; 4],
 }
 
+#[inline(never)]
 pub(crate) fn vtx(p: Vec3, kind: f32, n: Vec3, w: f32, uv: Vec2, extra: [f32; 4]) -> Vertex {
     Vertex { a0: [p.x, p.y, p.z, kind], a1: [n.x, n.y, n.z, w], a2: [uv.x, uv.y, 0.0, 0.0], a3: extra }
 }
