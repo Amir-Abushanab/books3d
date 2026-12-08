@@ -1216,6 +1216,12 @@ if (!asShelf) {
       edited();
     });
   }
+  const stock = paper.addBinding(design, "stock", { options: { paper: "paper", vellum: "vellum" } });
+  explain(stock, "stock", DESIGN.stock ?? "", "stock");
+  onChange(stock, () => {
+    redesign();
+    edited();
+  });
   const through = paper.addBinding(design, "showThrough", { label: "show-through", min: 0, max: 1, step: 0.01 });
   explain(through, "show-through", DESIGN.showThrough ?? "", "showThrough");
   onChange(through, () => {
@@ -1344,6 +1350,7 @@ const code = (): string => {
     "ink",
     "endpaper",
     "showThrough",
+    "stock",
     "accent",
   ]);
   if (content.demo) delete d.leaves;

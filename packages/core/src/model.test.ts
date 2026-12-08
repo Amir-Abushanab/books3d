@@ -27,8 +27,8 @@ describe("model", () => {
     expect(rgb("#000000")).toEqual([0, 0, 0]);
     expect(rgb("#808080")[0]).toBeCloseTo(128 / 255, 5);
   });
-  it("writes a design in the engine's 99 fields", () => {
-    expect(designArray({})).toHaveLength(99);
+  it("writes a design in the engine's 100 fields", () => {
+    expect(designArray({})).toHaveLength(100);
     expect(designArray({ zine: true })[20]).toBe(1);
     expect(designArray({}, true)[21]).toBe(1);
     expect(designArray({})[21]).toBe(0);
@@ -94,7 +94,7 @@ describe("model", () => {
     expect(designFlag(designArray({ corners: "round" }), 0, "extras")).toBe(true);
     // In a shelf's run of designs, each is read in its own place.
     const run = new Float32Array([...designArray({}), ...designArray({ corners: "round" })]);
-    expect([designFlag(run, 0, "extras"), designFlag(run, 99, "extras")]).toEqual([false, true]);
+    expect([designFlag(run, 0, "extras"), designFlag(run, 100, "extras")]).toEqual([false, true]);
   });
   it("writes how much the paper shows through, clamped, without the binding part", () => {
     expect(designArray({ showThrough: 0.6 })[42]).toBeCloseTo(0.6);
@@ -115,10 +115,14 @@ describe("model", () => {
     expect(designArray({ thumbIndex: false })[43]).toBe(0);
   });
   it("writes clasps, bosses and their metal, which need the binding part", () => {
-    expect(Array.from(designArray({}).subarray(96))).toEqual([0, 0, 0xb88a45 + 1]);
-    expect(Array.from(designArray({ clasps: 5, bosses: true, metal: "#c0c0c0" }).subarray(96))).toEqual([2, 1, 0xc0c0c0 + 1]);
+    expect(Array.from(designArray({}).subarray(96, 99))).toEqual([0, 0, 0xb88a45 + 1]);
+    expect(Array.from(designArray({ clasps: 5, bosses: true, metal: "#c0c0c0" }).subarray(96, 99))).toEqual([2, 1, 0xc0c0c0 + 1]);
     expect(designFlag(designArray({ clasps: 1 }), 0, "extras")).toBe(true);
     expect(designFlag(designArray({ bosses: true }), 0, "extras")).toBe(true);
+  });
+  it("writes the leaves' stock, which needs no binding part", () => {
+    expect([designArray({})[99], designArray({ stock: "vellum" })[99]]).toEqual([0, 1]);
+    expect(designFlag(designArray({ stock: "vellum" }), 0, "extras")).toBe(false);
   });
   it("writes the reference's page shape exactly, and keeps a page's area", () => {
     expect(Array.from(designArray({}).subarray(22, 24))).toEqual([1, 1]);

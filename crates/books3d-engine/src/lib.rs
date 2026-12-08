@@ -89,9 +89,10 @@ pub const DETAILS: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 /// 27 to 36) and each one's first leaf + 1 (0: spread evenly through the book), 26 of each. Then
 /// metal fittings (the `binding` part's, drawn in the metal pass): clasps over the fore-edge (0 to 2),
 /// bosses (1: corner pieces and a boss on each board), and the metal's colour (packed as the
-/// ribbon's; 0: brass).
+/// ribbon's; 0: brass). Then the leaves' stock (1: vellum, stiffer, warm, translucent and cockled; its
+/// look the show-through pass's).
 pub const MORE: [f32; MORE_LEN] = [0.0; MORE_LEN];
-pub const MORE_LEN: usize = 65;
+pub const MORE_LEN: usize = 66;
 
 /// `Design::binding`'s values.
 pub const CASE: u8 = 0;
@@ -641,6 +642,9 @@ impl Stage {
                 book.set_bound(parts::accordion());
             }
             _ => {}
+        }
+        if design.more[65] > 0.5 {
+            book.set_stock(books3d_sim::VELLUM);
         }
         if !design.open {
             book.set_instant(true);
@@ -1731,7 +1735,9 @@ impl Stage {
                 mat: bytemuck::cast(s.material),
                 more: {
                     let [n, r, stretch] = parts::thumbs().map_or([0.0; 3], |t| (t.uniform)(&s.design));
-                    [s.design.more[8], n, r, stretch]
+                    // Vellum shows through at least a little, and is drawn so (negative).
+                    let through = if s.design.more[65] > 0.5 { -s.design.more[8].max(0.3) } else { s.design.more[8] };
+                    [through, n, r, stretch]
                 },
             })
             .collect();
@@ -1771,7 +1777,7 @@ impl Stage {
             draws: &draws,
             shadow_size: SHADOW_MAP,
             rounded: if slot.design.rounded() { slot.design.stretch } else { 0.0 },
-            through: slot.design.more[8] > 0.0 && slot.book.cover_progress() > 0.0,
+            through: slot.design.more[8] + slot.design.more[65] > 0.0 && slot.book.cover_progress() > 0.0,
             cut: slot.design.more[9] > 0.5,
         };
         self.renderer.render(device, queue, target, width, height, &frame);

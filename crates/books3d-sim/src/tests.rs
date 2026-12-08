@@ -2294,3 +2294,27 @@ fn a_yapp_folds_round_the_fore_edge_shut_and_relaxes_open() {
     let turn = |c: &Cover| (c.outer[COVER_NODES - 1] - c.outer[COVER_NODES - 3]).angle_to(c.outer[11] - c.outer[6]).abs();
     assert!(turn(open.cover(1)) < turn(shut.cover(1)) - 0.3, "{} {}", turn(open.cover(1)), turn(shut.cover(1)));
 }
+
+#[test]
+fn vellum_bends_less_as_it_turns_and_curls_less_than_paper() {
+    let turning = |stock: [f32; 2]| {
+        let mut b = Book::new(40, 10, 1.0, Params::default());
+        b.set_stock(stock);
+        b.flip(1);
+        for _ in 0..20 {
+            b.step(1.0 / 60.0, 16.0);
+        }
+        b.live().iter().find(|l| l.angle > 0.3 && l.angle < 2.8).expect("a leaf in the air").clone()
+    };
+    let (paper, vellum) = (turning([1.0, 1.0]), turning(VELLUM));
+    // The same turn (its angle), drawn with a smaller sweep (as a paperback's cover is), the page's
+    // length kept; and half the curl.
+    assert!((paper.angle - vellum.angle).abs() < 1e-6 && paper.nodes != vellum.nodes);
+    assert!((length(&vellum.nodes) - length(&paper.nodes)).abs() < 1e-3);
+    assert!((vellum.curl_uniforms.amount - VELLUM[1] * paper.curl_uniforms.amount).abs() < 1e-5);
+    // Paper's stock is exactly a page's.
+    let mut b = Book::new(40, 10, 1.0, Params::default());
+    let before = b.live()[3].nodes;
+    b.set_stock([1.0, 1.0]);
+    assert_eq!(b.live()[3].nodes, before);
+}

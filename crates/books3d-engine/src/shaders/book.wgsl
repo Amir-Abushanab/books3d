@@ -79,7 +79,8 @@ struct Book {
     // sheen, weave, fibre; sheen roughness, wrap, the base grain (0 cloth, 1 board, 2 paper, 3 none),
     // and the first layer of the masks.
     mat: array<vec4<f32>, 5>,
-    // x: how much the paper shows its other side through (0: none, its pass not drawn); a thumb
+    // x: how much the paper shows its other side through (0: none, its pass not drawn; negative:
+    // vellum, warm and cockled, showing through that much); a thumb
     // index's tabs (0: none), its notches' radius as drawn, and the page frame's stretch.
     more: vec4<f32>,
 };
@@ -842,7 +843,8 @@ fn fs_gold(in: PageOut) -> @location(0) vec4<f32> {
 
 // Thin paper showing its other side through (`fs_through`, a pass over the leaves and the blocks'
 // faces after them, only while such a book is in hand): the other side's print, mirrored as it lies
-// behind, softened a mip level and faded by `more.x`, multiplied into what the page drew.
+// behind, softened a mip level and faded by `more.x`, multiplied into what the page drew; vellum's
+// warmth and cockle with it.
 @fragment
 fn fs_through(in: PageOut) -> @location(0) vec4<f32> {
     if (notched(in)) {
@@ -858,8 +860,11 @@ fn fs_through(in: PageOut) -> @location(0) vec4<f32> {
     let back_t = vec2<f32>(1.0 - in.uv.x, in.uv.y);
     let art = page_art(bi, in.page.y, vec2<f32>(1.0 - page_uv.x, page_uv.y), fw, fw * 2.0);
     let print = ink(raw, in.layers.y, back_t, vec2<f32>(-tdx.x, tdx.y) * 5.0, vec2<f32>(-tdy.x, tdy.y) * 5.0) * min(art / max(bk.paper.rgb, vec3<f32>(0.05)), vec3<f32>(1.0));
-    let k = select(0.34 * bk.more.x * in.misc.x, 0.0, in.page.y < 0.0);
-    return vec4<f32>(raw_out(mix(vec3<f32>(1.0), print, k)), 1.0);
+    let k = select(0.34 * abs(bk.more.x) * in.misc.x, 0.0, in.page.y < 0.0);
+    // Vellum: warm where the light comes through the skin, cockled in slow waves the light catches.
+    let wave = sin(page_uv.x * 9.0 + 2.0 * sin(page_uv.y * 7.0)) * sin(page_uv.y * 11.0 + 1.5 * sin(page_uv.x * 5.0));
+    let skin = select(vec3<f32>(1.0), vec3<f32>(1.0, 0.975, 0.93) * (0.955 + 0.045 * wave), bk.more.x < 0.0);
+    return vec4<f32>(raw_out(mix(vec3<f32>(1.0), print, k) * skin), 1.0);
 }
 
 // ---------------------------------------------------------------------------------------------

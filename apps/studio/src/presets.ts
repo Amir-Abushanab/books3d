@@ -196,6 +196,14 @@ export const PRESETS: Preset[] = [
     bookOnly: true,
   },
   {
+    id: "book-manuscript",
+    group: "book",
+    name: "Vellum manuscript",
+    description: "A manuscript on vellum, its stiff cockled leaves springing back, in a leather binding with brass clasps and bosses.",
+    parts: ["vellum-leaves", "leather", "vellum", "shape-octavo", "details-brass"],
+    bookOnly: true,
+  },
+  {
     id: "book-jacketed",
     group: "book",
     name: "Jacketed hardcover",
@@ -530,6 +538,26 @@ export const PRESETS: Preset[] = [
     design: { binding: "case", covers: "limp", thickness: 2.6 },
   },
   {
+    id: "vellum-leaves",
+    group: "feel",
+    name: "Vellum leaves",
+    description: "Stiff skin leaves that go over flatter, lift little under the hand and spring back into place, a little quicker than paper.",
+    allParams: true,
+    params: {
+      damping: 0.24,
+      sweepMaxDeg: 175,
+      flop: 0.3,
+      tipFlop: 0.8,
+      curlRad: 4.6,
+      curlPower: 1.2,
+      span: 34,
+      endReverse: 0.05,
+      hoverFrac: 0.08,
+      timeScale: 1.1,
+    },
+    design: { binding: "case", covers: "paper", thickness: 4 },
+  },
+  {
     id: "board",
     group: "feel",
     name: "Board pages",
@@ -809,7 +837,7 @@ export const PRESETS: Preset[] = [
     group: "paper",
     name: "White",
     description: "Bright white pages and endpapers, near-black ink.",
-    design: { paper: DEFAULT_DESIGN.paper, ink: DEFAULT_DESIGN.ink, endpaper: DEFAULT_DESIGN.endpaper, showThrough: 0 },
+    design: { paper: DEFAULT_DESIGN.paper, ink: DEFAULT_DESIGN.ink, endpaper: DEFAULT_DESIGN.endpaper, showThrough: 0, stock: "paper" },
     bookOnly: true,
   },
   {
@@ -817,7 +845,7 @@ export const PRESETS: Preset[] = [
     group: "paper",
     name: "Cream",
     description: "Warm off-white book paper, softer on the eye, with buff endpapers.",
-    design: { paper: "#f6efdc", ink: "#2b2620", endpaper: "#efe3c2", showThrough: 0 },
+    design: { paper: "#f6efdc", ink: "#2b2620", endpaper: "#efe3c2", showThrough: 0, stock: "paper" },
     bookOnly: true,
   },
   {
@@ -825,7 +853,7 @@ export const PRESETS: Preset[] = [
     group: "paper",
     name: "Aged",
     description: "Yellowed pages from an old shelf, brown-black ink, ochre endpapers.",
-    design: { paper: "#ead9b0", ink: "#3a2e22", endpaper: "#d9c08a", showThrough: 0 },
+    design: { paper: "#ead9b0", ink: "#3a2e22", endpaper: "#d9c08a", showThrough: 0, stock: "paper" },
     bookOnly: true,
   },
   {
@@ -833,7 +861,7 @@ export const PRESETS: Preset[] = [
     group: "paper",
     name: "Recycled grey",
     description: "Cool grey stock with a little texture to it, graphite ink.",
-    design: { paper: "#e6e4de", ink: "#2f3033", endpaper: "#c9c6bd", showThrough: 0 },
+    design: { paper: "#e6e4de", ink: "#2f3033", endpaper: "#c9c6bd", showThrough: 0, stock: "paper" },
     bookOnly: true,
   },
   {
@@ -841,7 +869,7 @@ export const PRESETS: Preset[] = [
     group: "paper",
     name: "Bamboo paper",
     description: "Thin, warm bamboo paper as East Asian books are printed on, soft black ink.",
-    design: { paper: "#f1e7cf", ink: "#1f1c19", endpaper: "#eadfc4", showThrough: 0 },
+    design: { paper: "#f1e7cf", ink: "#1f1c19", endpaper: "#eadfc4", showThrough: 0, stock: "paper" },
     bookOnly: true,
   },
   {
@@ -849,7 +877,15 @@ export const PRESETS: Preset[] = [
     group: "paper",
     name: "India paper",
     description: "Thin, opaque-white paper as a Bible or a dictionary is printed on: each page's other side shows faintly through it.",
-    design: { paper: "#f7f3e8", ink: "#1f1d1a", endpaper: "#efe6cf", showThrough: 0.7 },
+    design: { paper: "#f7f3e8", ink: "#1f1d1a", endpaper: "#efe6cf", showThrough: 0.7, stock: "paper" },
+    bookOnly: true,
+  },
+  {
+    id: "vellum",
+    group: "paper",
+    name: "Vellum",
+    description: "Prepared calfskin as manuscripts are written on: warm, a little translucent, cockled, stiffer than paper, with brown-black ink.",
+    design: { paper: "#f4ead2", ink: "#2b1d12", endpaper: "#eadbb8", showThrough: 0.35, stock: "vellum" },
     bookOnly: true,
   },
   {
@@ -857,7 +893,7 @@ export const PRESETS: Preset[] = [
     group: "paper",
     name: "Night",
     description: "Charcoal pages with pale ink, for reading in the dark theme.",
-    design: { paper: "#2a2a2e", ink: "#e6e1d6", endpaper: "#1f1f23", showThrough: 0 },
+    design: { paper: "#2a2a2e", ink: "#e6e1d6", endpaper: "#1f1f23", showThrough: 0, stock: "paper" },
     bookOnly: true,
   },
 ];

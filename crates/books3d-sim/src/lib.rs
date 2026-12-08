@@ -124,6 +124,11 @@ pub enum Binding {
 /// round behind the book when let go.
 const FOLD_PULL: f32 = 0.12;
 
+/// Vellum's leaves bend down to this share of a paper page's bend half way over (none at rest, where
+/// they lie on their stack), and curl this share of its curl (`Book::set_stock`): stiffer, they go
+/// over flatter and lift less under the hand.
+pub const VELLUM: [f32; 2] = [0.72, 0.5];
+
 /// A paperback's cover bends this share of a page's bend, and curls this share of its curl.
 pub const COVER_BEND: f32 = 0.45;
 pub const COVER_CURL: f32 = 0.4;
@@ -294,6 +299,8 @@ pub struct Book {
     /// Leaves that have come down onto a stack, and how fast the last one came (radians a second).
     landings: u32,
     landing_speed: f32,
+    /// Its leaves' stock: how much of a page's bend and of its curl they take (1, 1 for paper).
+    stock: [f32; 2],
 }
 
 impl Book {
@@ -360,6 +367,7 @@ impl Book {
             moving: false,
             landings: 0,
             landing_speed: 0.0,
+            stock: [1.0; 2],
         };
         let w = book.window();
         let first = book.window_first();
@@ -723,6 +731,13 @@ impl Book {
         self.zine.is_some() || matches!(self.binding, Binding::Paperback | Binding::Spiral | Binding::Stab | Binding::Accordion)
     }
 
+    /// Its leaves' stock: `bend` of a paper page's bend as they turn, `curl` of its curl under the hand
+    /// and in flight (vellum, stiffer than paper: `VELLUM`).
+    pub fn set_stock(&mut self, [bend, curl]: [f32; 2]) {
+        self.stock = [bend, curl];
+        self.pose();
+    }
+
     /// Gives its leaves rigid rules (a spiral's, `SPIRAL`), or (`None`) none.
     pub fn set_bound(&mut self, bound: Option<&'static dyn Bound>) {
         self.bound = bound;
@@ -1005,16 +1020,17 @@ impl Book {
         }
         self.update_hover();
         self.update_gather();
-        let (_, cover_curl) = self.binding.cover_feel();
+        let ((_, cover_curl), stock_curl) = (self.binding.cover_feel(), self.stock[1]);
         let last = self.leaf_count - 1;
         for l in &mut self.leaves {
             l.update_flop(&self.params, fdt, now_ms);
             let pointer_y = self.hover.map_or(0.0, |h| h.ndc.y.clamp(-1.0, 1.0));
             l.update_curl(&self.params, self.open, dt, fdt, pointer_y);
-            // A paperback's cover (a thread-bound book's) curls less than its pages.
+            // A paperback's cover (a thread-bound book's) curls less than its pages; vellum less than paper.
             if l.leaf == 0 || l.leaf == last {
                 l.curl_uniforms.amount *= cover_curl;
             }
+            l.curl_uniforms.amount *= stock_curl;
         }
         self.update_cursor_lift(raw.min(0.25));
         self.pose();
@@ -1468,6 +1484,7 @@ impl Book {
         let w = self.leaves.len();
         let since = self.revealed_at.map(|t| (self.now - t) as f32);
         let ((cover_bend, _), last) = (self.binding.cover_feel(), self.leaf_count - 1);
+        let stock = self.stock[0];
         for (i, (l, reveal)) in self.leaves.iter_mut().zip(reveal).enumerate() {
             let a = l.render_angle;
             let pa = clamp01(a / PI);
@@ -1485,7 +1502,8 @@ impl Book {
                     sweep * if self.binding == Binding::Stab { 1.0 - (1.0 - cover_bend) * (pa * PI).sin() } else { cover_bend }
                 } else {
                     sweep
-                },
+                    // Vellum bends less only on its way over: at rest it lies on its stack as paper does.
+                } * (1.0 - (1.0 - stock) * (pa * PI).sin()),
                 front_relax(fill, p.page_front_power, 0.0),
                 p.end_reverse,
                 p.reverse_power,

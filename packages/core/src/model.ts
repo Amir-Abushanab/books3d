@@ -239,6 +239,13 @@ export interface Design {
   thumbIndex: boolean | readonly string[];
   /** Each thumb-index section's first page, counted as `page` is (the leaves on the left when it is open there), in the labels' order; missing ones spread evenly. */
   thumbPages: readonly number[];
+  /**
+   * The leaves' stock: `"paper"` (the default) or `"vellum"`, prepared skin as medieval manuscripts
+   * are written on: stiffer, its leaves go over flatter and lift less under the hand, warm where the
+   * light comes through, a little translucent and cockled in slow waves (give it a feel to match:
+   * Book Studio's Vellum leaves).
+   */
+  stock: "paper" | "vellum";
   /** Clasps over the fore-edge: 0 (the default), 1 or 2 metal straps hinged on the back board and hooked over a catch on the front, which swing back off before the boards open, and shut after them. A hardcover's. */
   clasps: number;
   /** Bosses: metal corner pieces at each board's four corners and a domed boss in its middle. */
@@ -327,6 +334,7 @@ export const DEFAULT_DESIGN: Design = {
   showThrough: 0,
   thumbIndex: false,
   thumbPages: [],
+  stock: "paper",
   clasps: 0,
   bosses: false,
   metal: "#b88a45",
@@ -464,5 +472,7 @@ export function designArray(d: Partial<Design>, rtl = false): Float32Array {
     Math.min(2, Math.max(0, Math.round(full.clasps || 0))),
     full.bosses ? 1 : 0,
     packed(full.metal) + 1,
+    // The leaves' stock (the main module's: its rules and its pass).
+    full.stock === "vellum" ? 1 : 0,
   ]);
 }

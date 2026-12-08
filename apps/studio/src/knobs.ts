@@ -318,6 +318,8 @@ export const DESIGN: { [K in keyof Design]?: string } = {
   paper: "The pages' colour.",
   ink: "The text's colour, and the small mark printed on the endpapers.",
   endpaper: "The sheets pasted inside the boards, and the first and last leaves.",
+  stock:
+    "Paper, or vellum: prepared skin, stiffer (its leaves go over flatter and lift less under the hand), warm where light comes through, a little translucent and cockled. Pair it with the Vellum leaves feel.",
   showThrough:
     "How much each page's other side shows through it, mirrored: 0 for ordinary book paper, up to 1 for thin India paper as Bibles and dictionaries are printed on.",
   edges:
