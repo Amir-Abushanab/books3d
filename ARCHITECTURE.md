@@ -365,7 +365,7 @@ While a book whose paper shows through (`showThrough`, in the book's uniform) is
 
 Printed pages' lines back each other, so most of it lies under the page's own text, showing between paragraphs and in margins as it does in a real thin-paper book. The page shader itself is unchanged, so a book without it is drawn exactly as before (the book's uniform gains a `more` row).
 
-Vellum is drawn by the same pass (its show-through at least 0.3, the uniform's x negative). Its skin is warmer where light comes through (0.975 green, 0.93 blue) and cockled, a product of slow sine waves across and up the page shading it by up to 4.5%. The leaves on top of the stacks and those turning also cockle in their shape (`cockled`, in the leaves' vertex shader and their shadow's): each rises off the stack it lies on in slow waves of its own, up to 0.14, seeded by its page, flat at the spine, its normal tilted with them. A leaf under them lies flat, as its waves would come through the one above, so the leaf under a turning one takes its waves when the turn lands. Its stiffness is the physics' (`Book::set_stock`, `books3d_sim::VELLUM`): its sweep is scaled on the way over as a thread-bound book's covers are, and its drag and flight curl halved.
+Vellum is drawn by the same pass (its show-through at least 0.3, the uniform's x negative). Its skin is warmer where light comes through (0.975 green, 0.93 blue) and cockled, a product of slow sine waves across and up the page shading it by up to 4.5%. Its stiffness is the physics' (`Book::set_stock`, `books3d_sim::VELLUM`): its sweep is scaled on the way over as a thread-bound book's covers are, and its drag and flight curl halved.
 
 ### Text on the page
 

@@ -566,31 +566,6 @@ fn deform(u: f32, v: f32, normal_sign: f32) -> Deformed {
     return Deformed(pos, n);
 }
 
-// Vellum cockles: a leaf at the top of its stack or in the air rises off the stack in slow waves of
-// its own (seeded by its page), flat at the spine and the same as it lies or turns, shaded with
-// them; the leaves under the top ones lie flat (a wave would come through the leaf above).
-fn cockle(u: f32, v: f32, seed: f32) -> f32 {
-    let s = fract(seed * 0.618034) * 6.2832;
-    let w = sin(u * 5.0 + s + 1.7 * sin(v * 4.0 + s)) * sin(v * 7.0 - s + 1.3 * sin(u * 4.0 - s));
-    return 0.14 * (0.5 + 0.5 * w) * smoothstep(0.0, 0.3, u);
-}
-
-fn cockled(df: Deformed, u: f32, v: f32, face: f32) -> Deformed {
-    let top = leaf.info.w < -110.0 || (leaf.info.z > 0.01 && leaf.info.z < 0.99);
-    if (!top) {
-        return df;
-    }
-    let seed = leaf.info.x;
-    let n = df.normal * face;
-    let c = cockle(u, v, seed);
-    let e = 0.004;
-    let du = (cockle(u + e, v, seed) - c) / (e * PAGE_W);
-    let dv = (cockle(u, v + e, seed) - c) / (e * PAGE_H);
-    let cs = chain_at(u);
-    let tu = normalize(vec3<f32>(cs.tan.x, 0.0, cs.tan.y));
-    return Deformed(df.pos + n * c, normalize(n - du * tu - dv * vec3<f32>(0.0, 1.0, 0.0)) * face);
-}
-
 struct PageOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
@@ -611,10 +586,7 @@ fn vs_leaf(@location(0) a: vec4<f32>) -> PageOut {
     // Mirrored, each face's triangles wind the other way on screen: the face culled as a back is the
     // one seen from behind, so the grid's front draws the back page and the other way round.
     let face = select(a.z, -a.z, bk.content.z > 0.5);
-    var df = deform(a.x, a.y, face);
-    if (bk.more.x < 0.0) {
-        df = cockled(df, a.x, a.y, face);
-    }
+    let df = deform(a.x, a.y, face);
     var local = df.pos;
     local.z += FACE_OFFSET * face;
     let world = (bk.model * vec4<f32>(local, 1.0)).xyz;
@@ -638,10 +610,7 @@ fn vs_leaf(@location(0) a: vec4<f32>) -> PageOut {
 
 @vertex
 fn vs_leaf_shadow(@location(0) a: vec4<f32>) -> @builtin(position) vec4<f32> {
-    var df = deform(a.x, a.y, a.z);
-    if (books[min(u32(leaf.info2.z), MAX_BOOKS - 1u)].more.x < 0.0) {
-        df = cockled(df, a.x, a.y, a.z);
-    }
+    let df = deform(a.x, a.y, a.z);
     var local = df.pos;
     local.z += FACE_OFFSET * a.z;
     return g.light_view_proj * (books[min(u32(leaf.info2.z), MAX_BOOKS - 1u)].model * vec4<f32>(local, 1.0));
