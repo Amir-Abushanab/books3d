@@ -1,35 +1,23 @@
 # 📖 books3d
 
-3D books whose pages turn like paper, in the browser. A Rust engine on wgpu draws them with WebGPU, or WebGL 2 where WebGPU isn't available; `@books3d/core` puts them on a canvas.
+3D books in the browser whose pages turn like paper. A Rust engine on wgpu draws them with WebGPU, or with WebGL 2 where WebGPU isn't available. `@books3d/core` puts a book, or a shelf of books, on a canvas.
 
-- A closed book stands on its own. Drag it to turn it over in your hand (its boards flap open as it spins), or click it: the front board swings over, then the pages fall open after it.
-- Press a page and drag it. It lifts out of the gutter, rolls toward your hand and follows it over the spine. Let it go and it settles on the side you were pulling toward, without a bounce.
-- Jump further and a whole bunch of leaves turns over together. Hover the fore-edge and a bunch lifts there, ready to be flicked through.
-- Put several books on a shelf and drag along their spines. The one you pick turns face-out in its place in the row, its neighbours parting for it, and opens with a click.
-- Or make it a zine: a stapled booklet of paper that fans open and turns stiffer.
-- Hover and the page under the cursor curls a little, and the whole book leans with you.
+Press a page and drag it: it lifts out of the gutter, rolls toward your hand and follows it over the spine. A closed book turns over in your hand and opens with a click. Jumps turn a bunch of leaves together. On a shelf you drag along the spines and the book you pick turns face-out. Bindings include hardcover, paperback, spiral, board book, thread-bound, accordion, scroll and zine. Books can read right to left or be bound at the top. Pages are your HTML, split into pages by `paginate()`.
 
-Bindings: hardcover, paperback, spiral, board book, thread-bound, accordion, scroll and zine, with limp covers, dust jackets, ribbons, headbands, gilt or sprayed edges, a thumb index, clasps and bosses. Books can read right to left or be bound at the top. Pages are your HTML, laid out by `paginate()`.
-
-How the engine works inside: [ARCHITECTURE.md](ARCHITECTURE.md). What it costs: [PERFORMANCE.md](PERFORMANCE.md).
+How the engine works: [ARCHITECTURE.md](ARCHITECTURE.md). What it costs: [PERFORMANCE.md](PERFORMANCE.md).
 
 ## Contents
 
 - [Install](#install)
 - [Quick start](#quick-start)
-- [Design options](#design-options)
+- [Options](#options)
 - [Content](#content)
 - [Covers](#covers)
 - [Interaction and accessibility](#interaction-and-accessibility)
-- [Events](#events)
-- [Read mode](#read-mode)
-- [Sound](#sound)
-- [Snapshots](#snapshots)
 - [Browser support](#browser-support)
-- [Performance and sizes](#performance-and-sizes)
+- [Sizes](#sizes)
 - [Book Studio](#book-studio)
 - [Building from source](#building-from-source)
-- [Next](#next)
 - [Licence and third-party notices](#licence-and-third-party-notices)
 
 ## Install
@@ -38,9 +26,9 @@ How the engine works inside: [ARCHITECTURE.md](ARCHITECTURE.md). What it costs: 
 pnpm add @books3d/core
 ```
 
-The engine's two builds ship in the package's `wasm/` folder and are loaded by literal path, so your bundler emits the `.wasm` files as assets. Only the build the browser can run is fetched: its main module, which is all an open book needs, and small chunks for the parts a book uses (a shelf, a closed book turned in the hand, read mode, a binding's or a detail's drawing). Each chunk is fetched with the main module when the book starts with it, or when it is first wanted. Every file but each build's entry has its content hash in its name, so they can be cached for good.
+The engine's two builds ship in the package's `wasm/` folder. They are loaded by literal path, so your bundler emits the `.wasm` files as assets. A page fetches only the build the browser can run: its main module, which is all an open book needs, plus small chunks for the parts a book uses (a shelf, a closed book turned in the hand, read mode, a binding's or a detail's drawing). Every file except each build's entry has a content hash in its name, so they can be cached for good.
 
-A part that can't be downloaded is tried again once. Then `createBook` or `createShelf` rejects with an error named `Books3dLoadError`. That is a network problem: the page doesn't fall back to WebGL for it.
+A part that fails to download is tried once more. After that, `createBook` or `createShelf` rejects with an error named `Books3dLoadError`. That is a network failure, and the page does not fall back to WebGL for it.
 
 ## Quick start
 
@@ -61,11 +49,11 @@ book.goTo(60);
 book.close();
 ```
 
-The canvas is transparent: the page behind it is the background. The book draws only while something moves (a book left upside down sleeps until it is due to right itself).
+The canvas is transparent, so the page behind it is the background. The book draws only while something moves.
 
-A closed book (`design.open: false`) opens with a click, Enter or `open()`, and closes with Escape or `close()`, keeping its place. `design.page` is where it first opens; more than three leaves in, the leaves before it riffle over from the endpapers as it opens. It turns pages by drag, click, arrow keys or `next()` / `prev()`, and jumps with `goTo(page)`, Home and End.
+A closed book (`design.open: false`) opens with a click, Enter or `open()`, and closes with Escape or `close()`, keeping its place. `design.page` is where it first opens. It turns pages by drag, click, arrow keys or `next()` / `prev()`, and jumps with `goTo(page)`, Home and End.
 
-A book that never opens (a cover to show, or a link) takes `openable: false`. It leans after the pointer, catches the light and turns over when dragged, but a click, Enter or `open()` leave it shut, `design.open` is taken as `false` and read mode stays off. Its pages are never drawn, and the code that draws them (and the text over them) is never downloaded. A book that opens fetches that code in idle time after its first frame, or as soon as the pointer comes over it. Sound's code loads when sound is turned on.
+A book that never opens (a cover to show, or a link) takes `openable: false`. It still leans after the pointer and turns over when dragged, but stays shut and never downloads the code that draws pages.
 
 ```ts
 await createBook(canvas, { title: "Walden", author: "Henry David Thoreau", openable: false, onClick: () => location.assign("/writing") });
@@ -76,15 +64,13 @@ await createBook(canvas, { title: "Walden", author: "Henry David Thoreau", opena
 | `open()`, `close()` | Opens the closed book (the front board swings over, then the pages follow), or closes it. |
 | `flip(dir)`, `next()`, `prev()` | Turns a page forward (1) or back (−1). Returns whether one turns. |
 | `goTo(page)` | Goes to a page (leaves on the left). More than three leaves away, they turn over together. |
-| `fold(folded = true)` | A spiral book's left-hand side folded round behind it, or back. |
-| `unfold(out = true)`, `turnOver()`, `unfolded` | An accordion's strip pulled out flat, turned over to its other face, and whether it is out ([Accordions](#accordions)). |
+| `fold(folded = true)` | Folds a spiral book's left-hand side round behind it, or back. |
+| `unfold(out = true)`, `turnOver()`, `unfolded` | Pulls an accordion's strip out flat, turns it over to its other face, and says whether it is out. |
 | `setDesign(d)`, `setParams(p)`, `setContent(c)` | Change the design, the feel or the content. With `pages`, the book takes as many leaves as they need. |
 | `setReadMode(on)`, `setSound(on)` | Read mode and sound on or off. |
 | `snapshot(options)` | The next frame as an image ([Snapshots](#snapshots)). |
 | `page`, `isOpen`, `canvas`, `backend` | Leaves on the left, whether it is open (or opening), its canvas, and the build it runs (`"webgpu"` or `"webgl"`). |
 | `destroy()` | Frees it. |
-
-Other options: `backend` (`"auto"`, the default, takes WebGPU when the browser has a usable adapter), `maxDpr` (the largest device-pixel ratio it renders at, default 2), `readMode`, `sound`, and `params`, the feel's tuning values (`DEFAULT_PARAMS`, `PARAM_KEYS`, `PARAM_RANGES`).
 
 ### A shelf
 
@@ -101,11 +87,19 @@ shelf.next();
 shelf.open();
 ```
 
-The row runs across the view and moves under the mouse or finger as you drag it. A sideways wheel or trackpad gesture, a swipe, the arrow keys and `next()` / `prev()` step along it. `select(i)` and a click on a spine take that book, and a click on the face-out book opens it. Then it reads like a single book (`open()`, `goTo()`, `flip()`, `fold()`). On a shelf the closed book stays in the row: it doesn't turn in the hand.
+The books stand spine-out in a row that follows the mouse or finger as you drag it. A sideways wheel or trackpad gesture, a swipe, the arrow keys and `next()` / `prev()` step along it. A click on a spine or `select(i)` takes that book, and a click on the face-out book opens it. Once open it reads like a single book (`open()`, `goTo()`, `flip()`, `fold()`).
 
-A shelf's books take a book's design and content fields (`books: [{ cover: "#2b3352", title: "Moby-Dick", author: "Herman Melville" }, …]`, `coverArt` too). `hint: true` nudges the row once at the start to show it moves (`hint()` later). `shelf.setCover(i, cover)` gives one book a new cover without drawing the others again. `selected`, `count`, `isOpen` and `page` read the shelf's state.
+Each entry in `books` takes a book's design and content fields (`{ cover: "#2b3352", title: "Moby-Dick", author: "Herman Melville", coverArt }`).
 
-Breaking change: `next()` and `prev()` now queue a step (three at most, taken from the next frame) and return whether it was taken in. For the selection, read `selected`, or use `onSelect`. The face-out book no longer turns in the hand, and the hint starts on the next frame.
+| `Shelf` member | What it does |
+| --- | --- |
+| `select(i)` | Picks a book while the one in hand is shut. Returns whether the selection changed. |
+| `next()`, `prev()` | Queue a step along the row (three at most, one per 150 ms). Return whether the step was taken in. |
+| `hint()` | Nudges the row out and back to show it moves. |
+| `open()`, `close()`, `flip(dir)`, `goTo(page)`, `fold(folded)` | As on a book, for the book in hand. |
+| `setCover(i, cover)` | Gives one book a new cover without redrawing the others. |
+| `setParams(p)`, `setReadMode(on)`, `setSound(on)`, `snapshot(options)`, `destroy()` | As on a book. |
+| `selected`, `count`, `isOpen`, `page`, `canvas`, `backend` | The book in hand, how many there are, and the book in hand's state. |
 
 ### Pages from HTML
 
@@ -123,212 +117,196 @@ const book = await createBook(canvas, {
 
 More in [Content](#content).
 
-## Design options
+## Options
 
-`design` (`Design`, defaults in `DEFAULT_DESIGN`) is how the book looks and is made. Colours are CSS colours.
+### `createBook` and `createShelf`
 
-### Shape and size
+| Option | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `design` | `Partial<Design>` | `DEFAULT_DESIGN` | How the book looks and is made ([below](#design)). A book only; a shelf's books carry their own. |
+| `params` | `Partial<Params>` | `DEFAULT_PARAMS` | The feel: the engine's tuning values. `PARAM_KEYS` lists them and `PARAM_RANGES` gives each a sensible range. |
+| `backend` | `"auto"`, `"webgpu"`, `"webgl"` | `"auto"` | Which build to run. `"auto"` takes WebGPU when the browser has a usable adapter. |
+| `maxDpr` | number | 2 | The largest device-pixel ratio it renders at. |
+| `readMode` | `boolean`, `"auto"` | `"auto"` | One page at a time on phones ([Read mode](#read-mode)). `"auto"` turns it on for a coarse pointer under 700 px wide. |
+| `sound` | boolean | `false` | Paper and board sounds ([Sound](#sound)). |
+| `openable` | boolean | `true` | `false` keeps the book shut. A book only. |
+| `onPage`, `onOpen`, `onClick`, `onSelect` | functions | | [Events](#events). |
+| `books` | `ShelfBook[]` | | A shelf's books, left to right. A shelf only. |
+| `selected` | number | 0 | The shelf's book in hand at the start. |
+| `hint` | boolean | `false` | Nudges the shelf's row once at the start, to show it moves. |
 
-| Option | Default | What it is |
-| --- | --- | --- |
-| `leaves` | 120 | Leaves in the book, the first and last the endpapers. At most 1600 (3,196 pages), as a lectern Bible or an unabridged dictionary has; a zine 32. What a large book costs: [PERFORMANCE.md](PERFORMANCE.md#very-large-books). Given `pages` and no `leaves`, the book takes as many as the pages need (`leavesFor()`). |
-| `page` | 1 | The page it opens at: leaves on the left. |
-| `open` | `true` | Whether it starts open. Closed, it shows its front board and a click opens it. |
-| `thickness` | 3.374 | The book's thickness in the reference book's units (3.374 is the reference). |
-| `aspect` | `DEFAULT_ASPECT` | The page's width over its height. See below. |
-| `dark` | `false` | The dark theme's lights (the page behind the canvas should be dark too). |
+A book's options also take the [content fields](#content).
 
-`DEFAULT_ASPECT` is about 0.656, a novel's portrait page. 1 is square, 1.4 landscape, 0.48 tall and narrow. The page keeps its area, so on a shelf a landscape book stands shorter and wider than its neighbours (all standing on one seat, the row parting further round a wider face-out book). A book on its own, closed or open, is fitted to the view as the reference's page is, by its width or its height.
+### Design
 
-Everything follows the shape: the boards, the spine and the blocks, the page images and the text over them, the camera's framing, read mode and the hand's turn. Lay its pages out at the same `aspect` (`paginate()`); its cover's boards are drawn in its proportions (`CoverLayout.boardAspect`).
+`design` (`Design`, defaults in `DEFAULT_DESIGN`) is how the book looks and is made. Colours are CSS hex colours.
 
-### Binding
+#### Shape and size
+
+| Option | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `leaves` | number | 120 | Leaves in the book, the first and last the endpapers. At most 1600 (3,196 pages); a zine at most 32. Given `pages` and no `leaves`, the book takes as many as the pages need (`leavesFor()`). Large books: [PERFORMANCE.md](PERFORMANCE.md#very-large-books). |
+| `page` | number | 1 | The page it opens at, counted as leaves on the left. More than three leaves in, the leaves before it riffle over as it opens. |
+| `open` | boolean | `true` | Whether it starts open. Closed, it shows its front board. |
+| `thickness` | number | 3.374 | The book's thickness in the reference book's units. |
+| `aspect` | number | `DEFAULT_ASPECT` (about 0.656) | The page's width over its height. 1 is square, 1.4 landscape, 0.48 tall and narrow. |
+| `dark` | boolean | `false` | The dark theme's lights. The page behind the canvas should be dark too. |
+
+A page of another `aspect` keeps its area. On a shelf a landscape book stands shorter and wider than its neighbours. On its own, a book is fitted to the view. Lay out its pages at the same `aspect` (`paginate()`), and draw its boards in their own proportions (`CoverLayout.boardAspect`).
+
+#### Binding
+
+| Option | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `binding` | `Binding` | `"case"` | How it is bound. See below. |
+| `zine` | boolean | `false` | The same as `binding: "zine"`. |
+| `bound` | `"side"`, `"top"` | `"side"` | `"top"` binds it along its top edge, as a notepad or wall calendar ([Top-bound books](#top-bound-books)). |
 
 | `binding` | What it is |
 | --- | --- |
-| `"case"` (default) | A hardcover, its boards hinged at the spine, endpapers inside. |
-| `"paperback"` | A soft cover glued flush to the block: no boards and no overhang. Its first and last leaves are the cover (the front and back of the art, printed on coated card with the cover's foil, varnish and emboss), turning as a stiffer leaf does (bending 0.45 of a page's bend, curling 0.4 of its curl as it opens and under the hand), with a flat glued spine across the block's back. |
-| `"spiral"` | Wire-bound: a coil through holes along the spine edge, the leaves turning flat round it with no gutter curve (a gap where the coil is). See [Spirals](#spirals). |
-| `"board"` | A board book: a hardcover's boards over a few leaves of thick card that turn flat and uncurled about the spine, their thickness showing at their edges as they turn, their fore-edge corners (and the boards') rounded. Give it few leaves and a good thickness: Book Studio's has 10 at 4.2. |
-| `"stab"` | Thread-bound (stab-sewn), as Chinese, Japanese and Korean books are. See [Thread-bound books](#thread-bound-books). |
-| `"accordion"` | Accordion-folded, a screenfold as the Maya codices and East Asian folded books are. See [Accordions](#accordions). |
-| `"scroll"` | One long sheet rolled on two wooden rollers. See [Scrolls](#scrolls). |
-| `"zine"` | A zine (the same as `zine: true`): at most 32 leaves, paper covers, no boards, every leaf live, stiffer paper that bends half as far. Tapping a cover closes it. |
+| `"case"` | A hardcover: boards hinged at the spine, endpapers inside. |
+| `"paperback"` | A soft cover glued flush to the block. Its first and last leaves are the cover, printed with the cover art, foil, varnish and emboss, and turning as stiffer leaves. |
+| `"spiral"` | Wire-bound. The leaves turn flat round a coil, with no gutter curve. |
+| `"board"` | A board book: a few leaves of thick card between hardcover boards, turning flat, corners rounded. Give it few leaves and a good thickness (Book Studio uses 10 leaves at 4.2). |
+| `"stab"` | Thread-bound, as Chinese, Japanese and Korean books are. |
+| `"accordion"` | A screenfold: one long strip folded back and forth between two boards. |
+| `"scroll"` | One long sheet rolled on two wooden rollers. |
+| `"zine"` | A stapled booklet: at most 32 leaves, paper covers, stiffer paper. Tapping a cover closes it. |
 
-A zine and a binding other than the hardcover's draw their parts from a chunk of the engine of their own, loaded only when a book needs it.
+Bindings other than the hardcover download their drawing code only when a book uses them.
 
-#### Spirals
+**Spiral.** Its covers are its first and last leaves (`covers: "paper"`) or card over them (`covers: "board"`). Open, its left-hand side folds all the way round behind it, as a notebook is held: call `book.fold()` (`fold(false)` brings it back), or drag a left-hand page on to the left past an eighth of the view. A press on the left-hand side unfolds it.
 
-A spiral's covers are its first and last leaves (`covers: "paper"`, the default) or card over them (`covers: "board"`). Open, its left-hand side folds all the way round behind it, as a notebook is held: call `book.fold()` (`fold(false)` brings it back), or drag a left-hand page on to the left past an eighth of the view and let go. A press on the left-hand side unfolds it. Pages turned while it is folded go round behind with the rest.
+**Thread-bound.** No boards and no glued spine. The block is sewn through four holes near the spine edge in the `headbands` colour, or silk white. Its first and last leaves are soft paper covers showing the cover art. Each leaf is a sheet folded at the fore-edge. Give it thin, floppy pages (`params.flop`, `params.curlRad`).
 
-#### Thread-bound books
+**Accordion.** Each leaf is two panels of the strip, and a turn unfolds the strip at the spine edge. Turning reads one face. To see both:
 
-A thread-bound book has no boards and no glued spine. The block is sewn through four holes near its spine edge with silk thread. The thread runs along the cover between the holes, round the spine edge at each and round the head and foot at the end ones, in the `headbands` colour if one is given, else silk white.
-
-Its first and last leaves are soft paper covers showing the cover's art. They turn as a leaf a little stiffer than the pages on their way over (down to 0.8 of a page's bend half way, 0.75 of its curl) and lie on their stack as a page does. Each leaf is a sheet folded at the fore-edge, so the fore-edge shows rounded folds and the spine edge the cut edges, stitched. Give it thin, floppy pages (`params.flop`, `params.curlRad`).
-
-#### Accordions
-
-An accordion is one long strip folded back and forth between two boards, with no spine. Each leaf is two of its panels folded at the fore-edge and joined to the next by a fold at the spine edge. A turn unfolds the strip there and the leaf goes over flat about that fold (no gutter curve, a little curl under the hand). Its boards are 0.16 card over its first and last leaves (the cover's art outside, blank paper inside, as the strip's end panels pasted down). Both edges of the stack show the strip's zigzag of folds.
-
-Turning reads one face of the strip. The strip pulls out flat to show both:
-
-- `book.unfold()` pulls the strip out flat as a frieze between its boards, a few panels across. A drag on past its last page, or turning on past it, pulls it out too. A shut book opens first.
-- Out, drag it (or use the arrow keys, Page Up and Down, Home and End) to move along it, and zoom with the wheel, a pinch or + and −.
-- `turnOver()`, a click or Enter turns it over about its long axis to its reverse: `content.reverse`, the strip's other face panel by panel, each back in its place.
+- `book.unfold()`, or turning on past the last page, pulls the strip out flat between its boards. A shut book opens first.
+- Out, drag it (or use the arrow keys, Page Up and Page Down, Home and End) to move along it, and zoom with the wheel, a pinch or + and −.
+- `turnOver()`, a click or Enter turns it over to its reverse, `content.reverse`.
 - `unfold(false)` or Escape folds it back in.
 
-#### Scrolls
+**Scroll.** The sheet is rolled along: the two pages a spread would show lie flat between rollers in the `cover` colour. A drag, a key, `next()` or `goTo()` rolls it as it would turn a leaf (two pages to a leaf). Shut, the rollers lie together.
 
-A scroll is one long sheet rolled on two wooden rollers (in the `cover` colour) with turned handles past the head and the foot. It is read by rolling it along: the two pages a spread would show lie flat between the rollers, each roller as thick as the sheet wound on it. A drag, a key, `next()` or `goTo()` rolls the sheet on as it would turn a leaf (two pages to a leaf). Shut, the rollers lie together.
+#### Covers and case
 
-### Covers and case
+| Option | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `cover` | colour | `"#2b3352"` | The board cloth. |
+| `accent` | colour | `"#b89450"` | The foil on the boards (and a zine's cover print). |
+| `covers` | `"paper"`, `"board"`, `"limp"` | `"paper"` | A spiral book's covers: its first and last leaves, or card over them. On a hardcover, `"limp"` is soft leather in place of boards, as pocket Bibles and diaries have. |
+| `yapp` | boolean | `false` | Limp covers that overhang the block and fold round its fore-edge, head and foot, closed at the corners (rounded ones too). |
+| `jacket` | boolean | `false` | A dust jacket over a hardcover. The cover art goes on the jacket, whose atlas gains flaps (`CoverLayout.frontFlap`, `backFlap`). The case under it is the plain `cover` cloth. |
+| `spine` | `"round"`, `"flat"` | `"round"` | The spine's back. |
 
-| Option | Default | What it is |
-| --- | --- | --- |
-| `cover` | `"#2b3352"` | The board cloth. |
-| `accent` | `"#b89450"` | The foil on the boards (and a zine's cover print). |
-| `covers` | `"paper"` | A spiral book's covers: `"paper"` (its first and last leaves) or `"board"` (card over them). On a hardcover, `"limp"`: see below. |
-| `yapp` | `false` | Limp covers that overhang the block, folded round its fore-edge, head and foot. |
-| `jacket` | `false` | A dust jacket over a hardcover. |
-| `spine` | `"round"` | The spine's back: `"round"` or `"flat"`. |
+#### Paper
 
-`covers: "limp"` on a hardcover is soft leather instead of boards, as pocket Bibles, prayer books and diaries are bound. It is hinged at the spine as boards are (so open, it lies under the blocks as they do), but it flexes along its length as the closed book swings in the hand, and its edge past the block droops back as the book opens. With `yapp: true` it overhangs the block and folds round its fore-edge, head and foot, the two covers' edges meeting over it shut and relaxing open.
+| Option | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `paper` | colour | `"#ffffff"` | The paper's colour. |
+| `ink` | colour | `"#2a2824"` | The text's colour. |
+| `endpaper` | colour | `"#ffffff"` | The endpapers' stock, printed all over with a small mark in a little of the ink. |
+| `stock` | `"paper"`, `"vellum"` | `"paper"` | `"vellum"` is prepared skin, as medieval manuscripts use: stiffer, warm where light comes through, a little translucent, and cockled: the top leaf of each stack and the leaves in the air rise in slow waves of their own that catch a raking light. Book Studio's Vellum leaves feel matches it. |
+| `showThrough` | number, 0 to 1 | 0 | Thin paper, as a Bible's India paper is: each page's other side shows faintly through, mirrored. |
 
-`jacket: true` is printed paper 0.025 off the case, 0.07 short of the boards at head and foot, its flaps (0.3 of a board's width) folded round the fore-edges inside the boards. The cover's art goes on the jacket, whose atlas gains its flaps: `CoverLayout.backFlap` beside the swatch and `frontFlap` at the right, the boards narrowed to half the atlas's height each. `art: { frontFlap, backFlap }` place pictures on them, and `case` wraps the whole jacket, flaps and all. The case under it is the design's plain cloth, showing at the head and foot and inside the boards past the flaps. On a shelf the jacket's spine shows.
+#### Edges and details
 
-### Paper
+| Option | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `edges` | `"plain"`, `"gilt"`, `"sprayed"`, `"deckled"` | `"plain"` | The page edges' finish. Gilt and sprayed use `edgeColor`. Deckled is rough-cut. |
+| `edgeColor` | colour | `"#c9a24a"` | The gilt's or the spray's colour. |
+| `ribbon` | colour, array of up to three, or `null` | `null` | Ribbon bookmarks. Each runs down the gutter of the page it marks, its tail hanging from the foot. |
+| `ribbonPages` | `(number \| null)[]` | `[]` | The page each ribbon marks, counted as `page` is. `null` (the default) marks the page the book is open at. |
+| `headbands` | colour or `null` | `null` | A bead of thread at the head and foot of the spine. On a thread-bound book, its thread's colour. |
+| `thumbIndex` | `true` or up to 26 labels | `false` | Half-moon notches down the fore-edge, as a dictionary has. `true` gives the alphabet grouped as a dictionary's (`THUMB_LETTERS`). Labels are up to four letters or digits. |
+| `thumbPages` | `number[]` | `[]` | Each thumb-index section's first page. Sections without one spread evenly. |
+| `corners` | `"square"`, `"round"` | `"square"` | Rounded fore-edge corners on the leaves, the blocks and the boards. |
 
-| Option | Default | What it is |
-| --- | --- | --- |
-| `paper` | `"#ffffff"` | The paper's colour. |
-| `ink` | `"#2a2824"` | The text's colour. |
-| `endpaper` | `"#ffffff"` | The endpapers' stock, printed all over with a small mark in a little of the ink: pasted inside the boards and as the first and last leaves. |
-| `stock` | `"paper"` | `"vellum"`: prepared skin, as medieval manuscripts are written on. |
-| `showThrough` | 0 | 0 to 1: thin paper, as a Bible's or a dictionary's India paper is, each page's other side faintly visible through it, mirrored as it lies behind. |
+#### Hardware
 
-Vellum leaves bend less on their way over (down to 0.72 of a page's bend half way, lying on their stack at rest) and curl half as much under the hand. They are warm where the light comes through, a little translucent and cockled: the top leaf of each stack and the leaves in the air rise in slow waves of their own, the same as they lie and turn, that catch a raking light. Book Studio's Vellum leaves feel gives it the motion to match.
+| Option | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `clasps` | 0, 1 or 2 | 0 | Metal clasps over a hardcover's fore-edge. They swing open before the boards move and shut after them. |
+| `bosses` | boolean | `false` | Metal corner pieces and a domed boss on each board. |
+| `metal` | colour | `"#b88a45"` | Their colour (brass). |
 
-### Edges and details
+#### Top-bound books
 
-| Option | Default | What it is |
-| --- | --- | --- |
-| `edges` | `"plain"` | `"gilt"` in `edgeColor`, dark but for its glints of the key light; `"sprayed"` in `edgeColor` over the paper's grain; or `"deckled"`, rough-cut and uneven. |
-| `edgeColor` | `"#c9a24a"` | The gilt's or the spray's colour. |
-| `ribbon` | `null` | A ribbon bookmark: a colour, or an array of up to three. |
-| `ribbonPages` | `[]` | The page each ribbon marks, counted as `page` is, or null for the page the book is open at (the default). |
-| `headbands` | `null` | A colour: a bead of thread in that colour and a pale one at the head and foot of the spine. On a thread-bound book, its thread's colour. |
-| `thumbIndex` | `false` | `true`, or up to 26 labels of up to four letters or digits. |
-| `thumbPages` | `[]` | Each thumb-index section's first page, counted as `page` is. |
-| `corners` | `"square"` | `"round"`: the leaves', the blocks' and the boards' fore-edge corners rounded as a board book's are, along the gutter's curve and the boards' hinges. |
-
-A ribbon runs from the head of the spine down the gutter of the page the book is open at, its tail hanging out of the foot and swinging as the cursor pushes the book. Up to three ribbons, as a lectern Bible or a missal has, each mark a place of their own. Ribbons at one place lie side by side out from the gutter. One marking a page further on lies between its leaves, only its tail showing at the foot, until the book is read to it, where it stays as the book is read past.
-
-A thumb index is half-moon notches stepped down the fore-edge as a dictionary's or a Bible's. Each is cut through every leaf before its section, its floor the section's first page with a tab printed there in the cover's colour, the label in the foil's. `true` gives the alphabet grouped as a dictionary's (`THUMB_LETTERS`). The sections spread evenly through the book unless `thumbPages` gives each one's first page.
-
-### Hardware
-
-| Option | Default | What it is |
-| --- | --- | --- |
-| `clasps` | 0 | 1 or 2 metal clasps over a hardcover's fore-edge, hinged on the back board and hooked over a catch on the front. Opening, they swing back off it before the boards may move, and shut after them. |
-| `bosses` | `false` | Metal corner pieces at each board's corners and a domed boss in its middle. |
-| `metal` | `"#b88a45"` | Their colour (brass). |
-
-### Top-bound and right-to-left books
-
-`bound: "top"` binds a book along its top edge, as a notepad or a wall calendar is. `aspect` stays the page as the reader holds it, so 1.4 is a landscape pad.
-
-- It is drawn a quarter turn round: clockwise, in hand about the view's middle, on a shelf about its own while it turns face-out, binding up, standing on its board's long edge.
-- Its pages flip upward over the top, and its page images, the text over them and its boards' art go in turned to read upright.
-- Drag a page up to turn it on and down to turn it back. ArrowUp (or ArrowRight) turns forward, ArrowDown (or ArrowLeft) back.
-- A right-to-left book bound at the top keeps its text right to left but isn't mirrored: it flips upward too.
-
-`dir: "rtl"`, a content field, makes a right-to-left book ([Right to left](#right-to-left)).
+`bound: "top"` draws the book a quarter turn round, binding up. Its pages flip upward over the top, and its page images, text and cover art are turned to read upright. `aspect` stays the page as the reader holds it, so 1.4 is a landscape pad. Drag a page up to turn it on and down to turn it back. ArrowUp or ArrowRight turns forward, ArrowDown or ArrowLeft back. A right-to-left book bound at the top keeps its text right to left and also flips upward.
 
 ## Content
 
-The content fields (`BookContent`) go on `createBook`'s options, on each of a shelf's books, and on `book.setContent({ … })` later.
+The content fields (`BookContent`) go on `createBook`'s options, on each of a shelf's books, and on `book.setContent()`.
 
-| Field | What it is |
-| --- | --- |
-| `title`, `author` | Stamped on the front board and the spine in foil, unless the book has its own cover art. The title is the book's name for screen readers. |
-| `pages` | The pages, two to a leaf, from page 1. |
-| `reverse` | An accordion's other face, panel by panel: `reverse[i]` is the back of page `i + 1` (blank where it is missing). |
-| `pageStyle` | CSS added to every page's stylesheet. |
-| `pageSize` | The width pages are laid out at, in CSS pixels (default 528). |
-| `fonts` | Web fonts the pages use: `[{ family, url, weight?, style? }]`. |
-| `lang` | The text's language (a BCP 47 tag). |
-| `dir` | `"ltr"` (default) or `"rtl"`. |
-| `coverArt` | The book's own cover ([Covers](#covers)). |
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `title`, `author` | string | | Stamped on the front board and spine in foil unless the book has its own cover art. The title is the book's name for screen readers. |
+| `pages` | `PageContent[]` | placeholder pages | The pages, two to a leaf, from page 1. |
+| `reverse` | `PageContent[]` | | An accordion's other face: `reverse[i]` is the back of page `i + 1`. |
+| `pageStyle` | string | | CSS added to every page's stylesheet. |
+| `pageSize` | number | 528 | The width pages are laid out at, in CSS pixels. The height follows `aspect`. |
+| `fonts` | `PageFont[]` | `[]` | Web fonts the pages use: `{ family, url, weight?, style? }`. |
+| `lang` | string | the document's, else English | The text's language (a BCP 47 tag), used for hyphenation and word breaks. |
+| `dir` | `"ltr"`, `"rtl"` | `"ltr"` | The reading direction ([Right to left](#right-to-left)). |
+| `coverArt` | `Cover` | | The book's own cover ([Covers](#covers)). |
 
 ### Pages
 
-`pages` has one entry per page, two to a leaf. Page 1 is the front of the first leaf after the front endpaper. An entry is an HTML string, `{ html }`, `{ text }` for plain text, or nothing for a blank page. The HTML is the book author's, and it is trusted: it is drawn into the page images and put in the page's DOM as given, without sanitizing.
+Page 1 is the front of the first leaf after the front endpaper. An entry is an HTML string, `{ html }`, `{ text }` for plain text, or nothing for a blank page. The HTML is trusted: it is drawn into the page images and put in the page's DOM as given, without sanitising.
 
-Given pages, the book takes as many leaves as they need (unless `design.leaves` says otherwise), and pages without content are blank paper. Without `pages` at all the engine draws its placeholder pages.
+Given pages, the book takes as many leaves as they need (unless `design.leaves` says otherwise). Without `pages` the engine draws placeholder pages.
 
-Every page is laid out at `pageSize` CSS pixels across (the height follows the page's proportions) like a printed page:
-
-- a serif (the platform's `ui-serif`, else its default);
-- margins with a narrower gutter;
-- a running head: the author on versos, the title on rectos, none over a page that opens with a heading;
-- the page number at the foot toward the fore-edge.
-
-`pageStyle` adds CSS: `.b3-page`, `.b3-body`, `.b3-head`, `.b3-folio`, and your content's own selectors.
+Each page is laid out like a printed page: a serif (`ui-serif`), margins with a narrower gutter, a running head (author on versos, title on rectos, none over a page that opens with a heading) and a folio at the foot. `pageStyle` can restyle `.b3-page`, `.b3-body`, `.b3-head`, `.b3-folio` and your own selectors. Lines are justified and hyphenated in the book's `lang`.
 
 ### Paginating
 
-`paginateAsync(html, options)` splits a long text into pages. Pass it the same `pageSize`, `style` (the book's `pageStyle`), `lang`, `dir` and the design's `aspect` (the type block follows the page's proportions).
+`paginateAsync(html, options)` splits a long text into pages. Give it the book's `pageSize`, `style` (its `pageStyle`), `lang`, `dir` and `aspect`.
 
-- It waits for the document's fonts (`document.fonts.ready`) and fetches and decodes every `<img>` as the page images draw it.
-- It lays blocks into the type block until one doesn't fit, and splits that one between words. The rest of it carries `class="b3-cont"`, so it isn't indented again.
-- It keeps a heading off the foot of a page, and honours `break-before: page | right | left`.
-- An image takes its room at the size the page images draw it: its natural size under the pages' `max-width: 100%; height: auto`, unless its attributes or your CSS size it. One that can't be fetched takes none, as it is left out of the page.
+- It waits for `document.fonts.ready` and fetches every `<img>`, measuring each at the size the page images draw it. An image that can't be fetched takes no room, as it is left out of the page.
+- It splits the block that overflows between words. The rest carries `class="b3-cont"`, so it isn't indented again.
+- It keeps a heading off the foot of a page and honours `break-before: page`, `right`, `left`, `recto` and `verso`.
 - The pages come back with your HTML as written.
 
-`paginate()` is the same, synchronous. It measures at once, before any image has loaded. Give it text that has loaded its fonts (`await document.fonts.ready`) and images with `width` and `height` attributes. An `<img>` without a size counts as no height, and the text after it runs off the page.
-
-Lines are justified and hyphenated automatically (`hyphens: auto`) in the book's `lang` (the document's `<html lang>` by default, else English), in the page images and in the paginator alike, so pass it the same `lang` too.
+`paginate()` is the synchronous version. It measures at once, so call it after the fonts load and give every `<img>` a `width` and `height`.
 
 ### Fonts and images
 
-Pages are drawn as images, which can't reach the document's web fonts or images. System fonts need nothing. A web font goes in `fonts: [{ family, url }]`: it is fetched and embedded (same origin or CORS). `<img>` sources are fetched and embedded the same way. An image that can't be fetched, or doesn't decode, is left out of the page, so it draws no broken-image icon.
+Pages are drawn as images, which can't reach the document's web fonts or images. System fonts need nothing. Give web fonts in `fonts: [{ family, url }]`: each is fetched and embedded. `<img>` sources are fetched and embedded the same way. Both must be same-origin or served with CORS. An image that fails to load or decode is left out of the page.
 
 ### Right to left
 
-`dir: "rtl"` makes a right-to-left book (Arabic, Hebrew, Persian, Urdu), on a book or a shelf's book. It is bound on the right and turns from left to right, so page 1 is on the left of its spread with the rectos. A drag from left to right, ArrowLeft or a swipe toward the right turns forward; on a phone read mode swipes the other way. The closed book opens from the left, and the pages' margins, running heads, folios and fore-edges are mirrored.
-
-Its pages' text is set `dir="rtl"`, as are the article beside the canvas and its live region. Pass `paginateAsync()` the same `dir`. With `break-before: right`, a right-to-left book's right-hand page is a verso; `recto` and `verso` say which you mean either way. A shelf can mix the two: its right-to-left books stand in the row as the others do, their spines lettered to read the same way.
+`dir: "rtl"` makes a right-to-left book (Arabic, Hebrew, Persian, Urdu). It is bound on the right and turns from left to right. A drag to the right, ArrowLeft or a swipe toward the right turns forward. The pages' margins, running heads, folios and fore-edges are mirrored, and their text is set `dir="rtl"`. Pass `paginateAsync()` the same `dir`. With `break-before: right`, a right-to-left book's right-hand page is a verso; use `recto` or `verso` to say which you mean either way. A shelf can mix both directions.
 
 ### Commentary pages
 
-`commentaryPage({ main, inner, outer }, options)` returns one page's HTML set as a classic page of the Talmud is: the main text in a block at the head of the page's middle (`share` of the type block's width, half by default), and the two commentaries in smaller type either side of it (`inner` toward the gutter, `outer` toward the fore-edge), each running on beneath it across its half of the page.
+`commentaryPage({ main, inner, outer }, options)` returns one page's HTML set as a classic Talmud page: the main text in a block at the head of the page's middle, and two commentaries in smaller type either side (`inner` toward the gutter, `outer` toward the fore-edge), each running on beneath it.
 
 ```ts
 pages: [commentaryPage({ main: "<p>In the beginning…</p>", inner: "<p><b>John 1:1.</b> In the beginning was the Word…</p>", outer: "<p>…</p>" }, { page: 2 })];
 ```
 
-- It measures the main text once, as `paginate()` measures, so call it in the browser once the fonts are in.
-- Each commentary's column gets a float as tall as the main text on its side, so the commentary flows beside it and then under it.
-- Give it the page it is for (`page`, from 1, which side its gutter is on) and the book's `pageSize`, `style`, `lang`, `dir` (right to left, the gutter and the columns mirror) and `aspect`. `gap` is the space between the blocks (default 10 CSS pixels, scaled with `pageSize`).
-- Its type is `.b3-commentary-main` and `.b3-commentary-gloss` (`.b3-commentary-left`, `.b3-commentary-right`) at no specificity, so `pageStyle` restyles it.
-- A commentary longer than the page runs off its foot.
+| Option | Default | What it is |
+| --- | --- | --- |
+| `page` | 1 | The page it is for, which sets the gutter's side. |
+| `pageSize`, `style`, `lang`, `dir`, `aspect` | the book's defaults | As for `paginate()`. Right to left mirrors the columns. |
+| `share` | 0.5 | How much of the type block's width the main text takes. |
+| `gap` | 10 | The space between the blocks in CSS pixels, scaled with `pageSize`. |
 
-Book Studio's Book section opens a sample (`?commentary`, in Hebrew with `?rtl`): Genesis 1 with passages bearing on it, from the King James Version or the Hebrew.
+It measures the main text, so call it in the browser once the fonts are in. Its classes (`.b3-commentary-main`, `.b3-commentary-gloss`, `.b3-commentary-left`, `.b3-commentary-right`) have no specificity, so `pageStyle` overrides them. A commentary longer than the page runs off its foot.
 
-### Gold on the pages
+### Gold
 
-Anything a page paints with `var(--gold)` is laid as burnished gold, as an illuminated manuscript's initials and borders are. That covers a fill, a stroke, a text or background colour, a border or a gradient, in the page's HTML or in `pageStyle`.
+Anything a page paints with `var(--gold)` is laid as burnished gold, as in an illuminated manuscript: a fill, stroke, text or background colour, border or gradient, in the page's HTML or in `pageStyle`.
 
 ```ts
 pages: [`<p><svg width="40" height="40"><rect width="40" height="40" style="fill: var(--gold)"/></svg>In principio…</p>`];
 ```
 
-The gold is a metal, dark but for the room it mirrors. It glints where the page's bend or the pointer's light turns the key light or the spot toward the eye, and its edges stand up a little as gold on raised gesso does. A partly transparent gold (`opacity`, an `rgba` over it) is that much gold. Pages without it are drawn as before and cost nothing more. `--gold` is the engine's: a page shouldn't set it. How it is drawn: [ARCHITECTURE.md](ARCHITECTURE.md#gold).
+The gold is dark except where it catches the light as the page bends or the pointer moves. A partly transparent gold is that much gold. Pages without it cost nothing extra. Don't set `--gold` yourself.
 
 ## Covers
 
-A book's case is drawn from an atlas 1.5 times as wide as it is high, laid out as the case opened flat and seen from outside, in units of its height:
+`coverArt` (`Cover`) gives a book its own case. It is drawn into an atlas 1.5 times as wide as it is high, laid out as the case opened flat and seen from outside, in units of its height:
 
 | Region | Span |
 | --- | --- |
@@ -337,13 +315,13 @@ A book's case is drawn from an atlas 1.5 times as wide as it is high, laid out a
 | The spine (head up) | `[0.7, 0.85)` |
 | The front board | `[0.85, 1.5)` |
 
-Each board's region is its whole outside, from the spine joint to the fore-edge and from square to square. The spine's is its whole round, whatever the book's thickness: draw spine art at the spine's own proportions (`layout.spineAspect`, its width over its height) and it is squeezed into the strip. Spine lettering conventionally runs from head to foot with the letters' tops toward the front board. The swatch is the colours foil takes as the board turns and moves in view (its middle faces the viewer): a gradient of one metal for gold or copper foil, a rainbow for holographic foil (with `foilSilver: 1`).
+Each board's region is its whole outside. The spine's region is its whole round at any thickness, so draw spine art at `layout.spineAspect` and it is squeezed into the strip. The swatch is the colours foil takes as the board turns: a gradient of one metal for gold or copper, a rainbow for holographic foil (with `foilSilver: 1`).
 
 ```ts
 const book = await createBook(canvas, {
   title: "Built to Last",
   coverArt: {
-    // An image of the whole atlas (URL, <img>, canvas, ImageBitmap…), or of its parts:
+    // An image of the whole atlas (URL, <img>, canvas, ImageBitmap, Blob…), or of its parts:
     art: { front: "/covers/front.jpg", spine: "/covers/spine.jpg", back: "/covers/back.jpg" },
     foil: "/covers/foil.png", // white where foil is stamped, in the atlas layout
     gloss: { front: glossCanvas }, // white where it is varnished
@@ -359,200 +337,164 @@ const book = await createBook(canvas, {
 });
 ```
 
-The passes start as follows: `art` as the design's `cover` colour with a gold-like swatch made from its `accent`; `foil` and `gloss` black (none); `emboss` mid-grey (flat). Foil is pressed in a little wherever it is. Without `art` or `draw`, a book is its design's colour with its `title` and `author` stamped in foil (untitled, a made-up title). A right-to-left book's art is mirrored for it.
+| `Cover` field | What it is |
+| --- | --- |
+| `art`, `foil`, `gloss`, `emboss` | An image of the whole atlas or of its parts: `front`, `spine`, `back`, `swatch`, `case` (back, spine and front as one), and with a jacket `frontFlap`, `backFlap`. |
+| `draw(g, pass, layout)` | Draws a pass (`"art"`, `"foil"`, `"gloss"`, `"emboss"`) after the images, the context scaled to the layout. |
+| `material` | What the case is made of (below). |
+| `animate` | Whether moving art plays (default `true`). |
 
-`draw(g, pass, layout)` runs for each pass (`"art"`, `"foil"`, `"gloss"`, `"emboss"`) with the context already scaled to the layout (gloss and emboss are kept at half size). `layout` gives the regions as pixel rectangles (`swatch`, `back`, `spine`, `front`), `spineAspect` and the design's `cover` and `accent`. Helpers:
+The art starts as the design's `cover` colour with a swatch made from its `accent`. Foil and gloss start black (none) and the emboss mid-grey (flat). Without `art` or `draw`, a book is its `cover` colour with its `title` and `author` stamped in foil. Images given as URLs must be same-origin or served with CORS. A right-to-left book's art is mirrored for it.
+
+`layout` (`CoverLayout`) gives the regions as pixel rectangles (`swatch`, `back`, `spine`, `front`, and a jacket's flaps), `spineAspect`, `boardAspect` and the design's `cover` and `accent`. `coverLayout()` computes one. Helpers:
 
 - `onSpine(g, layout, (across) => …)` turns the context to write down the spine in its own proportions.
-- `onBoard(g, layout, "front", (width) => …)` draws a board in its own proportions (`layout.boardAspect`, its width over its height: 0.65 for the reference's page, which fills its region as it is). Another shape's board is squeezed or stretched across into its region, and placed sources are fitted to the board's own proportions.
+- `onBoard(g, layout, "front", (width) => …)` draws a board in its own proportions.
 - `metalSwatch(g, layout.swatch, colour)` paints a metal's swatch.
-
-`material` (`CoverMaterial`) sets what the case is made of:
-
-| Field | What it sets |
-| --- | --- |
-| `grain` | `"cloth"` (default), `"board"` for paper over board, `"paper"` or `"none"`, each with its own cloth defaults. |
-| `shininess`, `reflectiveness` | The case's highlight. |
-| `grainBump`, `embossBump` | How much the grain and the emboss raise it. |
-| `foilSpecular` (negative dulls it), `foilDetail` (how fast its colour sweeps the swatch), `foilOpacity`, `foilOffset`, `foilSilver` | The foil. |
-| `glossOpacity`, `glossSpecular`, `glitter` | Varnish and glitter. |
-| `clothGloss`, `clothSheen`, `clothWeave`, `clothFibre`, `clothSheenRoughness`, `clothWrap` | The bare cloth. |
-
-`coverMaterial(partial)` gives a material with every value it leaves out at its default (`coverMaterial()` is the default material). A shelf's books take `coverArt` too. Images given as URLs must be same-origin or served with CORS.
 
 ### Placed sources
 
-A source can be placed rather than stretched, anywhere a source goes, moving or not: `{ source, fit, x, y }`. `fit` is `"fill"` (the default), `"cover"` (filling the region at the source's own proportions, cropped) or `"contain"` (whole, the cloth round it). `x` and `y` (0 to 1, 0.5 by default) say where it sits, as CSS's `object-fit` and `object-position` do. Beside the four parts, `case` is the back board, the spine and the front board as one, the swatch left as it is: `art: { case: { source: file, fit: "cover", y: 0.3 } }` wraps a picture round the book.
+Anywhere a source goes, it can be placed: `{ source, fit, x, y }`. `fit` is `"fill"` (the default, stretched), `"cover"` (filling the region at the source's own proportions, cropped) or `"contain"` (whole, cloth round it). `x` and `y` (0 to 1, default 0.5) position it, as CSS's `object-position` does. `art: { case: { source: file, fit: "cover", y: 0.3 } }` wraps one picture round the book.
 
 ### Moving covers
 
-A video or an animated image plays on the case when it is a cover's `art`, over the whole atlas or as any of its parts: a `<video>`, or a URL, `Blob` or `File` of a video (MP4, QuickTime, WebM) or of an animated GIF, WebP, PNG (APNG) or AVIF. A photo or a clip from a file input goes straight on:
+A video or animated image plays on the case when it is a cover's `art`: a `<video>`, or a URL, `Blob` or `File` of an MP4, QuickTime or WebM video, or of an animated GIF, WebP, PNG (APNG) or AVIF.
 
 ```ts
 input.onchange = () => book.setContent({ title: "Summer", coverArt: { art: { front: { source: input.files![0], fit: "cover" } } } });
 ```
 
-- It plays muted and looped while the book is on screen and shut: the book in hand at the clip's own rate up to 30 frames a second, a shelf's other books on screen their spines only, 10 a second, holding still while the row moves.
-- Nothing plays off screen, while the book in hand is open or while the page is hidden. With reduced motion it shows its first frame, and so does a cover with `animate: false`.
-- A `<video>` you pass is yours to play and pause: its frames show as they come.
-- The frame loop draws only as often as frames change. Each new frame redraws only the moving regions (with `draw`'s art over them) and uploads that strip, read back and mipmapped in a worker. A book whose covers don't move loads none of this (it is a chunk of its own).
-- Videos play in the browser's own `<video>`. Animated images decode with WebCodecs' `ImageDecoder` (Chrome, Edge and Firefox); without it, as in Safari, an animated image shows its first frame.
-- A Blob's kind is read from its type or its first bytes, a URL's from its extension (`.mp4`, `.m4v`, `.mov`, `.webm`, `.ogv`; `.gif`, `.apng`, `.webp`, `.avif`), so give an animated PNG as a Blob or name it `.apng`.
-- A frame is stretched over its region as an image is. `foil`, `gloss` and `emboss` take videos and animated images too, as their first frame. `draw`'s art goes over moving art every frame, as it does over a still.
+- It plays muted and looped while the book is on screen and shut: up to 30 frames a second in hand, 10 a second on a shelf's other spines.
+- It holds still off screen, while the book is open, while the row moves and while the page is hidden. With reduced motion, or `animate: false`, it shows its first frame.
+- A `<video>` you pass is yours to play and pause.
+- A URL's kind is read from its extension, a Blob's from its type or first bytes. Give an animated PNG as a Blob or name it `.apng`.
+- `foil`, `gloss` and `emboss` take a moving source's first frame. `draw`'s art goes over every frame.
+- A book whose covers don't move never loads this code.
 
-What a moving cover costs: [PERFORMANCE.md](PERFORMANCE.md#moving-covers).
+Costs: [PERFORMANCE.md](PERFORMANCE.md#moving-covers).
+
+### Material
+
+`material` (`CoverMaterial`) sets what the case is made of. `coverMaterial(partial)` returns a full material with defaults filled in.
+
+| Field | Default | What it sets |
+| --- | --- | --- |
+| `grain` | `"cloth"` | `"cloth"`, `"board"` (paper over board), `"paper"` or `"none"`. Sets the cloth defaults. |
+| `shininess`, `reflectiveness` | 8, 0.35 | The case's highlight. |
+| `grainBump`, `embossBump` | 0.05, 0.12 | How much the grain and the emboss raise it. |
+| `foilSpecular`, `foilDetail`, `foilOpacity`, `foilOffset`, `foilSilver` | 0.4, 2, 1, 0, 0 | The foil: extra highlight (negative dulls it), how fast its colour sweeps the swatch, coverage, start in the swatch, and silver. |
+| `glossOpacity`, `glossSpecular`, `glitter` | 0.06, 0.5, 0 | Varnish and glitter. |
+| `clothGloss`, `clothSheen`, `clothWeave`, `clothFibre`, `clothSheenRoughness`, `clothWrap` | by `grain` | The bare cloth. |
 
 ## Interaction and accessibility
 
 | Input | What it does |
 | --- | --- |
-| Click, Enter | Opens a closed book (on a shelf, a click on the face-out book). A click on a spine takes that book. |
-| Escape | Closes the book (or folds an accordion's strip back in). |
-| Drag a page, click, ← and →, Page Up and Page Down | Turns a page. A right-to-left book turns forward with ArrowLeft, a top-bound one with ArrowUp (or ArrowRight). |
+| Click, Enter | Opens a closed book (on a shelf, the face-out book). A click on a spine takes that book. |
+| Escape | Closes the book, or folds an accordion's strip back in. |
+| Drag a page, click, ← and →, Page Up and Page Down | Turns a page. A right-to-left book turns forward with ArrowLeft, a top-bound one with ArrowUp or ArrowRight. |
 | Home, End | The first and last pages. |
 | Drag the closed book | Turns it over in the hand (a book on its own). |
-| Hover, flick the fore-edge | Lifts a bunch of leaves there, and sends them over. |
+| Hover, flick the fore-edge | Lifts a bunch of leaves there and sends them over. |
 | ← and →, a drag, a sideways wheel | Steps along a shelf while the book in hand is shut. |
 | A letter or digit, a click on a notch | Goes to that thumb-index section, opening a shut book at it. |
-| Alt (Option) | The text over the pages takes the pointer, to select it. |
+| Alt (Option) | Lets the text over the pages take the pointer, to select it. |
 
-With reduced motion turned on, opening and turning land at once instead of swinging over, and moving covers show their first frame.
+With reduced motion, opening and turning land at once and moving covers show their first frame.
 
-The canvas is labelled for screen readers with the title and where it is open ("Built to Last, book. Open at pages 12–13 of 240."), and described (`aria-describedby`) with how to work it. Next to it, visually hidden, is the open spread as real HTML: an `<article>` with the title as its heading and each page's content in a region labelled "Page N", the same HTML its image was drawn from. Screen readers read it, and find-in-page and copy reach it; read mode uses it too.
+The canvas is labelled with the title and where the book is open ("Built to Last, book. Open at pages 12–13 of 240.") and described with how to work it. Beside it, visually hidden, is the open spread as real HTML, which screen readers, find-in-page and copy reach. A polite live region announces each turn once it settles. The canvas shows a focus ring for keyboard focus (`:focus-visible`; your own outline rules win).
 
-A polite live region announces a turn once it has settled ("Pages 12–13 of 240", "Opened at page 1 of 240", "Closed", on a shelf "Moby-Dick, 1 of 11"). A jump, or an arrow key held down, is announced once, at its end. The canvas shows a focus ring for keyboard focus (`:focus-visible`; your own outline rules win).
+At rest, the spread's text also lies transparent over the 3D pages, each word where the engine draws it, so it can be selected, copied and found. A press still turns the page; hold Alt (Option) to select instead. The text hides while anything moves. Touch doesn't select it. Chinese, Japanese and Thai are cut into words with `Intl.Segmenter`.
 
-While the open book is at rest, the spread's text also lies over the 3D pages, transparent, so it can be selected and copied and the browser's find lands on the page. It has the page images' own layout, each word placed where the engine draws it. Chinese, Japanese and Thai, written without spaces, are cut into words with `Intl.Segmenter` in the text's `lang`.
-
-- A press on the page still turns it. Hold Alt (Option on a Mac) and the text takes the pointer instead: drag to select, double-click a word, triple-click a paragraph.
-- The text hides while anything moves and comes back when it rests, a selection with it.
-- It is hidden from screen readers (`aria-hidden`), which read the article beside the canvas.
-- Touch doesn't select it.
-
-## Events
+### Events
 
 | Option | Called |
 | --- | --- |
 | `onPage(page)` | When the open page changes (leaves on the left). On a shelf, the book in hand's. |
-| `onOpen(open)` | When the book (or the shelf's book in hand) starts to open (`true`) or close. |
-| `onClick()` | For a click or tap on the closed book (not a drag that turns it) and for Enter on it, whether or not it opens. A book that doesn't open can be a link. |
+| `onOpen(open)` | When the book, or the shelf's book in hand, starts to open (`true`) or close. |
+| `onClick()` | For a click, tap or Enter on the closed book (a drag that turns it doesn't count), whether or not it opens. A book that doesn't open can be a link. A book only. |
 | `onSelect(index)` | On a shelf, when another book is picked. |
 
-## Read mode
+### Read mode
 
-On a phone (a coarse pointer under 700 px wide, or `readMode: true`) the open book reads one page at a time. Swipe between the two pages, pinch to zoom, and hold a page or swipe on past the edge to turn it. A top-bound book's pages are one above the other: swipe up and down. `readMode: false` turns it off, and `setReadMode(on)` switches it later.
+On a phone (a coarse pointer under 700 px wide, or `readMode: true`) the open book reads one page at a time. Swipe between the two pages, pinch to zoom, and hold a page or swipe on past the edge to turn it. A top-bound book's pages sit one above the other. `readMode: false` turns it off, and `setReadMode(on)` switches it later.
 
-## Sound
+### Sound
 
-Sound is off unless asked for. `sound: true` (on `createBook` or `createShelf`, or later `setSound(true)`) gives the book a voice made in the browser with Web Audio, no recordings:
+Sound is off by default. `sound: true`, or later `setSound(true)`, gives the book a voice made with Web Audio: a paper rustle while a leaf moves, a settle as it lands, a riffle as leaves go over together, and a thump from the boards. Browsers only let audio start from a gesture, so it starts at the first press or key after it is turned on. It is suspended while the page is hidden.
 
-- a soft paper rustle while a leaf moves, louder and brighter the faster it turns;
-- a light settle as it lands on its stack;
-- a riffle as leaves turning together go over, a tick a leaf;
-- a muted thump as the front board lands open or the boards shut.
+### Snapshots
 
-Browsers only let audio start from a gesture, so it starts at the first press or key after it is turned on. It is suspended while the page is hidden, and kept quiet.
+`await book.snapshot({ width: 360, type: "image/webp" })` (and `shelf.snapshot()`) resolves to a Blob of the next frame. It is transparent where the page behind shows through.
 
-## Snapshots
+| Option | Default | What it is |
+| --- | --- | --- |
+| `width` | the canvas's width in device pixels | The image's width, at most the canvas's. The height keeps its proportions. |
+| `type` | `"image/png"` | As `canvas.toBlob` takes it. |
+| `quality` | | 0 to 1, for a lossy type. |
 
-`await book.snapshot({ width: 360, type: "image/webp" })` (and `shelf.snapshot()`) resolves to a Blob of the next frame, drawn as usual (a book at rest draws one more). It is copied in that frame's own task, since neither build keeps a frame's pixels once it is shown, so a copy made later reads blank.
-
-- It is transparent where the page behind the canvas shows through, and a moving cover is caught at the frame it is on.
-- `width` (at most the canvas's own, in device pixels) keeps the canvas's proportions. `type` and `quality` are as `canvas.toBlob` takes them (default `image/png`).
-- Nothing runs until it is called. It rejects if the book is destroyed first or the GPU fails.
-- In Chromium at 1280 by 800 and DPR 2 the copy inside the frame takes about 0.1 ms. A 360-wide WebP arrives 11 to 15 ms after the call on WebGPU and 29 to 73 ms on WebGL (the extra frame and the encoding), a full-size PNG in about 95 ms and 110 to 310 ms.
+It costs nothing until called, and rejects if the book is destroyed first or the GPU fails.
 
 ## Browser support
 
-- **WebGPU** is used when the browser has a usable adapter (`backend: "auto"`).
-- **WebGL 2** is the fallback, a build of the same code. It carries naga's WGSL-to-GLSL translator and only loads where WebGPU isn't available. `backend: "webgl"` forces it.
-- **Safari and WebKit.** Animated cover images show their first frame (there is no WebCodecs `ImageDecoder`). WebKit decodes a large picture inside a page image only once that image is first drawn, so a page with pictures is drawn once, small, and given 150 ms first. Safari's WebGPU waits on the GPU to copy a page into the store (8 to 13 ms a page), so after two slow copies in a row the pages go in as pixels.
-- **Firefox** decodes animated cover images with WebCodecs, as Chrome and Edge do.
+- **WebGPU** is used when the browser has a usable adapter.
+- **WebGL 2** is the fallback, a build of the same code. It loads only where WebGPU isn't available; `backend: "webgl"` forces it.
+- **Safari and WebKit** show an animated cover image's first frame (there is no WebCodecs `ImageDecoder`). Videos play everywhere.
+- **Firefox, Chrome and Edge** decode animated cover images with WebCodecs.
 
-How each of these is handled inside: [ARCHITECTURE.md](ARCHITECTURE.md#pages-as-images).
+How browser differences are handled inside: [ARCHITECTURE.md](ARCHITECTURE.md#pages-and-covers-on-the-gpu).
 
-## Performance and sizes
+## Sizes
 
-The engine's two builds, gzipped:
+What a book downloads of the WebGPU build's wasm, gzipped:
 
-| Build | main wasm (gzip) | JS glue and chunk loader (gzip) | chunks (gzip): shelf, spin, read, binding, details, thumbs, metal, scroll, strip, rounded blocks (shared) |
-| --- | --- | --- | --- |
-| WebGPU | 119 KB | 16 + 1.6 KB | 5.4, 2.5, 3.1, 9.5, 4.6, 6.7, 3.4, 2.1, 6.3, 3.6 KB |
-| WebGL 2 fallback | 758 KB | 15 + 1.6 KB | 5.4, 2.2, 3.2, 9.5, 4.6, 6.7, 3.4, 2.1, 6.3, 3.6 KB |
+| Book | Downloads |
+| --- | --- |
+| An open hardcover | The main module, 119 KB |
+| A closed book | + `spin`, 2.6 KB |
+| A shelf | + `shelf`, 5.5 KB, and the parts its books draw |
+| Read mode on a phone | + `read`, 3.2 KB |
+| Ribbons, headbands, a jacket, a top binding, or a paperback | + `details`, 4.8 KB |
+| Clasps or bosses | + `metal`, 3.5 KB |
+| A thumb index | + `thumbs`, 6.8 KB, and the rounded blocks, 3.7 KB |
+| A spiral, thread-bound or board book, a zine, limp covers or rounded corners | + `binding`, 9.7 KB, and the rounded blocks, 3.7 KB |
+| An accordion | as above, + `strip`, 6.5 KB |
+| A scroll | + `scroll`, 2.1 KB |
 
-- An open book needs only the main module, and a book downloads only the parts it draws ([the engine's parts](ARCHITECTURE.md#the-engines-parts)).
-- The book draws only while something moves.
-- Every rule of the motion is per 60 Hz frame, so the feel holds at any refresh rate.
+On top of that come the wasm's JS glue (16 KB) and chunk loader (1.6 KB), and the package's own JS. The WebGL 2 build's main module is 758 KB; its chunks are about the same size. The book draws only while something moves, and the motion is defined per 60 Hz frame, so it feels the same at any refresh rate.
 
-Where the memory goes (the GPU targets and stores on a desktop and a phone), what each kind of book downloads, very large books, moving covers, and the options left open with what each would save: [PERFORMANCE.md](PERFORMANCE.md).
+Memory, very large books, moving covers and options not taken: [PERFORMANCE.md](PERFORMANCE.md).
 
 ## Book Studio
 
-Book Studio (`apps/studio`) shows a book and a panel of knobs for everything above.
+Book Studio (`apps/studio`) shows a book beside a panel of knobs for everything above.
 
 ```sh
 pnpm dev          # Book Studio on http://localhost:5190
 ```
 
-It shows a book (open, or closed with **Open** to open it) and a panel in sections, each opening with presets of its own. A preset's tile is lit while its knobs are as it set them, and marked with a dot once one is turned since. The sections:
+The panel's sections each open with presets: **Whole book** (a feel, a cover and a paper together), **Famous books**, **Cover** (a picture of your own, its colours and material), **Book** (pages, size, shape and paper), **Page feel**, **Scene** (dark theme and sound), and **Share and reset**. Every knob has an **i** button that says what it does. Knobs that do nothing for the current book are hidden.
 
-- **Whole book**: a feel, a cover and a paper together.
-- **Famous books**: whole books with pages, a cover and a design of their own, loaded when picked ([below](#famous-books)).
-- **Cover**: a picture of your own, its colours, and its material: grain, highlight, foil, varnish, glitter and cloth.
-- **Book**: its pages, size, shape and paper.
-- **Page feel**: motion and curl with presets of their own, bend, drag, the thin side near either end, the lean toward the cursor.
-- **Scene**: the dark theme and sound.
-- **Share and reset**.
+Every edit goes into an undo history, with undo and redo at the left of the panel's title bar (⌘Z and ⇧⌘Z, or Ctrl+Z and Ctrl+Y) and a list of versions with thumbnails. Settings are kept in the browser. **Copy code** gives the `createBook` call for what you see, and **Copy JSON** every setting.
 
-Every edit goes into an undo history. Undo and redo sit at the left of the panel's title bar (or ⌘Z and ⇧⌘Z, Ctrl+Z and Ctrl+Y, wherever no text is being typed), beside the list of versions. Each version has a thumbnail (the book as it showed once that change had drawn, from `book.snapshot()`, cropped to the book) and how long ago it was; go back to any of them, or clear. A slider's drag is one version, and a cover's earlier pictures stay in IndexedDB while a version refers to them.
+A cover picture can be a photo, an animated image or a video, chosen or dropped anywhere on the page. It is kept in IndexedDB.
 
-Every knob has an **i** button that opens a line on what it does and what changes as it moves (**explain knobs** opens them all). A knob that does nothing where you are (on a zine, or in read mode on a phone) is hidden.
-
-A cover picture is a photo (JPEG, PNG, WebP, AVIF), an animated image (GIF, animated WebP or AVIF) or a video (MP4, WebM), chosen or dropped anywhere on the page. A photo fills the front board or the whole case, cropped or whole and placed where you like. A moving picture is handed to the engine as the file itself. The title can be stamped over it in foil and it can be varnished. It is kept in the browser's IndexedDB, and on the shelf it is the cover of the book in hand.
-
-The book is the first four chapters of *Alice's Adventures in Wonderland* (public domain), split into pages by `paginate()` after a few pages of front matter (a blank leaf, the half-title, an epigraph). It opens at its title page, four leaves in (the shelf's books open there too). **demo text** in the panel's Book folder switches back to the engine's placeholder pages.
-
-Its cover and the shelf's are Book Studio's own, one series drawn on the canvas at run time (`apps/studio/src/covers.ts`): the same spine for every book (rules at head and foot, the title down it, the author's surname, the series number in a lozenge) and a front of its own for each, in foil (gold, silver, red, holographic), ink, blind stamping and varnish on cloth or paper over board.
-
-Your settings are kept in the browser. **Copy code** gives you the `createBook` call for what you see (only the options you changed), and **Copy JSON** every setting.
+The demo book is the first four chapters of *Alice's Adventures in Wonderland*, split by `paginate()`. **Famous books** loads, when picked: the Holy Quran (a 15-line Hafs mushaf, right to left), the Analects (woodblock-style, thread-bound), Byrne's Euclid, a Book of Hours after the Très Riches Heures (in burnished gold), and the Dresden Codex (an accordion). Their sources and licences are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 | Query | What it does |
 | --- | --- |
-| `?dark` | The dark theme (it opens in the light one). |
-| `?backend=webgl` | Forces the WebGL 2 fallback. |
+| `?dark`, `?light` | The dark or light theme. Otherwise it opens in the saved theme, else light. |
+| `?backend=webgl` | Forces the WebGL 2 fallback (`webgpu` forces WebGPU). |
 | `?nopanel` | Folds the panel. |
-| `?shelf` | A shelf of sample books (or the **Shelf** link). |
-| `?rtl` | A short right-to-left book in Arabic instead of the demo. With `?shelf`, two right-to-left books join the shelf. |
-| `?read` | Forces the phone's read mode. |
-| `?commentary` | The commentary page sample. |
-
-### Famous books
-
-Their files live in `apps/studio/public/` and are fetched only when a book is picked. Their licences are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-**The Holy Quran** (`apps/studio/src/quran/`) is the common 15-line, 604-page Hafs mushaf, right to left. It is Tanzil's Uthmani text, verbatim, and its metadata's page list, so every page begins and ends at the same ayah as the printed one, set in Amiri Quran (its files in `apps/studio/public/quran/`). The studio splits each page's ayat into its 15 justified lines (the longest line as short as it can be, the type as large as that line allows), a sura's start taking a line for its header and one for the basmala. The line breaks are therefore the studio's own; the print's differ. The ornament is drawn as SVG: a floral band round every page, the headers' cartouches, the page numbers' rosettes, hizb, juz' and sajda marks in the margin and the two opening pages' large surround. Its green and gold case is drawn on the canvas.
-
-**The Analects** (`apps/studio/src/analects/`), «論語», is a woodblock-printed, thread-bound book read right to left (`binding: "stab"`). It is Project Gutenberg's text of the 20 books without its modern punctuation (seven characters it lacks filled in from Chinese Wikisource). Each page has nine ruled columns of seventeen characters set top to bottom (`writing-mode: vertical-rl`) in a printed frame, each chapter from the top of a column, each of its ten parts from a new leaf. Every leaf is one sheet folded at the fore-edge, so the frame's centre strip (its fishtail, the title and the leaf's number) is split between the two pages of a leaf. It is set in Noto Serif TC cut down to the book's characters, sewn into indigo paper covers with a title slip.
-
-**Byrne's Euclid** (`apps/studio/src/byrne/`) is Oliver Byrne's 1847 *Elements of Euclid* in which coloured diagrams and symbols are used instead of letters: Book I's definitions, postulates and axioms, Propositions I to XII and XLVI and XLVII.
-
-- It is transcribed page by page from scans of the 1847 printing (`book1.ts`: each page's text as printed, long s and all, and its plates as geometry, in hundredths of the measure).
-- Every plate and every coloured shape in the text is drawn as SVG from that geometry (`render.ts`: a lone line a level bar, a sum of lines one bar of their colours, any other part a small copy of the plate's in its orientation, Byrne's signs drawn).
-- Each page is on its own side of the spread after the half-title and the title page, set in Libre Caslon Text with a long s added, enunciations opening with an ornamented initial, in a cloth quarto stamped blind and gilt.
-
-**The Très Riches Heures** (`apps/studio/src/hours/`) is a Book of Hours after the Duke of Berry's.
-
-- The calendar's twelve miniatures by the Limbourg brothers and their successors (photographs in the public domain, `public/hours/`), each on a verso facing its month's page (a painted KL, the dominical letters and the Roman days).
-- Then the Gospel lesson (John 1:1–14) and the Hours of the Virgin, Matins, Lauds, Vespers and Compline, in a selection of their psalms, hymns, versicles and responses (the Clementine Vulgate and Newman's *Hymni Ecclesiae*, `text.ts`).
-- Two columns of Texturina on vellum, rubrics in red, each verse opening with a champ initial and its last line closed with a filler.
-- Each Hour opens with a painted initial in a full border of ivy rinceaux. Its other pages of text have a bar border beside the outer column and sprays of ivy off its head and foot (the calendar's too).
-- All of it is drawn as SVG and laid in burnished gold (`var(--gold)`), in a crimson velvet binding with gilt edges.
-
-**The Dresden Codex** (`apps/studio/src/dresden/`) is the Maya screenfold of about 1200–1250, bound as an accordion (`binding: "accordion"`) between wooden boards. Turning reads the obverse as the strip runs, Förstemann's pages 1–24 then 46–60. **Pull out** (or turning on past the last page) lays the strip out flat as a frieze between its boards, 39 panels, to drag along and zoom. **Turn over** turns it to its reverse, each page's back in its place (61–74 then 25–45 read from the far end) with its four unpainted backs. Each page is the leaf as SLUB Dresden photographed it (public domain, `public/dresden/`).
+| `?shelf` | A shelf of sample books. |
+| `?rtl` | A short right-to-left book in Arabic. With `?shelf`, two right-to-left books join the shelf. |
+| `?read` | Forces read mode. |
+| `?commentary` | The commentary page sample (in Hebrew with `?rtl`). |
+| `?closed` | A book that doesn't open (`openable: false`). |
 
 ## Building from source
 
-You need Node 20.19+, [pnpm](https://pnpm.io), and Rust with:
+You need Node 24.11 or later (or 22.18 or later), [pnpm](https://pnpm.io), and Rust with:
 
 - the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`);
 - `wasm-bindgen-cli` 0.2.130 (`cargo install wasm-bindgen-cli --version 0.2.130`);
@@ -563,46 +505,37 @@ You need Node 20.19+, [pnpm](https://pnpm.io), and Rust with:
 pnpm install
 pnpm build:wasm   # both engine builds into packages/core/wasm/
 pnpm dev          # Book Studio on http://localhost:5190
-pnpm build        # the engine's builds, then every package's (@books3d/core, Book Studio)
+pnpm build        # the engine's builds, then @books3d/core and Book Studio
 ```
 
-To draw a still without a browser (Metal, Vulkan or DX12):
+To render a still without a browser (Metal, Vulkan or DX12):
 
 ```sh
-cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|peek|opening|closing|spin|shelf] [seconds] [dark] [page=N] [zine] [rtl] [aspect=X]
+cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|peek|opening|closing|spin|shelf] [seconds] [dark] [page=N] [at=X,Y] [zine] [rtl] [aspect=X]
 ```
 
 ### Layout
 
 ```
-crates/books3d-sim/      the page physics: no GPU, no platform code (cargo test runs it)
-crates/books3d-engine/   the renderer and stage on wgpu: camera, the book's pose, lights, picking, meshes
-crates/books3d-web/      wasm-bindgen bindings; build-web.sh builds WebGPU and WebGL 2 packages
-packages/core/           @books3d/core: createBook, the page side (input, frame loop, fallback, page images, what screen readers get, paginate)
-apps/studio/             Book Studio (Vite + Tweakpane)
+crates/books3d-sim/      the page physics, with no GPU or platform code
+crates/books3d-engine/   the renderer and stage on wgpu
+crates/books3d-web/      wasm-bindgen bindings and build-web.sh, which builds the WebGPU and WebGL 2 packages
+packages/core/           @books3d/core: createBook, createShelf, paginate and the page side
+apps/studio/             Book Studio (Vite and Tweakpane)
 ```
 
-The engine is Rust on wgpu, which compiles to WebGPU in browsers, a WebGL 2 build of the same code for browsers without WebGPU, and Metal, Vulkan or DX12 for native apps. More in [ARCHITECTURE.md](ARCHITECTURE.md#layout).
+More in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ### Checks
 
 ```sh
-pnpm check        # format, lint, typecheck, knip, dependency-cruiser, the Rust crates' notices, tests
-pnpm check:rust   # rustfmt, taplo, typos, crate layering, cargo shear, cargo deny, tests, clippy (workspace and both wasm builds)
-pnpm build && pnpm pack:check   # what @books3d/core would publish, with publint and attw (publishes nothing)
-pnpm notices      # regenerate THIRD_PARTY_NOTICES.md after a Cargo.lock change
+pnpm check                     # format, lint, typecheck, knip, dependency-cruiser, notices, tests
+pnpm check:rust                # rustfmt, taplo, typos, crate layering, cargo shear, cargo deny, tests, clippy
+pnpm build && pnpm pack:check  # what @books3d/core would publish, with publint and attw (publishes nothing)
+pnpm notices                   # regenerate THIRD_PARTY_NOTICES.md after a Cargo.lock change
 ```
 
-The module boundaries are dependency-cruiser's (`.dependency-cruiser.cjs`: no cycles, the package never imports the studio, the studio uses only the public entry point) and, for the crates, `scripts/check-rust-layers.mjs` (the physics depends on none of our crates and nothing GPU or platform; the engine on the physics; the web host on both). CI (`.github/workflows/ci.yml`) runs all of it on every push and pull request. `build-web.sh` fails if a module grows past its budget ([size budgets](ARCHITECTURE.md#size-budgets)).
-
-## Next
-
-- A gathered bunch's top leaf staying live as it is flicked (twisting with its own drag curl as the bunch turns); for now the whole bunch turns as one block.
-- Live DOM on pages (links, form controls), drawn again when it changes.
-- Page images drawn off the main thread, once a worker can decode an SVG image (none of Chromium, WebKit and Firefox can today).
-- `@books3d/element` and `@books3d/react`.
-- Native hosts: a C interface, a Swift package and an Android library, as in card3d.
-- Vertical text in `paginate()` (Japanese and Chinese set top to bottom, `writing-mode: vertical-rl`), which binds on the right as a right-to-left book does: pages laid out vertically by hand already draw, and select and copy in the text over them.
+CI runs all of these on pushes to `main` and on pull requests. `build-web.sh` fails if a module grows past its size budget ([ARCHITECTURE.md](ARCHITECTURE.md#size-budgets)).
 
 ## Licence and third-party notices
 

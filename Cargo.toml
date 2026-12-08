@@ -16,8 +16,8 @@ glam = "0.34"
 books3d-sim = { path = "crates/books3d-sim" }
 books3d-engine = { path = "crates/books3d-engine" }
 
-# Lints for every crate (`[lints] workspace = true`): card3d's policy (see its Cargo.toml for the why of
-# each). CI and scripts/check-rust.sh run clippy with `-D warnings`.
+# Lints for every crate (`[lints] workspace = true`). CI and scripts/check-rust.sh run clippy with
+# `-D warnings`.
 [workspace.lints.rust]
 rust_2018_idioms = { level = "warn", priority = -1 }
 unsafe_code = "deny"

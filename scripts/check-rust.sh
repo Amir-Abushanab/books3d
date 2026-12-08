@@ -1,5 +1,5 @@
 #!/bin/sh
-# The Rust side's hygiene checks (card3d's), offline and fast enough to
+# The Rust side's hygiene checks, offline and fast enough to
 # run before every push (`pnpm check:rust`). Run from anywhere:
 #
 #   scripts/check-rust.sh            all checks

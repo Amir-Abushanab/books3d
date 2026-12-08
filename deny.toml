@@ -1,5 +1,5 @@
-# cargo-deny, over every crate any of our builds can compile in (scripts/check-rust.sh). Same policy as
-# card3d: permissive licences only, crates.io only, RustSec advisories online.
+# cargo-deny, over every crate any of our builds can compile in (scripts/check-rust.sh). Permissive
+# licences only, crates.io only, RustSec advisories online.
 [graph]
 targets = [
     "wasm32-unknown-unknown",

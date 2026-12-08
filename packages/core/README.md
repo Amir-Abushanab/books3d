@@ -1,6 +1,6 @@
 # @books3d/core
 
-3D books whose pages turn like paper, on a canvas: a Rust engine on wgpu (WebGPU, with a WebGL 2 fallback) and its page side. Press a page and drag it: it lifts out of the gutter, rolls toward your hand and follows it over the spine.
+3D books on a canvas whose pages turn like paper. A Rust engine on wgpu draws them with WebGPU, or WebGL 2 where WebGPU isn't available. Press a page and drag it: it lifts out of the gutter, rolls toward your hand and follows it over the spine.
 
 ## Install
 
@@ -8,7 +8,7 @@
 pnpm add @books3d/core
 ```
 
-The engine's two builds ship in `wasm/` and are loaded by literal path, so your bundler emits the `.wasm` files as assets. Only the build the browser can run is fetched, with the small chunks a book uses.
+The engine's two builds ship in `wasm/` and are loaded by literal path, so your bundler emits the `.wasm` files as assets. A page fetches only the build the browser can run, plus the small chunks its book uses.
 
 ## A book
 
@@ -56,14 +56,14 @@ const book = await createBook(canvas, {
 });
 ```
 
-`paginate()` is the synchronous version: it measures at once, so give it loaded fonts and images with `width` and `height`.
+`paginate()` is the synchronous version. It measures at once, so call it after the fonts load and give every `<img>` a `width` and `height`.
 
 ## More
 
-- The design options, content, covers, interaction, accessibility, read mode, sound and browser support: the [repository's README](https://github.com/Amir-Abushanab/books3d#readme).
+- Every option, the content API, covers, interaction, accessibility and browser support: the [repository's README](https://github.com/Amir-Abushanab/books3d#readme).
 - How the engine works: [ARCHITECTURE.md](https://github.com/Amir-Abushanab/books3d/blob/main/ARCHITECTURE.md).
 - What it costs: [PERFORMANCE.md](https://github.com/Amir-Abushanab/books3d/blob/main/PERFORMANCE.md).
 
 ## Licence
 
-MIT. The Rust crates compiled into the engine are listed in `THIRD_PARTY_NOTICES.md`.
+MIT. The Rust crates compiled into the engine are listed with their licences in `THIRD_PARTY_NOTICES.md`.

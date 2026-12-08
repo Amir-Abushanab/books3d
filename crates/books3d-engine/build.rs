@@ -1,6 +1,6 @@
-//! Minifies the WGSL under src/shaders/ into OUT_DIR, where the renderer includes it from (card3d's
-//! minifier). Shader text is data, and data stays in the web build's main module (the wasm-split
-//! chunks hold only code), so comments and indentation would be downloaded by every page.
+//! Minifies the WGSL under src/shaders/ into OUT_DIR, where the renderer includes it from. Shader
+//! text is data, and data stays in the web build's main module (the wasm-split chunks hold only
+//! code), so comments and indentation would be downloaded by every page.
 //!
 //! The minifier drops comments, indentation, line breaks, repeated spaces and the spaces next to
 //! punctuation; a space stays between two words and between two operator characters, so no two
