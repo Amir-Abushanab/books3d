@@ -28,5 +28,6 @@ export {
   type Design,
   type Params,
 } from "./model.ts";
+export { commentaryPage, type CommentaryOptions, type CommentaryText } from "./commentary.ts";
 export { paginate, paginateAsync, type PaginateOptions } from "./paginate.ts";
 export { createShelf, type Shelf, type ShelfBook, type ShelfOptions } from "./shelf.ts";

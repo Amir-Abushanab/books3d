@@ -19,6 +19,7 @@ import {
   type ShelfBook,
 } from "@books3d/core";
 import { Pane, type FolderApi } from "tweakpane";
+import { commentarySample } from "./commentary.ts";
 import { coverFor } from "./covers.ts";
 import { AUTHOR, FRONT, OPENS_AT, STYLE, TEXT, TITLE } from "./demo.ts";
 import { RTL_AUTHOR, RTL_STYLE, RTL_TEXT, RTL_TITLE } from "./demo-rtl.ts";
@@ -122,6 +123,8 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 await document.fonts.ready;
 // `?rtl`: a right-to-left sample book in Arabic instead (and, on the shelf, two right-to-left books among the others).
 const rtl = query.has("rtl");
+// `?commentary`: a sample of two commentary pages (`commentaryPage()`), in Hebrew with `?rtl`.
+const commentary = query.has("commentary") && !query.has("shelf");
 /** Text laid out in pages once for each page shape it is asked for. */
 const paged = new Map<string, string[]>();
 const pagedAt = (key: string, aspect: number, f: (aspect?: number) => string[]): string[] => {
@@ -262,6 +265,7 @@ const demo = (): BookContent =>
 const shown = (): BookContent => {
   const famous = famousNow();
   if (famous) return { ...famous.content(design.aspect), coverArt: coverArt() };
+  if (commentary) return { ...commentarySample(rtl, design.aspect), coverArt: coverArt() };
   return content.demo ? demo() : { coverArt: coverArt() };
 };
 // Pages given, the book takes as many leaves as they need; the panel's count is for the placeholder.
@@ -269,6 +273,8 @@ const shown = (): BookContent => {
 const designFor = (): Partial<Design> => {
   const famous = famousNow();
   if (famous) return { ...design, leaves: undefined, ...(isZine(design) ? {} : { page: famous.opensAt }) };
+  // The commentary sample opens at its two pages.
+  if (commentary) return { ...design, leaves: undefined, page: 2 };
   return content.demo ? { ...design, leaves: undefined, ...(rtl || isZine(design) ? {} : { page: OPENS_AT }) } : design;
 };
 
@@ -1026,6 +1032,20 @@ if (!asShelf) {
     refresh();
     save();
   });
+  buttons(bookFolder, [
+    {
+      label: commentary ? "Back to the book" : "Commentary page",
+      title: commentary
+        ? "Back to the sample book"
+        : "Two pages set with commentaryPage(): a text in the middle, commentaries either side and beneath it, as a page of the Talmud is laid out (in Hebrew with ?rtl)",
+      onClick: () => {
+        const q = new URLSearchParams(location.search);
+        if (commentary) q.delete("commentary");
+        else q.set("commentary", "");
+        location.assign(`?${q.toString().replace(/=(&|$)/g, "$1")}`);
+      },
+    },
+  ]);
   const openBlade = bookFolder.addBinding(design, "open", { label: "starts open" });
   explain(openBlade, "starts open", DESIGN.open ?? "", "open");
   onChange(openBlade, redesign);
