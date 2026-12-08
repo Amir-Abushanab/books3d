@@ -366,6 +366,12 @@ impl BookView {
         self.stage.set_transient(on);
     }
 
+    /// Whether a page with gold (its image's alpha below 1) is up in the page store: the gold is drawn
+    /// over the pages, burnished, until the store is made again.
+    pub fn set_gilt(&mut self, on: bool) {
+        self.stage.set_gilt(on);
+    }
+
     /// Draws content page `page` (from 0) of book `book` from layer `layer` of the page store, or
     /// (−1) as blank paper.
     pub fn set_page_layer(&mut self, book: u32, page: u32, layer: i32) {

@@ -141,8 +141,16 @@ export class PageRaster {
     this.css = content.fonts.length ? fontRules(content.fonts).then((f) => `${f}\n${css}`) : Promise.resolve(css);
   }
 
-  /** Page `n` (from 1) as a decoded image `width` × `height` pixels, or null if it is blank or fails. */
-  async image(n: number, width: number, height: number): Promise<HTMLImageElement | null> {
+  /** Whether page `n` (from 1) may lay gold: its markup or the page stylesheet paints with `var(--gold)`. */
+  gilt(n: number): boolean {
+    return `${this.content.pageStyle ?? ""}${this.content.pages?.[n - 1] ?? ""}`.includes("--gold");
+  }
+
+  /**
+   * Page `n` (from 1) as a decoded image `width` × `height` pixels, or null if it is blank or fails;
+   * with `gold`, its gold (whatever is painted `var(--gold)`) in that colour.
+   */
+  async image(n: number, width: number, height: number, gold?: string): Promise<HTMLImageElement | null> {
     const html = this.content.pages?.[n - 1] ?? "";
     if (!html.trim()) return null;
     const { title, author } = this.content;
@@ -151,7 +159,7 @@ export class PageRaster {
     const root = template.content.firstElementChild;
     if (!root) return null;
     const style = root.querySelector("style");
-    if (style) style.textContent = await this.css;
+    if (style) style.textContent = (await this.css) + (gold ? `\n.b3-page { --gold: ${gold}; }` : "");
     await embedImages(root);
     // Laid out at the page's CSS size and scaled up to the image's by a transform: WebKit doesn't
     // scale a foreignObject's content by the SVG's viewBox.
@@ -228,4 +236,56 @@ export function drawLevels(
       g.drawImage(levels[l - 1], 0, 0, c.width, c.height);
     }
   }
+}
+
+/** Gold's colour in a page image (sRGB), under the shine the engine gives it. */
+const GOLD = [214, 168, 80];
+
+/** A page image's mip level as pixels: RGB, and alpha 255 less the gold laid there. */
+export interface Pixels {
+  width: number;
+  height: number;
+  data: Uint8ClampedArray;
+}
+
+/**
+ * A gilt page's mip levels from its image drawn twice, its gold black (`dark`) and white (`light`): the
+ * difference is how much gold covers each pixel (exactly, edges and all), which goes in the alpha
+ * (255 less it) while the colour is the dark drawing with gold's colour laid in, down to 16 pixels
+ * across, each level the 2×2 box of the one before (as the canvases' halving is). Null when no gold
+ * shows (the page is drawn as any other).
+ */
+export function giltLevels(dark: Uint8ClampedArray, light: Uint8ClampedArray, width: number, height: number): Pixels[] | null {
+  const data = new Uint8ClampedArray(dark.length);
+  let any = false;
+  for (let i = 0; i < data.length; i += 4) {
+    // Under 1% of gold is rounding.
+    const g = light[i + 1] - dark[i + 1];
+    const c = g > 2 ? g : 0;
+    if (c) any = true;
+    for (let k = 0; k < 3; k++) data[i + k] = dark[i + k] + (c * GOLD[k]) / 255;
+    data[i + 3] = 255 - c;
+  }
+  if (!any) return null;
+  const out: Pixels[] = [{ width, height, data }];
+  for (let w = width >> 1, h = height >> 1; w >= 16; w >>= 1, h >>= 1) {
+    const prev = out[out.length - 1];
+    const next = new Uint8ClampedArray(w * h * 4);
+    const pw = prev.width;
+    const ph = prev.height;
+    for (let y = 0; y < h; y++) {
+      const y0 = Math.min(2 * y, ph - 1) * pw;
+      const y1 = Math.min(2 * y + 1, ph - 1) * pw;
+      for (let x = 0; x < w; x++) {
+        const x0 = Math.min(2 * x, pw - 1);
+        const x1 = Math.min(2 * x + 1, pw - 1);
+        for (let k = 0; k < 4; k++) {
+          const p = prev.data;
+          next[(y * w + x) * 4 + k] = (p[(y0 + x0) * 4 + k] + p[(y0 + x1) * 4 + k] + p[(y1 + x0) * 4 + k] + p[(y1 + x1) * 4 + k] + 2) >> 2;
+        }
+      }
+    }
+    out.push({ width: w, height: h, data: next });
+  }
+  return out;
 }

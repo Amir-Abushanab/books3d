@@ -20,7 +20,7 @@
 import type { BookView } from "../wasm/pkg/books3d_web.js";
 import type { Content } from "./content.ts";
 import { pageHeight } from "./page.ts";
-import { drawLevels, levelCanvases, PageRaster } from "./raster.ts";
+import { drawLevels, giltLevels, levelCanvases, PageRaster, type Pixels } from "./raster.ts";
 
 /** Layers in the page store: the spread and its show-through, a turn either way, and the rest of what the engine draws. */
 const LAYERS = 12;
@@ -81,6 +81,8 @@ export class PageTextures {
   /** The store's page size, and canvases for its mip levels. */
   private size = { width: 0, height: 0 };
   private levels: HTMLCanvasElement[] = [];
+  /** Two canvases in memory a page's size, for a gilt page's two drawings (made with the first). */
+  private gilt: HTMLCanvasElement[] = [];
   /** Pages go in as pixels read from canvases in memory, not copied from canvases (see above); how many copies in a row were slow. */
   private pixels = false;
   private slow = 0;
@@ -124,6 +126,7 @@ export class PageTextures {
     // What the last book wanted: a page queue still drawing would otherwise go on asking a book with no pages for them.
     this.wanted = [];
     this.gen++;
+    this.host.view.set_gilt(false);
   }
 
   /** Frees the store and its level canvases (the engine unmaps every page). */
@@ -150,6 +153,7 @@ export class PageTextures {
     const aspect = this.content?.aspect;
     this.size = { width, height: pageHeight(width, this.content?.top && aspect ? 1 / aspect : aspect) };
     this.levels = levelCanvases(this.size.width, this.size.height, this.pixels);
+    this.gilt = [];
     // The engine unmaps everything when it makes a new store.
     this.host.view.make_store(false, this.size.width, this.size.height, LAYERS, this.levels.length);
     this.placed.clear();
@@ -218,7 +222,11 @@ export class PageTextures {
           this.placed.delete(old);
         }
         this.holds[layer] = n;
-        const image = await this.raster?.image(n, this.size.width, this.size.height);
+        const { width, height } = this.size;
+        // A page that may lay gold is drawn twice, its gold black and white, for where it lies.
+        const gilt = this.raster?.gilt(n);
+        const image = await this.raster?.image(n, width, height, gilt ? "#000" : undefined);
+        const light = gilt && image ? await this.raster?.image(n, width, height, "#fff") : null;
         if (this.destroyed || gen !== this.gen) continue;
         if (!image) {
           this.holds[layer] = 0;
@@ -228,13 +236,23 @@ export class PageTextures {
         await afterFrame(this.host.busy());
         if (this.destroyed || gen !== this.gen) continue;
         // A right-to-left book is drawn mirrored: its pages go in mirrored, to read the right way round.
-        drawLevels(image, this.levels, "#fff", 0, 1, this.content?.dir === "rtl" && !this.content.top, this.content?.top);
-        if (this.pixels) this.write(layer, 0);
+        const mirror = this.content?.dir === "rtl" && !this.content.top;
+        const levels = light ? this.gild(image, light, mirror) : null;
+        if (levels) this.writeLevel(layer, 0, levels[0]);
+        else {
+          drawLevels(image, this.levels, "#fff", 0, 1, mirror, this.content?.top);
+          if (this.pixels) this.write(layer, 0);
+        }
         await afterFrame(this.host.busy());
         if (this.destroyed || gen !== this.gen) continue;
-        drawLevels(image, this.levels, "#fff", 1);
-        if (this.pixels) for (let level = 1; level < this.levels.length; level++) this.write(layer, level);
-        else this.copy(layer);
+        if (levels) {
+          for (let level = 1; level < levels.length; level++) this.writeLevel(layer, level, levels[level]);
+          this.host.view.set_gilt(true);
+        } else {
+          drawLevels(image, this.levels, "#fff", 1);
+          if (this.pixels) for (let level = 1; level < this.levels.length; level++) this.write(layer, level);
+          else this.copy(layer);
+        }
         this.host.view.set_page_layer(this.book, n - 1, layer);
         this.placed.set(n, layer);
         this.stamps[layer] = this.stamp;
@@ -254,6 +272,31 @@ export class PageTextures {
       this.pixels = true;
       this.levels = levelCanvases(this.size.width, this.size.height, true);
     }
+  }
+
+  /**
+   * A gilt page's levels as pixels (gold in the alpha, which a canvas would premultiply away), from its
+   * two drawings; null when it shows no gold after all.
+   */
+  private gild(dark: HTMLImageElement, light: HTMLImageElement, mirror: boolean): Pixels[] | null {
+    const { width, height } = this.size;
+    if (!this.gilt.length)
+      this.gilt = [0, 1].map(() => {
+        const c = document.createElement("canvas");
+        c.width = width;
+        c.height = height;
+        c.getContext("2d", { willReadFrequently: true });
+        return c;
+      });
+    const [a, b] = [dark, light].map((image, i) => {
+      drawLevels(image, [this.gilt[i]], "#fff", 0, 1, mirror, this.content?.top);
+      return this.gilt[i].getContext("2d")?.getImageData(0, 0, width, height).data;
+    });
+    return a && b ? giltLevels(a, b, width, height) : null;
+  }
+
+  private writeLevel(layer: number, level: number, p: Pixels): void {
+    this.host.view.upload_pixels(false, layer, level, 0, 0, p.width, p.height, new Uint8Array(p.data.buffer, p.data.byteOffset, p.data.byteLength));
   }
 
   /** Writes a level's pixels into layer `layer` (its canvas is kept in memory, so reading it waits on nothing). */

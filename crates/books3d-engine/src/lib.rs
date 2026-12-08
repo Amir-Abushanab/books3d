@@ -785,6 +785,12 @@ impl Stage {
         self.renderer.transient = on;
     }
 
+    /// Whether a page with gold is up in the page store: its gold is drawn over the pages (a second
+    /// pass over them) until the store is made again.
+    pub fn set_gilt(&mut self, on: bool) {
+        self.renderer.gilt = on;
+    }
+
     /// With reduced motion, turns land at once instead of swinging over.
     pub fn set_reduced_motion(&mut self, on: bool) {
         self.reduced_motion = on;

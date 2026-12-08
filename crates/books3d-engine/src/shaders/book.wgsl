@@ -756,6 +756,61 @@ fn fs_page(in: PageOut) -> @location(0) vec4<f32> {
     return vec4<f32>(raw_out(c), 1.0);
 }
 
+// Gold laid on the pages, drawn over them where their print has any (`fs_gold`, a second pass over
+// the same leaves and faces, only while a page with gold is up): the page image's alpha below 1.
+fn gilt(layer: f32, t: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
+    if (layer < 0.0) {
+        return 0.0;
+    }
+    return max(0.0, 0.996 - textureSampleGrad(page_tex, linear_sampler, t, i32(layer + 0.5), dx, dy).a) / 0.996;
+}
+
+// Burnished gold on raised gesso: a metal (no paper grain, its edges standing up), dark but for the
+// room it mirrors, glinting where it turns a light toward the eye (a sharp lobe for the burnish, a
+// broad one for its sheen), in its own colour, shaded at the gutter as the page is; its alpha how much
+// of the page's print is gold.
+@fragment
+fn fs_gold(in: PageOut) -> @location(0) vec4<f32> {
+    let page_uv = vec2<f32>(in.uv.x, 1.0 - in.uv.y);
+    let bump_uv = page_uv * 0.75;
+    let duvx = dpdx(bump_uv);
+    let duvy = dpdy(bump_uv);
+    let bs = g.bounce2.w * 0.2;
+    let h0 = textureSampleGrad(bump_tex, linear_sampler, bump_uv, duvx, duvy).r;
+    let hb = bs * vec2<f32>(textureSampleGrad(bump_tex, linear_sampler, bump_uv + duvx, duvx, duvy).r - h0, textureSampleGrad(bump_tex, linear_sampler, bump_uv + duvy, duvx, duvy).r - h0);
+    let sx = dpdx(in.world);
+    let sy = dpdy(in.world);
+    let tdx = dpdx(in.uv);
+    let tdy = dpdy(in.uv);
+    let l = in.layers.x;
+    let gold = gilt(l, in.uv, tdx * 0.5, tdy * 0.5);
+    if (gold <= 0.0) {
+        discard;
+    }
+    let g0 = gilt(l, in.uv, tdx * 2.0, tdy * 2.0);
+    let gh = hb + 0.03 * (vec2<f32>(gilt(l, in.uv + tdx, tdx * 2.0, tdy * 2.0), gilt(l, in.uv + tdy, tdx * 2.0, tdy * 2.0)) - g0);
+    let n_geo = normalize(in.normal);
+    let r1 = cross(sy, n_geo);
+    let det = dot(sx, r1);
+    let n = normalize(abs(det) * n_geo - sign(det) * (gh.x * r1 + gh.y * cross(n_geo, sx)));
+    let v = normalize(g.eye.xyz - in.world);
+    let bk = books[u32(in.misc.w)];
+    let raw = bk.look.z > 0.5;
+    let albedo = paper_colour(raw, bk.paper.rgb) * ink(raw, l, in.uv, tdx * 0.5, tdy * 0.5);
+    let f0 = vec3<f32>(1.0, 0.8, 0.42);
+    var c = g.ambient.rgb * f0 * 0.4;
+    let lights = array<Light, 3>(Light(g.key_dir.xyz, g.key_color.rgb * page_shadow_tint(in.world, n_geo, in.clip.xy)), paper_sun(), shadowed_spot(in.world, n_geo, in.clip.xy));
+    for (var i = 0; i < 3; i++) {
+        c += blinn_phong(n, v, lights[i], albedo * 0.2, f0, 120.0, 2.0, 0.0) + blinn_phong(n, v, lights[i], vec3<f32>(0.0), f0, 20.0, 1.4, 0.0);
+    }
+    // The crease at the gutter, as the page has it.
+    let spine = mix(page_uv.x, 1.0 - page_uv.x, in.page.z);
+    let band = 1.0 - smoothstep(0.0, 0.14, spine);
+    let core = 1.0 - smoothstep(0.0, 0.045, spine);
+    c *= 1.0 - min(0.6, 0.18 * band * band + 0.34 * core * core * core);
+    return vec4<f32>(raw_out(c), gold);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Meshes built on the CPU: the blocks' edges, the boards and spine, the wall.
 // a0: position (page frame), kind; a1: normal; a2: uv; a3: extra (edge AO for the edges).

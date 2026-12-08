@@ -144,6 +144,8 @@ struct Pipelines {
     leaf_shadow: wgpu::RenderPipeline,
     mesh_shadow: wgpu::RenderPipeline,
     finished: wgpu::RenderPipeline,
+    /// The gold laid on the pages, drawn over the leaves, the block faces and a chunk's faces.
+    gold: [wgpu::RenderPipeline; 3],
 }
 
 pub struct Renderer {
@@ -151,6 +153,8 @@ pub struct Renderer {
     /// The MSAA colour and depth targets are transient (memoryless where the GPU can: they are cleared
     /// and discarded within the one pass), which the host turns on where the browser has it.
     pub(crate) transient: bool,
+    /// Whether a page with gold is up (the gold's pass is drawn), until a new page store.
+    pub(crate) gilt: bool,
     pipelines: Pipelines,
     globals: wgpu::Buffer,
     main_group: wgpu::BindGroup,
@@ -441,6 +445,12 @@ impl Renderer {
             wall: main("wall", "vs_wall", "fs_wall", MESH_LAYOUT, None, false, 0.0, &blended),
             leaf_shadow: shadow("leaf shadow", "vs_leaf_shadow", GRID_LAYOUT),
             mesh_shadow: shadow("mesh shadow", "vs_mesh_shadow", MESH_LAYOUT),
+            // Over the pages, at their own depth.
+            gold: [
+                main("gold", "vs_leaf", "fs_gold", GRID_LAYOUT, Some(wgpu::Face::Back), false, LEAF_SLOPE, &blended),
+                main("gold", "vs_page_face", "fs_gold", MESH_LAYOUT, None, false, mesh::BLOCK_SLOPE, &blended),
+                main("gold", "vs_page_face", "fs_gold", MESH_LAYOUT, None, false, mesh::CHUNK_SLOPE, &blended),
+            ],
         };
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
@@ -562,6 +572,7 @@ impl Renderer {
             spot_group,
             targets: None,
             transient: false,
+            gilt: false,
         }
     }
 
@@ -629,6 +640,7 @@ impl Renderer {
     /// with `cover`, a new cover store (title masks). What the old one held is gone.
     pub(crate) fn make_store(&mut self, device: &wgpu::Device, cover: bool, width: u32, height: u32, layers: u32, levels: u32) {
         let store = Store::new(device, width, height, layers, levels, if cover { COVER_FORMAT } else { PAGE_FORMAT });
+        self.gilt &= cover;
         // On the web wgpu leaves a dropped texture to the browser's garbage collector, which keeps it
         // (Chromium held 6.4 GB of dropped 268 MB textures in a test): the old store is freed now.
         std::mem::replace(if cover { &mut self.covers } else { &mut self.pages }, store).texture.destroy();
@@ -808,12 +820,29 @@ impl Renderer {
                 });
                 pass.draw(d.start..d.end, 0..1);
             }
-            pass.set_pipeline(&p.leaf);
-            pass.set_vertex_buffer(0, self.grid.slice(..));
-            pass.set_index_buffer(self.grid_index.slice(..), wgpu::IndexFormat::Uint32);
-            for i in 0..n {
-                pass.set_bind_group(1, &self.slots_group, &[(i as u64 * SLOT) as u32]);
-                pass.draw_indexed(0..self.grid_count, 0, 0..1);
+            let leaves = |pass: &mut wgpu::RenderPass<'_>, pipe| {
+                pass.set_pipeline(pipe);
+                pass.set_vertex_buffer(0, self.grid.slice(..));
+                pass.set_index_buffer(self.grid_index.slice(..), wgpu::IndexFormat::Uint32);
+                for i in 0..n {
+                    pass.set_bind_group(1, &self.slots_group, &[(i as u64 * SLOT) as u32]);
+                    pass.draw_indexed(0..self.grid_count, 0, 0..1);
+                }
+            };
+            leaves(&mut pass, &p.leaf);
+            // The gold over the pages: the page faces again, then the leaves.
+            if self.gilt {
+                for d in frame.draws.iter().filter(|d| d.end > d.start) {
+                    let pipe = match d.pipe {
+                        Pipe::Face => &p.gold[1],
+                        Pipe::ChunkFace => &p.gold[2],
+                        _ => continue,
+                    };
+                    pass.set_vertex_buffer(0, if d.fixed { self.fixed.slice(..fixed_bytes.max(1)) } else { self.mesh.slice(..bytes.max(1)) });
+                    pass.set_pipeline(pipe);
+                    pass.draw(d.start..d.end, 0..1);
+                }
+                leaves(&mut pass, &p.gold[0]);
             }
             pass.set_pipeline(&p.wall);
             pass.set_vertex_buffer(0, self.wall.slice(..));
