@@ -33,20 +33,26 @@ pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
         paperback_spine(book, out);
     }
     let folded = design.binding == ACCORDION;
+    let limp = design.binding == crate::CASE && design.more[5] > 0.5;
     if folded {
         // An accordion's boards are thicker than a spiral's card, its strip's folds show at both edges.
         cover_boards(book, 0.16, true, out);
         folded_edges(book, design.paper, true, out);
-    } else {
+    } else if !limp {
         coil(book, out);
     }
     if design.binding == SPIRAL_BOARDS {
         cover_boards(book, 0.12, false, out);
     }
+    let r = corner(design.stretch);
     if design.binding == BOARD_BOOK {
-        let r = corner(design.stretch);
         rounded_boards(book, r, out);
         board_leaves(book, design.paper, r, out);
+    } else if (design.rounded() || limp) && !book.paper_covers() {
+        curved_boards(book, design.rounded().then_some(r), out);
+    }
+    if limp && design.more[6] > 0.5 {
+        yapp_lips(book, out);
     }
     let [.., ribbon_colour, bands, round, jacketed, _top] = design.details;
     let stabbed = design.binding == STAB;
@@ -55,7 +61,7 @@ pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
         stab(book, design.stretch, if bands > 0.0 { colour(bands) } else { SILK }, out);
         folded_edges(book, design.paper, false, out);
     }
-    if jacketed > 0.0 && !book.paper_covers() {
+    if jacketed > 0.0 && !book.paper_covers() && !limp {
         jacket(book, round, out);
     }
     if bands > 0.0 && !stabbed {
@@ -406,32 +412,36 @@ fn outline(len: f32, r: Vec2, h: f32) -> Vec<(f32, f32, Vec2)> {
 /// Points along the head in `outline`.
 const HEAD: usize = 14;
 
-/// A band round a rounded outline (`pts`) between two rows on straight lines across the page frame
-/// (`lines`, each from the spine side, `len` long), each at the points' y times its `ys`: a face (one
-/// line, `ys` −1 and 1: its normal `face`) or a rim between two lines (the outline's normal turned
-/// onto them). Its uv is the point in the page (across, up).
+/// A band round a rounded outline (`pts`) between two rows along lines across the page frame (`lines`,
+/// each from the spine side, `len` long: two points, or a curve's nodes), each at the points' y times
+/// its `ys`: a face (one line, `ys` −1 and 1: its normal `face`, or, with `side` ±1, the curve's own
+/// that way) or a rim between two lines (the outline's normal turned onto them). Its uv is the point
+/// in the page (across, up).
 #[expect(clippy::too_many_arguments, reason = "one band helper for every face and rim keeps the part small")]
 #[inline(never)]
 fn band(
     out: &mut Vec<Vertex>,
     pts: &[(f32, f32, Vec2)],
-    lines: [[Vec2; 2]; 2],
+    lines: [&[Vec2]; 2],
     ys: [f32; 2],
     len: f32,
     face: Option<Vec3>,
+    side: f32,
     kind: f32,
     w: f32,
     extra: [f32; 4],
     units: f32,
 ) {
-    let t = (lines[0][1] - lines[0][0]).normalize_or(Vec2::X);
     let v = |k: usize, row: usize| {
         let (x, y, n) = pts[k];
-        let ([a, b], y) = (lines[row], y * ys[row]);
+        let (p, _) = along(lines[row], x / len);
+        let (_, t) = along(lines[0], x / len);
+        let y = y * ys[row];
+        let rim = Vec3::new(t.x * n.x, n.y, t.y * n.x);
         let mut v = vtx(
-            at(a + (b - a) * (x / len), y),
+            at(p, y),
             kind,
-            face.unwrap_or(Vec3::new(t.x * n.x, n.y, t.y * n.x)),
+            face.unwrap_or(if side == 0.0 { rim } else { Vec3::new(-t.y, 0.0, t.x) * side }),
             w,
             Vec2::new(x / PAGE_WIDTH, y / PAGE_HEIGHT + 0.5),
             extra,
@@ -442,6 +452,39 @@ fn band(
     for k in 1..pts.len() {
         quad(out, v(k - 1, 0), v(k, 0), v(k - 1, 1), v(k, 1));
     }
+}
+
+/// The point a share `f` of the way along a line (two points: straight between them) or a curve (by
+/// its length), and the direction there.
+fn along(p: &[Vec2], f: f32) -> (Vec2, Vec2) {
+    if p.len() == 2 {
+        return (p[0] + (p[1] - p[0]) * f, (p[1] - p[0]).normalize_or(Vec2::X));
+    }
+    let total: f32 = p.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+    let mut left = f.clamp(0.0, 1.0) * total;
+    let last = p.len() - 2;
+    for (i, w) in p.windows(2).enumerate() {
+        let l = (w[1] - w[0]).length();
+        if left <= l || i == last {
+            return (w[0].lerp(w[1], (left / l.max(1e-6)).min(1.0)), (w[1] - w[0]).normalize_or(Vec2::X));
+        }
+        left -= l;
+    }
+    (p[0], Vec2::X)
+}
+
+/// `outline` for a curved line: a column at each of `cols` (shares of `len` from the spine) short of
+/// the corner, then round it; returns the points and how many run along the head.
+fn outline_curved(cols: &[f32], len: f32, r: Vec2, h: f32) -> (Vec<(f32, f32, Vec2)>, usize) {
+    let mut head: Vec<(f32, f32, Vec2)> = cols.iter().map(|c| c * len).filter(|x| *x < len - r.x).map(|x| (x, h, Vec2::Y)).collect();
+    for j in 0..=10 {
+        let (s, c) = (j as f32 * 0.05 * PI).sin_cos();
+        head.push((len - r.x + r.x * s, h - r.y * (1.0 - c), Vec2::new(s, c)));
+    }
+    let n = head.len();
+    let foot = head.iter().rev().map(|(x, y, m)| (*x, -*y, Vec2::new(m.x, -m.y)));
+    let all = head.iter().copied().chain(foot).collect();
+    (all, n)
 }
 
 /// The leaves' grid (as `gpu::grid` lays it out: u across, v up, the face; both faces) for a book of
@@ -479,11 +522,14 @@ pub(crate) fn rounded_edges(book: &Book, design: &Design, out: &mut Vec<Vertex>)
     rounded(book, design, None, out);
 }
 
-/// A board book's blocks with their corners rounded: their faces (given the page store's layers), or
-/// their edges.
+/// A book's blocks with their corners rounded (a board book's, straight; any other's along their
+/// curves): their faces (given the page store's layers), or their edges.
 fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out: &mut Vec<Vertex>) -> u32 {
     let h = 0.5 * PAGE_HEIGHT;
-    let path = outline(PAGE_WIDTH, corner(design.stretch), h);
+    let curved = design.binding != BOARD_BOOK;
+    let cols: Vec<f32> = (0..BLOCK_NODES).map(|k| k as f32 / (BLOCK_NODES - 1) as f32).collect();
+    let (path, head) =
+        if curved { outline_curved(&cols, PAGE_WIDTH, corner(design.stretch), h) } else { (outline(PAGE_WIDTH, corner(design.stretch), h), HEAD) };
     let leaves = book.leaf_count();
     let mut chunk = 0;
     for side in 0..3 {
@@ -493,10 +539,13 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
             continue;
         }
         let left = side == 0;
-        // A layer's point `x` across from the spine.
-        let on = |layer: usize, x: f32| {
-            let p = &b.layers[layer];
-            p[0] + (p[BLOCK_NODES - 1] - p[0]) * (x / PAGE_WIDTH)
+        // A layer's line from the spine: straight (its ends), or its curve.
+        let line = |layer: usize| -> Vec<Vec2> {
+            if curved {
+                b.layers[layer].to_vec()
+            } else {
+                vec![b.layers[layer][0], b.layers[layer][BLOCK_NODES - 1]]
+            }
         };
         let t = (b.layers[1][BLOCK_NODES - 1] - b.layers[1][0]).normalize_or(Vec2::X);
         if let Some(layer_of) = faces {
@@ -507,8 +556,9 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
                 let (shown, under) = (page_id(leaf, leaves, !back, false), page_id(leaf, leaves, back, false));
                 let page = [shown, under, if back { 1.0 } else { 0.0 }, pack_layers(layer_of(shown), layer_of(under))];
                 let n = if back { Vec3::new(t.y, 0.0, -t.x) } else { Vec3::new(-t.y, 0.0, t.x) };
-                let line = [b.layers[layer][0], b.layers[layer][BLOCK_NODES - 1]];
-                band(out, &path[..HEAD], [line; 2], [-1.0, 1.0], PAGE_WIDTH, Some(n), 0.0, if shown < 0.0 { 0.0 } else { 1.0 }, page, units);
+                let line = line(layer);
+                let (face, s) = if curved { (None, if back { -1.0 } else { 1.0 }) } else { (Some(n), 0.0) };
+                band(out, &path[..head], [&line; 2], [-1.0, 1.0], PAGE_WIDTH, face, s, 0.0, if shown < 0.0 { 0.0 } else { 1.0 }, page, units);
             }
         } else {
             let f = 0.125 + 0.875 * ((b.hi - b.lo) as f32 / leaves as f32).clamp(0.0, 1.0);
@@ -517,13 +567,19 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
             // Round the outline (lit as the head and foot are, without their ends' shade), then the
             // spine side: between the layers, the edge texture across the sheets.
             let tex = |l: usize| if left { f - l as f32 * 0.5 * f } else { l as f32 * 0.5 * f };
+            let lines = [line(0), line(1), line(2)];
             let n = path.len();
             let v = |k: usize, l: usize| {
                 // Past the outline's end: the spine side, foot (`n`) and head (`n + 1`).
                 let (x, y, nrm) = path.get(k).copied().unwrap_or((0.0, (2.0 * k.saturating_sub(n) as f32 - 1.0) * h, Vec2::NEG_X));
                 let ends = if k < n { PAGE_HEIGHT } else { y + h };
                 let ao = [(2 - l) as f32 * 0.5 * thick, x, ends, PAGE_HEIGHT - ends];
-                vtx(at(on(l, x), y), 0.0, Vec3::new(t.x * nrm.x, nrm.y, t.y * nrm.x), occ, Vec2::new(tex(l), k as f32 / n as f32), ao)
+                let (p, t) = if curved {
+                    along(&lines[l], x / PAGE_WIDTH)
+                } else {
+                    (b.layers[l][0] + (b.layers[l][BLOCK_NODES - 1] - b.layers[l][0]) * (x / PAGE_WIDTH), t)
+                };
+                vtx(at(p, y), 0.0, Vec3::new(t.x * nrm.x, nrm.y, t.y * nrm.x), occ, Vec2::new(tex(l), k as f32 / n as f32), ao)
             };
             for l in 0..2 {
                 for k in (1..n).chain([n + 1]) {
@@ -548,9 +604,85 @@ fn rounded_boards(book: &Book, r: Vec2, out: &mut Vec<Vertex>) {
         let (inner, outer) = ([c.inner[0], c.inner[COVER_NODES - 1]], [c.outer[0], c.outer[COVER_NODES - 1]]);
         let n = (c.inner[0] - c.outer[0]).normalize_or(Vec2::Y);
         let n = Vec3::new(n.x, 0.0, n.y);
-        band(out, &path[..HEAD], [inner; 2], [-1.0, 1.0], len, Some(n), 1.0, 0.0, [0.0; 4], 0.0);
-        band(out, &path[..HEAD], [outer; 2], [-1.0, 1.0], len, Some(-n), 4.0 * side as f32, 0.0, [0.0; 4], 0.0);
-        band(out, &path, [inner, outer], [1.0; 2], len, None, 2.0, 0.0, [0.0; 4], 0.0);
+        band(out, &path[..HEAD], [&inner; 2], [-1.0, 1.0], len, Some(n), 0.0, 1.0, 0.0, [0.0; 4], 0.0);
+        band(out, &path[..HEAD], [&outer; 2], [-1.0, 1.0], len, Some(-n), 0.0, 4.0 * side as f32, 0.0, [0.0; 4], 0.0);
+        band(out, &path, [&inner, &outer], [1.0; 2], len, None, 0.0, 2.0, 0.0, [0.0; 4], 0.0);
+    }
+}
+
+/// A hardcover's boards with rounded corners (`r`), or a limp cover's (rounded or square), along their
+/// curves: the hinge, the board, and a limp cover's droop and yapp, its art stopping at the board's
+/// edge (a yapp's leather past it takes the art's edge).
+fn curved_boards(book: &Book, r: Option<Vec2>, out: &mut Vec<Vertex>) {
+    let start = out.len();
+    for side in 0..2 {
+        let c = book.cover(side);
+        let len: f32 = c.inner.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+        let mut cols = vec![0.0];
+        let mut s = 0.0;
+        for w in c.inner.windows(2) {
+            s += (w[1] - w[0]).length();
+            cols.push(s / len);
+        }
+        let over = len - PAGE_WIDTH;
+        let r = r.map_or(Vec2::ZERO, |r| r + Vec2::new(over.max(0.0), crate::BOARD_SQUARE));
+        let (path, head) = outline_curved(&cols, len, r, 0.5 * PAGE_HEIGHT + crate::BOARD_SQUARE);
+        // Inside faces the pages (the front board's inside down, the back's up), the cloth outside.
+        let s = if side == 0 { -1.0 } else { 1.0 };
+        band(out, &path[..head], [&c.inner; 2], [-1.0, 1.0], len, None, s, 1.0, 0.0, [0.0; 4], 0.0);
+        band(out, &path[..head], [&c.outer; 2], [-1.0, 1.0], len, None, -s, 4.0 * side as f32, 0.0, [0.0; 4], 0.0);
+        band(out, &path, [&c.inner, &c.outer], [1.0; 2], len, None, 0.0, 2.0, 0.0, [0.0; 4], 0.0);
+    }
+    for v in &mut out[start..] {
+        v.a2[0] = v.a2[0].min(0.995 * BOARD_U);
+    }
+}
+
+/// A yapp's head and foot: the leather past the block's head and foot turned in over it as its
+/// fore-edge is, as far as its fold there has turned (lying back flatter as the book opens), short of
+/// the other cover's; and the leather turned in inside both covers past the block's fore-edge, where
+/// the endpaper stops.
+fn yapp_lips(book: &Book, out: &mut Vec<Vertex>) {
+    let reach = 0.9 * (book.stack_half() + BOARD_GAP);
+    let y0 = 0.5 * PAGE_HEIGHT + crate::BOARD_SQUARE;
+    let open = books3d_sim::smoothstep01(book.cover_progress());
+    for (side, kind) in [(0usize, 0.0), (1, 4.0)] {
+        let c = book.cover(side);
+        let dir = |a: usize, b: usize| (c.outer[b] - c.outer[a]).normalize_or(Vec2::X);
+        let (board, flap) = (dir(c.hinge_end, COVER_NODES / 2), dir(COVER_NODES - 3, COVER_NODES - 1));
+        let fold = board.angle_to(flap).abs() * (1.0 - 0.7 * open);
+        let (fs, fc) = fold.sin_cos();
+        let u = |k: usize| Vec2::new(BOARD_U * k as f32 / COVER_NODES as f32, 1.0);
+        for up in [1.0f32, -1.0] {
+            for k in c.hinge_end..COVER_NODES - 4 {
+                // Each face of the lip: from its edge of the cover, turned in by the fold, the two a
+                // leather's thickness apart across the lip.
+                for (face, lift) in [(true, 0.5), (false, -0.5)] {
+                    let p = |k: usize| {
+                        let (o, i) = (c.outer[k], c.inner[k]);
+                        let inward = (i - o).normalize_or(Vec2::Y);
+                        let base = if face { o } else { i };
+                        let off = lift * books3d_sim::LEATHER;
+                        (base, base + inward * (reach * fs - off * fc), up * (y0 + off * fs), up * (y0 + reach * fc + off * fs))
+                    };
+                    let ((a0, a1, y0a, y1a), (b0, b1, _, _)) = (p(k), p(k + 1));
+                    let n = Vec3::new(0.0, up * if face { 1.0 } else { -1.0 }, 0.0);
+                    let v = |q: Vec2, y: f32, k: usize| vtx(at(q, y), kind, n, 0.0, u(k), [0.0; 4]);
+                    quad(out, v(a0, y0a, k), v(b0, y0a, k + 1), v(a1, y1a, k), v(b1, y1a, k + 1));
+                }
+            }
+        }
+        // The turn-in: leather inside, from the block's edge round the fold to the flap's end.
+        let hc = 0.5 * PAGE_HEIGHT + crate::BOARD_SQUARE - 0.02;
+        for k in 13..COVER_NODES - 2 {
+            let lay = |k: usize| {
+                let n = (c.inner[k] - c.outer[k]).normalize_or(Vec2::Y);
+                (c.inner[k] + n * 0.006, Vec3::new(n.x, 0.0, n.y))
+            };
+            let ((p, m), (q, n)) = (lay(k), lay(k + 1));
+            let v = |p: Vec2, n: Vec3, y: f32, k: usize| vtx(at(p, y), kind, n, 0.0, u(k), [0.0; 4]);
+            quad(out, v(p, m, -hc, k), v(q, n, -hc, k + 1), v(p, m, hc, k), v(q, n, hc, k + 1));
+        }
     }
 }
 
@@ -568,7 +700,7 @@ fn board_leaves(book: &Book, paper: [f32; 3], r: Vec2, out: &mut Vec<Vertex>) {
         let (a, b) = (l.nodes[0], l.nodes[NODES - 1]);
         let t = (b - a).normalize_or(Vec2::X);
         let up = Vec2::new(-t.y, t.x) * half;
-        band(out, &path, [[a - up, b - up], [a + up, b + up]], [1.0; 2], PAGE_WIDTH, None, DETAIL, 0.0, edge, 0.0);
+        band(out, &path, [&[a - up, b - up], &[a + up, b + up]], [1.0; 2], PAGE_WIDTH, None, 0.0, DETAIL, 0.0, edge, 0.0);
     }
 }
 
@@ -791,6 +923,38 @@ mod tests {
         // It reaches the fore-edge and the head, short of the corner itself.
         assert!(faces.iter().any(|v| (plane(v).x - PAGE_WIDTH).abs() < 1e-4) && faces.iter().any(|v| (plane(v).y - 0.5 * PAGE_HEIGHT).abs() < 1e-4));
         assert!(!faces.iter().any(|v| (plane(v).x - PAGE_WIDTH).abs() < 1e-4 && plane(v).y.abs() > c.y + 1e-3));
+    }
+
+    #[test]
+    fn a_hardcovers_rounded_corners_follow_its_curved_blocks_and_boards_and_a_yapp_turns_in() {
+        let mut book = Book::new(40, 12, 1.0, Params::default());
+        book.set_bound(Some(&books3d_sim::YAPP));
+        for _ in 0..240 {
+            book.step(1.0 / 60.0, 16.0);
+        }
+        let mut more = crate::MORE;
+        more[5..8].copy_from_slice(&[1.0, 1.0, 1.0]);
+        let design = Design { more, ..Design::default() };
+        assert!(design.rounded() && design.extras());
+        let r = BOARD_CORNER;
+        let c = Vec2::new(PAGE_WIDTH - r, 0.5 * PAGE_HEIGHT - r);
+        let within = |p: Vec2| {
+            let d = Vec2::new(p.x, p.y.abs()) - c;
+            d.x <= 1e-3 || d.y <= 1e-3 || d.length() <= r + 1e-3
+        };
+        let plane = |v: &Vertex| Vec2::new(v.a2[0] * PAGE_WIDTH, (v.a2[1] - 0.5) * PAGE_HEIGHT);
+        let (mut faces, mut edges, mut boards) = (Vec::new(), Vec::new(), Vec::new());
+        rounded_faces(&book, &design, &|_| -1.0, &mut faces);
+        rounded_edges(&book, &design, &mut edges);
+        append(&book, &design, &mut boards);
+        assert!(faces.iter().all(|v| within(plane(v))) && !edges.is_empty());
+        // The faces follow the blocks' curves: a face point lies on its layer, not on its chord.
+        let on_curve = |p: Vec2| (0..2).any(|side| book.block(side).layers.iter().flatten().any(|q| (p - *q).length() < 0.2));
+        assert!(faces.iter().all(|v| on_curve(Vec2::new(v.a0[0], v.a0[2]))));
+        // The boards are drawn (rounded, along the leather's curve), and the yapp turns in at head and
+        // foot past the boards' square.
+        assert!(boards.iter().any(|v| v.a0[3] == 4.0) && boards.iter().any(|v| v.a0[3] == 1.0));
+        assert!(boards.iter().any(|v| v.a0[1] > 0.5 * PAGE_HEIGHT + crate::BOARD_SQUARE + 0.1));
     }
 
     #[test]

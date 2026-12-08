@@ -213,6 +213,7 @@ pub(crate) struct Kit {
     spiral: &'static dyn Bound,
     boards: &'static dyn Bound,
     accordion: &'static dyn Bound,
+    limp: [&'static dyn Bound; 2],
     extras: Extras,
     turn: Turn,
     rounded: (Faces, Edges),
@@ -226,6 +227,7 @@ fn binding_part() -> Result<Kit, ChunkUnavailable> {
         spiral: &books3d_sim::SPIRAL,
         boards: &books3d_sim::BOARDS,
         accordion: &books3d_sim::ACCORDION,
+        limp: [&books3d_sim::LIMP, &books3d_sim::YAPP],
         extras: crate::extras::append,
         turn: crate::extras::turn,
         rounded: (crate::extras::rounded_faces, crate::extras::rounded_edges),
@@ -305,6 +307,11 @@ pub(crate) fn boards() -> Option<&'static dyn Bound> {
 
 pub(crate) fn accordion() -> Option<&'static dyn Bound> {
     BINDING.get().map(|k| k.accordion)
+}
+
+/// Limp covers' rules, with a yapp or without.
+pub(crate) fn limp(yapp: bool) -> Option<&'static dyn Bound> {
+    BINDING.get().map(|k| k.limp[usize::from(yapp)])
 }
 
 pub(crate) fn spiral() -> Option<&'static dyn Bound> {

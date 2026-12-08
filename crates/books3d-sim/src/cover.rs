@@ -89,6 +89,65 @@ impl Cover {
     }
 }
 
+/// A limp cover's leather: its thickness, and its yapp's fold (the radius it turns round the block's
+/// edge on).
+pub const LEATHER: f32 = 0.08;
+pub const YAPP_RADIUS: f32 = 0.22;
+
+impl Cover {
+    /// A limp leather cover: hinged at `(0, z)` as a board is (its five bones turning `alpha − flex`
+    /// at the root, so an open book's covers lie under its blocks as boards do), but flexing along its
+    /// whole length by the rest (`flex`, the closed book's flap, bowing it as the hand swings it), its
+    /// part past `fold_at` (the block's fore-edge) turning back by `droop` (radians, away from the
+    /// pages) and, with a yapp, folding `yapp` (radians) round the block's edge toward it. `length`
+    /// runs from the spine joint to its edge, `thick` its thickness.
+    #[expect(clippy::too_many_arguments, reason = "one profile builder for every limp cover")]
+    pub fn limp(z: f32, alpha: f32, flex: f32, up: bool, length: f32, fold_at: f32, droop: f32, yapp: f32, thick: f32) -> Self {
+        let sign = if up { 1.0 } else { -1.0 };
+        // Each step: its length and its turn. The hinge's bones one node each, then the cover to the
+        // block's edge in seven steps (the flex an even arc over them), then four past it (the yapp's
+        // fold in the first two, the droop over all four).
+        let bones = bone_angles(alpha - flex);
+        let mut steps = [(0.0f32, 0.0f32); COVER_NODES - 2];
+        for (k, (len, turn)) in HINGE.iter().zip(bones).enumerate() {
+            steps[k] = (*len, turn);
+        }
+        let used = HINGE_ROOT + HINGE.iter().sum::<f32>();
+        let reach = (fold_at - used).max(0.1);
+        let bend = flex * CHAIN_GAIN / 7.0;
+        for step in &mut steps[5..12] {
+            *step = (reach / 7.0, bend);
+        }
+        let past = (length - used - reach).max(0.04);
+        let fold = YAPP_RADIUS * yapp.abs() * 0.5;
+        let flap = (past - 2.0 * fold).max(0.02);
+        for (j, step) in steps[12..].iter_mut().enumerate() {
+            let (len, y) = if j < 2 { (fold, 0.5 * yapp) } else { (0.5 * flap, 0.0) };
+            *step = (if yapp > 0.0 { len } else { 0.25 * past }, -(y + 0.25 * droop));
+        }
+        let mut centre = [Vec2::ZERO; COVER_NODES];
+        let mut angle = [0.0f32; COVER_NODES];
+        centre[0] = Vec2::new(0.0, z);
+        centre[1] = Vec2::new(HINGE_ROOT, z);
+        let mut a = 0.0f32;
+        for (k, (len, turn)) in steps.into_iter().enumerate() {
+            let da = sign * turn;
+            let mid = a + 0.5 * da;
+            centre[k + 2] = centre[k + 1] + len * Vec2::new(mid.cos(), mid.sin());
+            a += da;
+            angle[k + 2] = a;
+        }
+        let mut inner = [Vec2::ZERO; COVER_NODES];
+        let mut outer = [Vec2::ZERO; COVER_NODES];
+        for i in 0..COVER_NODES {
+            let n = Vec2::new(-angle[i].sin(), angle[i].cos()) * (0.5 * thick);
+            inner[i] = centre[i] - sign * n;
+            outer[i] = centre[i] + sign * n;
+        }
+        Self { inner, outer, hinge_end: 6 }
+    }
+}
+
 /// The page block's follow spring (one per side of the closed book, and one for the open book's
 /// page frame): a yaw about the spine chasing 95% of its board's swing. It engages gradually (and
 /// springs while it does), then tracks the target with a step cap of 15° per 60 Hz frame.

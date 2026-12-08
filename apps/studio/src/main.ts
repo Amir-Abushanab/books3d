@@ -1053,13 +1053,14 @@ if (!asShelf) {
     redesign();
     edited();
   });
-  const covers = bookFolder.addBinding(design, "covers", { options: { paper: "paper", board: "board" } });
+  const covers = bookFolder.addBinding(design, "covers", { options: { paper: "paper", board: "board", limp: "limp" } });
   explain(covers, "covers", DESIGN.covers ?? "", "covers");
   onChange(covers, () => {
     redesign();
+    refresh();
     edited();
   });
-  refreshers.push(() => (covers.hidden = design.binding !== "spiral"));
+  refreshers.push(() => (covers.hidden = design.binding !== "spiral" && design.binding !== "case"));
   const foldRow = buttons(bookFolder, [
     { label: "Fold back", title: "Fold the left-hand side round behind the book (or drag a left-hand page on to the left)", onClick: () => target.fold(true) },
     { label: "Unfold", title: "Bring the left-hand side back", onClick: () => target.fold(false) },
@@ -1144,6 +1145,16 @@ if (!asShelf) {
     edited();
   });
   refreshers.push(() => (jacketBlade.hidden = design.binding !== "case"));
+  const yappBlade = details.addBinding(design, "yapp");
+  explain(yappBlade, "yapp", DESIGN.yapp ?? "", "yapp");
+  refreshers.push(() => (yappBlade.hidden = design.binding !== "case" || design.covers !== "limp"));
+  const cornersBlade = details.addBinding(design, "corners", { options: { square: "square", round: "round" } });
+  explain(cornersBlade, "corners", DESIGN.corners ?? "", "corners");
+  for (const b of [yappBlade, cornersBlade])
+    onChange(b, () => {
+      redesign();
+      edited();
+    });
   const spineBlade = details.addBinding(design, "spine", { options: { round: "round", flat: "flat" } });
   explain(spineBlade, "spine", DESIGN.spine ?? "", "spine");
   onChange(spineBlade, () => {
@@ -1275,6 +1286,8 @@ const code = (): string => {
     "open",
     "binding",
     "covers",
+    "yapp",
+    "corners",
     "aspect",
     "edges",
     "edgeColor",

@@ -278,14 +278,16 @@ pub(crate) fn boards(book: &Book, round: f32, slabs: bool, out: &mut Vec<Vertex>
 /// many of each.
 pub(crate) fn book_mesh(book: &Book, design: &crate::Design, layer: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> [u32; 4] {
     let start = out.len();
-    // A board book's rounded blocks and boards come from the `binding` part.
-    let rounded = crate::parts::rounded().filter(|_| design.binding == crate::BOARD_BOOK);
+    // Rounded blocks and boards (a board book's, or any book's with rounded corners) come from the
+    // `binding` part.
+    let rounded = crate::parts::rounded().filter(|_| design.rounded());
     let (block_faces, block_edges) = rounded.unwrap_or((block_faces, block_edges));
     let chunk = block_faces(book, design, layer, out);
     let faces = (out.len() - start) as u32;
     block_edges(book, design, out);
     let edges = (out.len() - start) as u32 - faces;
-    boards(book, design.details[6], rounded.is_none(), out);
+    // Limp covers are drawn with the `binding` part's too.
+    boards(book, design.details[6], rounded.is_none() && design.more[5] < 0.5, out);
     // What else the binding and its details draw (a paperback's spine…), once their part is in.
     if let Some(extras) = crate::parts::extras() {
         extras(book, design, out);

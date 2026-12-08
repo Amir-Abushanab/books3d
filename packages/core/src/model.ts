@@ -212,8 +212,18 @@ export interface Design {
    * - `"zine"`: a stapled booklet (as `zine: true`).
    */
   binding: Binding;
-  /** A spiral book's covers: `"paper"` (the default; its first and last leaves) or `"board"` (card over them, its art outside). */
-  covers: "paper" | "board";
+  /**
+   * A spiral book's covers: `"paper"` (the default; its first and last leaves) or `"board"` (card over
+   * them, its art outside). A hardcover's (`binding: "case"`): boards (`"paper"` or `"board"`), or
+   * `"limp"`: soft leather instead of boards, as pocket Bibles, prayer books and diaries are bound,
+   * hinged at the spine as boards are but flexing along its length as the closed book swings in the
+   * hand, its edge past the block drooping back as the book opens (see `yapp`).
+   */
+  covers: "paper" | "board" | "limp";
+  /** Limp covers with yapp edges: the leather overhangs the block and is folded round its fore-edge, head and foot, the two covers' edges meeting over it shut; open, the folds relax. */
+  yapp: boolean;
+  /** The fore-edge corners: `"square"` (the default) or `"round"`, the leaves', the blocks' and the boards' (as a board book's always are). */
+  corners: "square" | "round";
   /** A zine: a stapled booklet of at most 32 leaves with paper covers, every leaf live, stiffer paper that bends half as far; tapping a cover closes it. The same as `binding: "zine"`. */
   zine: boolean;
   /** The book's thickness in the reference book's units (3.374 is the reference). */
@@ -289,6 +299,8 @@ export const DEFAULT_DESIGN: Design = {
   open: true,
   binding: "case",
   covers: "paper",
+  yapp: false,
+  corners: "square",
   zine: false,
   thickness: 3.374,
   dark: false,
@@ -338,12 +350,16 @@ function packed(hex: string): number {
 /** Whether a design is a zine (`zine: true`, or `binding: "zine"`). */
 export const isZine = (d: Partial<Design>): boolean => d.zine === true || d.binding === "zine";
 
+/** How many numbers a design is in `designArray`'s layout. */
+const DESIGN_FIELDS = 42;
+
 /** Whether a design in `designArray`'s layout, starting at `offset`, starts open, is a zine, or draws extras (another binding's parts, or details): what parts of the engine it needs. */
 export function designFlag(designs: Float32Array, offset: number, flag: "open" | "zine" | "extras"): boolean {
   if (flag === "extras")
     return (
       [1, 3, 4, 5, 6, 7].includes(designs[offset + 24] ?? 0) ||
-      (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) + (designs[offset + 32] ?? 0) + (designs[offset + 33] ?? 0) > 0
+      (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) + (designs[offset + 32] ?? 0) + (designs[offset + 33] ?? 0) > 0 ||
+      designs.subarray(offset + 34, offset + DESIGN_FIELDS).some((x) => x > 0)
     );
   return (designs[offset + (flag === "open" ? 19 : 20)] ?? 0) > 0.5;
 }
@@ -382,5 +398,9 @@ export function designArray(d: Partial<Design>, rtl = false): Float32Array {
       const p = full.ribbonPages[i];
       return p == null || !Number.isFinite(p) ? 0 : Math.max(0, Math.round(p)) + 1;
     }),
+    // Limp covers (a hardcover's) and their yapp; rounded corners.
+    full.covers === "limp" ? 1 : 0,
+    full.covers === "limp" && full.yapp ? 1 : 0,
+    full.corners === "round" ? 1 : 0,
   ]);
 }

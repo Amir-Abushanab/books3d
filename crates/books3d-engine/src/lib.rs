@@ -75,9 +75,11 @@ pub const DETAILS: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
 /// `Design::more`, after the details: the second and third ribbons' colours (packed as the first's, 0
 /// for none) and where each of the three lies (its leaf + 1, as `page` counts; 0: at the page the
-/// book is open at, beside any others there). All the `binding` part's.
+/// book is open at, beside any others there); limp covers (1: a hardcover's boards are limp leather)
+/// and their yapp (1: overhanging and folded round the block); rounded corners (1: the leaves', the
+/// blocks' and the boards' fore-edge corners, as a board book's). All the `binding` part's.
 pub const MORE: [f32; MORE_LEN] = [0.0; MORE_LEN];
-pub const MORE_LEN: usize = 5;
+pub const MORE_LEN: usize = 8;
 
 /// `Design::binding`'s values.
 pub const CASE: u8 = 0;
@@ -130,7 +132,12 @@ impl Design {
 
     /// Whether it needs the `binding` part: another binding's parts, details, or a top binding.
     pub fn extras(&self) -> bool {
-        self.binding != CASE || self.details[4] + self.details[5] + self.details[7] + self.details[8] > 0.0
+        self.binding != CASE || self.details[4] + self.details[5] + self.details[7] + self.details[8] > 0.0 || self.more.iter().any(|x| *x > 0.0)
+    }
+
+    /// Whether its fore-edge corners are rounded: a board book's, or any with rounded corners.
+    pub(crate) fn rounded(&self) -> bool {
+        self.binding == BOARD_BOOK || self.more[7] > 0.5
     }
 
     /// The design for a page `aspect` wide over its height: its height in the physics' frame, and the
@@ -599,6 +606,7 @@ impl Stage {
                 book.set_bound(parts::boards());
             }
             STAB => book.set_binding(books3d_sim::Binding::Stab),
+            CASE if design.more[5] > 0.5 => book.set_bound(parts::limp(design.more[6] > 0.5)),
             ACCORDION => {
                 book.set_binding(books3d_sim::Binding::Accordion);
                 book.set_bound(parts::accordion());
@@ -1715,7 +1723,7 @@ impl Stage {
             meshes: &meshes,
             draws: &draws,
             shadow_size: SHADOW_MAP,
-            rounded: if slot.design.binding == BOARD_BOOK { slot.design.stretch } else { 0.0 },
+            rounded: if slot.design.rounded() { slot.design.stretch } else { 0.0 },
         };
         self.renderer.render(device, queue, target, width, height, &frame);
     }

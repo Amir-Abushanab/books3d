@@ -9,6 +9,7 @@
 use crate::curve::{clamp01, smoothstep01};
 use crate::leaf::ease_pf;
 use crate::{Blocks, Book};
+
 use glam::Vec2;
 use std::f32::consts::PI;
 
@@ -215,5 +216,67 @@ fn repose(r: f32, hole: f32, book: &mut Book) {
                 }
             }
         }
+    }
+}
+
+/// A limp leather cover's rules (a hardcover's page system, its boards limp): `LIMP`, or `YAPP` with
+/// its edges overhanging the block and folded round it. Its leaves are a hardcover's; only its covers
+/// are laid out again, flexing along their length as the closed book swings in the hand (its flaps
+/// bow them rather than swinging them stiff from the joint), their edges past the block drooping back
+/// as the book opens, and a yapp folded over the block's fore-edge, relaxing as the book opens.
+pub struct Limp {
+    yapp: bool,
+}
+
+pub static LIMP: Limp = Limp { yapp: false };
+pub static YAPP: Limp = Limp { yapp: true };
+
+/// How much of the closed book's flap a limp cover takes as a bend along its length, the most its edge
+/// droops open (radians), and how far a limp cover reaches past the block, plain and with a yapp (a
+/// share of the stack's half thickness past its fold).
+const FLEX: f32 = 0.65;
+const DROOP: f32 = 0.5;
+const LIMP_OVERHANG: f32 = 0.45;
+const YAPP_FLAP: f32 = 0.92;
+
+impl Limp {
+    /// The overhang past the block's fore-edge, for a stack `half` thick either side.
+    pub fn overhang(&self, half: f32) -> f32 {
+        if self.yapp {
+            crate::cover::YAPP_RADIUS * 0.5 * PI + YAPP_FLAP * (half + crate::BOARD_GAP)
+        } else {
+            LIMP_OVERHANG
+        }
+    }
+}
+
+impl Bound for Limp {
+    fn radius(&self, _: f32) -> f32 {
+        0.0
+    }
+
+    fn repose(&self, book: &mut Book) {
+        let open = book.look.cover;
+        let shut = 1.0 - smoothstep01(open / 0.3);
+        let half = book.stack_half();
+        let length = crate::PAGE_WIDTH + self.overhang(half);
+        let droop = DROOP * smoothstep01(open);
+        let yapp = if self.yapp { 0.5 * PI * (1.0 - 0.45 * smoothstep01(open)) } else { 0.0 };
+        let flex = [(book.flaps[0] + book.peek) * FLEX * shut, book.flaps[1] * FLEX * shut];
+        for (side, up) in [(0usize, true), (1, false)] {
+            let c = &book.covers[side];
+            // The leather lies as close on the block as the board's inside did.
+            let mid = 0.5 * (c.inner[0] + c.outer[0]);
+            let z = mid.y - mid.y.signum() * 0.5 * (crate::BOARD - crate::cover::LEATHER);
+            let alpha = book.alpha[side];
+            book.covers[side] =
+                crate::Cover::limp(z, alpha, flex[side].min(alpha), up, length, crate::PAGE_WIDTH + crate::BOARD_GAP, droop, yapp, crate::cover::LEATHER);
+        }
+    }
+
+    fn step(&self, _: &mut Book, _: f32) {}
+
+    fn folds(&self) -> bool {
+        false
     }
 }

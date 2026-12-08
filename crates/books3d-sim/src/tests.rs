@@ -2222,3 +2222,75 @@ fn an_accordions_leaves_turn_flat_about_the_spine_fold_curl_under_the_hand_and_i
         }
     }
 }
+
+/// How far a cover's middle line strays from the straight line between its hinge's end and its edge.
+fn bow(c: &Cover) -> f32 {
+    let mid: Vec<Vec2> = c.inner.iter().zip(&c.outer).map(|(a, b)| 0.5 * (*a + *b)).collect();
+    let (a, b) = (mid[c.hinge_end], mid[COVER_NODES - 1]);
+    let d = (b - a).normalize_or(Vec2::X);
+    mid[c.hinge_end..].iter().map(|p| (*p - a).perp_dot(d).abs()).fold(0.0, f32::max)
+}
+
+#[test]
+fn limp_covers_lie_open_as_boards_do_and_bow_where_a_board_swings_stiff() {
+    let shut = |bound: Option<&'static dyn Bound>, flap: f32| {
+        let mut b = Book::new(60, 1, 1.0, Params::default());
+        b.set_bound(bound);
+        b.set_instant(true);
+        b.set_open(false);
+        b.set_flaps(flap, 0.0);
+        b.step(1.0 / 60.0, 16.0);
+        b
+    };
+    // Swung in the hand: a board stays straight past its joint, limp leather bows along its length,
+    // its edge turned as far round as the board (lagging behind it, as a flexing sheet's does).
+    let (board, limp) = (shut(None, 0.4), shut(Some(&LIMP), 0.4));
+    assert!(bow(board.cover(0)) < 1e-3, "{}", bow(board.cover(0)));
+    assert!(bow(limp.cover(0)) > 0.3, "{}", bow(limp.cover(0)));
+    let edge = |b: &Book| {
+        let c = b.cover(0);
+        (c.outer[COVER_NODES - 1] - c.outer[COVER_NODES - 2]).to_angle()
+    };
+    assert!((edge(&board) - edge(&limp)).abs() < 1e-3, "{} {}", edge(&board), edge(&limp));
+    assert!(limp.cover(0).outer[COVER_NODES - 1].y < board.cover(0).outer[COVER_NODES - 1].y);
+    // Leather is thinner than board, and lies as close on the block.
+    let c = limp.cover(0);
+    assert!(((c.outer[8] - c.inner[8]).length() - LEATHER).abs() < 1e-4);
+    assert!((c.inner[0].y - board.cover(0).inner[0].y).abs() < 1e-4);
+    // Open, its covers lie under the blocks as boards do; only the edge past the block droops back.
+    let mut open = Book::new(60, 20, 1.0, Params::default());
+    open.set_bound(Some(&LIMP));
+    let mut plain = Book::new(60, 20, 1.0, Params::default());
+    for _ in 0..240 {
+        open.step(1.0 / 60.0, 16.0);
+        plain.step(1.0 / 60.0, 16.0);
+    }
+    for side in 0..2 {
+        // The leather's point at the block's fore-edge, and the board's edge a little past it.
+        let (l, p) = (open.cover(side).inner[13], plain.cover(side).inner[COVER_NODES - 1]);
+        assert!((l - p).length() < 0.6, "{side}: {l} {p}");
+    }
+}
+
+#[test]
+fn a_yapp_folds_round_the_fore_edge_shut_and_relaxes_open() {
+    let mut shut = Book::new(60, 1, 1.0, Params::default());
+    shut.set_bound(Some(&YAPP));
+    shut.set_instant(true);
+    shut.set_open(false);
+    shut.step(1.0 / 60.0, 16.0);
+    let half = shut.stack_half();
+    // Shut, each cover's edge has turned in past the block's fore-edge toward the other's.
+    for side in 0..2 {
+        let e = shut.cover(side).outer[COVER_NODES - 1];
+        assert!(e.x > PAGE_WIDTH && e.y.abs() < 0.5 * half, "{side}: {e}");
+    }
+    // Open, the fold relaxes: the edges stand further off the block's plane.
+    let mut open = Book::new(60, 20, 1.0, Params::default());
+    open.set_bound(Some(&YAPP));
+    for _ in 0..240 {
+        open.step(1.0 / 60.0, 16.0);
+    }
+    let turn = |c: &Cover| (c.outer[COVER_NODES - 1] - c.outer[COVER_NODES - 3]).angle_to(c.outer[11] - c.outer[6]).abs();
+    assert!(turn(open.cover(1)) < turn(shut.cover(1)) - 0.3, "{} {}", turn(open.cover(1)), turn(shut.cover(1)));
+}

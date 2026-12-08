@@ -30,9 +30,9 @@ mod shelf;
 mod spin;
 mod zine;
 
-pub use bound::{Accordion, Boards, Bound, Spiral, ACCORDION, BOARDS, SPIRAL};
+pub use bound::{Accordion, Boards, Bound, Limp, Spiral, ACCORDION, BOARDS, LIMP, SPIRAL, YAPP};
 pub use chunk::{duration_ms, turn_progress, Chunk, Phase};
-pub use cover::{bone_angles, BlockSpring, Cover, BOARD, BOARD_GAP, BOARD_OVERHANG, CHAIN_GAIN, COVER_NODES};
+pub use cover::{bone_angles, BlockSpring, Cover, BOARD, BOARD_GAP, BOARD_OVERHANG, CHAIN_GAIN, COVER_NODES, LEATHER, YAPP_RADIUS};
 pub use curve::{clamp01, front_relax, integrate, lerp_exp, smooth_damp, smoothstep, smoothstep01, thin_ramp, within, Curve, Thin};
 use glam::Vec2;
 use leaf::ease_pf;
