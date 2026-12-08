@@ -7,7 +7,7 @@
  */
 
 import { paginate } from "@books3d/core";
-import { bar, BLUE, ornamentCss, painted, rinceaux, ROSE, VERMILION, type Rect } from "./ornament.ts";
+import { bar, BLUE, ornamentCss, painted, rinceaux, ROSE, sprays, VERMILION, type Rect } from "./ornament.ts";
 import * as T from "./text.ts";
 
 export const FAMILY = "Texturina Hours";
@@ -163,7 +163,8 @@ export function calendarPage(g: Geometry, m: number): string {
   const head = `<div style="display:flex;align-items:center;height:${(lead * 4).toFixed(1)}px">${kl}<span class="h-rub" style="margin-left:${(lead * 0.6).toFixed(1)}px;font-size:${(lead * 1.3).toFixed(1)}px">${MONTHS[m]}</span></div>`;
   const height = lead * (DAYS[m] + 4);
   const outer = x + width + 12;
-  const svg = `<svg class="h-svg" aria-hidden="true" width="${g.w}" height="${g.h}">${bar(x - 9, top, 3.2, height)}${rinceaux([outer, top, g.w * 0.94 - outer, height], 40 + m, g.w * 0.085)}</svg>`;
+  const sprayW = (g.w * 0.94 - outer) * 0.6;
+  const svg = `<svg class="h-svg" aria-hidden="true" width="${g.w}" height="${g.h}">${bar(x - 9, top, 3.2, height)}${sprays([outer, top, sprayW, height], 40 + m)}</svg>`;
   return `${svg}<div class="h-cal" style="left:${x}px;top:${top}px;width:${width}px;font-size:${(lead * 0.78).toFixed(2)}px;line-height:${lead.toFixed(2)}px">${head}${rows}</div>`;
 }
 
@@ -238,14 +239,19 @@ export function columns(g: Geometry, aspect: number): string[] {
   return paginate(textHtml(g), { pageSize: g.w, aspect, lang: "la", style: measureStyle(g) });
 }
 
-/** A page of text: two columns, and its ornament (a full border at a section's opening, else a spray in the outer margin). */
+/**
+ * A page of text: two columns, and its ornament: a full border of ivy at a section's opening, else a
+ * bar border beside the outer column with sprays off its head and foot into the outer margin.
+ */
 export function textPage(g: Geometry, recto: boolean, cols: string[], seed: number): string {
   const [x, y, width, height] = block(g, recto);
   const opens = cols[0]?.includes("h-open") ?? false;
   const outer = recto ? x + width + 12 : g.w * 0.06;
   const outerW = (recto ? g.w * 0.94 : x - 12) - outer;
-  let svg = rinceaux([outer, y, outerW, height], seed, g.w * 0.085);
+  const sprayW = outerW * 0.6;
+  let svg = bar(recto ? x + width + 6 : x - 9.2, y, 3.2, height) + sprays([recto ? outer : outer + outerW - sprayW, y, sprayW, height], seed);
   if (opens) {
+    svg = rinceaux([outer, y, outerW, height], seed, g.w * 0.085);
     // A full border: the outer band, and bands at the gutter, the head and the foot.
     const gutter = recto ? g.w * 0.035 : x + width + 10;
     const gutterW = recto ? x - 10 - gutter : g.w * 0.965 - gutter;

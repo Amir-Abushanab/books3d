@@ -146,6 +146,17 @@ export function rinceaux(band: Rect, seed: number, most = Infinity): string {
 }
 
 /**
+ * Sprays of rinceaux off a bar border's head and foot into the margin (`band`: x, y, width, height):
+ * a short run of the stem at each end, the margin between left as vellum, as the text pages of a Book
+ * of Hours have them between the full borders of its openings.
+ */
+export function sprays(band: Rect, seed: number): string {
+  const [x, y, w, h] = band;
+  const run = Math.min(h * 0.2, w * 3.4);
+  return rinceaux([x, y, w, run], seed) + rinceaux([x, y + h - run, w, run], seed + 1);
+}
+
+/**
  * A bar border's bar: a gold rod `w` wide from (x, y) down `h`, its middle run in blue and rose,
  * as a border's spine along the text.
  */
