@@ -214,6 +214,7 @@ pub(crate) struct Kit {
     boards: &'static dyn Bound,
     accordion: &'static dyn Bound,
     limp: [&'static dyn Bound; 2],
+    thumbs: ThumbKit,
     extras: Extras,
     turn: Turn,
     rounded: (Faces, Edges),
@@ -228,6 +229,7 @@ fn binding_part() -> Result<Kit, ChunkUnavailable> {
         boards: &books3d_sim::BOARDS,
         accordion: &books3d_sim::ACCORDION,
         limp: [&books3d_sim::LIMP, &books3d_sim::YAPP],
+        thumbs: ThumbKit { uniform: crate::thumbs::uniform, first: crate::thumbs::first },
         extras: crate::extras::append,
         turn: crate::extras::turn,
         rounded: (crate::extras::rounded_faces, crate::extras::rounded_edges),
@@ -307,6 +309,18 @@ pub(crate) fn boards() -> Option<&'static dyn Bound> {
 
 pub(crate) fn accordion() -> Option<&'static dyn Bound> {
     BINDING.get().map(|k| k.accordion)
+}
+
+/// A thumb index's: the page shader's uniform for a design (its tab count, notch radius and stretch),
+/// and the first tab whose notch cuts a leaf (of a book of so many).
+#[derive(Clone, Copy)]
+pub(crate) struct ThumbKit {
+    pub(crate) uniform: fn(&crate::Design) -> [f32; 3],
+    pub(crate) first: fn(&crate::Design, usize, usize) -> f32,
+}
+
+pub(crate) fn thumbs() -> Option<ThumbKit> {
+    BINDING.get().map(|k| k.thumbs)
 }
 
 /// Limp covers' rules, with a yapp or without.

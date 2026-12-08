@@ -86,6 +86,9 @@ pub(crate) enum Pipe {
     Board,
     /// A book's finished page edges (gilt, sprayed or deckled).
     Finished,
+    /// Page faces cut by a thumb index's notches.
+    FaceCut,
+    ChunkFaceCut,
 }
 
 /// A run of mesh vertices: in the static buffer or this frame's, drawn with `pipe`.
@@ -130,6 +133,8 @@ pub(crate) struct Frame<'a> {
     pub(crate) rounded: f32,
     /// Whether the book in hand's paper shows its other side through (its pass is drawn).
     pub(crate) through: bool,
+    /// Whether the book in hand has a thumb index (its leaves are drawn cut).
+    pub(crate) cut: bool,
 }
 
 struct Targets {
@@ -152,6 +157,8 @@ struct Pipelines {
     gold: [wgpu::RenderPipeline; 3],
     /// Thin paper's other side showing through, multiplied over the same.
     through: [wgpu::RenderPipeline; 3],
+    /// The leaves, block faces and a chunk's faces of a book with a thumb index, its notches left out.
+    cut: [wgpu::RenderPipeline; 3],
 }
 
 pub struct Renderer {
@@ -465,6 +472,11 @@ impl Renderer {
                 main("gold", "vs_leaf", "fs_gold", GRID_LAYOUT, Some(wgpu::Face::Back), false, LEAF_SLOPE, &blended),
                 main("gold", "vs_page_face", "fs_gold", MESH_LAYOUT, None, false, mesh::BLOCK_SLOPE, &blended),
                 main("gold", "vs_page_face", "fs_gold", MESH_LAYOUT, None, false, mesh::CHUNK_SLOPE, &blended),
+            ],
+            cut: [
+                main("cut leaves", "vs_leaf", "fs_page_cut", GRID_LAYOUT, Some(wgpu::Face::Back), true, LEAF_SLOPE, &opaque),
+                main("cut faces", "vs_page_face", "fs_page_cut", MESH_LAYOUT, None, true, mesh::BLOCK_SLOPE, &opaque),
+                main("cut faces", "vs_page_face", "fs_page_cut", MESH_LAYOUT, None, true, mesh::CHUNK_SLOPE, &opaque),
             ],
             through: [
                 main("through", "vs_leaf", "fs_through", GRID_LAYOUT, Some(wgpu::Face::Back), false, LEAF_SLOPE, &multiplied),
@@ -837,6 +849,8 @@ impl Renderer {
                     Pipe::Edge => &p.edge,
                     Pipe::Board => &p.board,
                     Pipe::Finished => &p.finished,
+                    Pipe::FaceCut => &p.cut[1],
+                    Pipe::ChunkFaceCut => &p.cut[2],
                 });
                 pass.draw(d.start..d.end, 0..1);
             }
@@ -849,7 +863,7 @@ impl Renderer {
                     pass.draw_indexed(0..self.grid_count, 0, 0..1);
                 }
             };
-            leaves(&mut pass, &p.leaf);
+            leaves(&mut pass, if frame.cut { &p.cut[0] } else { &p.leaf });
             // Over the pages: thin paper's other side, then the gold; each the page faces again (the
             // book in hand's), then the leaves.
             for (on, pipes) in [(frame.through, &p.through), (self.gilt, &p.gold)] {
@@ -858,8 +872,8 @@ impl Renderer {
                 }
                 for d in frame.draws.iter().filter(|d| d.end > d.start) {
                     let pipe = match d.pipe {
-                        Pipe::Face => &pipes[1],
-                        Pipe::ChunkFace => &pipes[2],
+                        Pipe::Face | Pipe::FaceCut => &pipes[1],
+                        Pipe::ChunkFace | Pipe::ChunkFaceCut => &pipes[2],
                         _ => continue,
                     };
                     pass.set_vertex_buffer(0, if d.fixed { self.fixed.slice(..fixed_bytes.max(1)) } else { self.mesh.slice(..bytes.max(1)) });

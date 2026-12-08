@@ -17,13 +17,13 @@ set -e
 cd "$(dirname "$0")"
 WASM=../../target/wasm32-unknown-unknown/web/books3d_web.wasm
 OUT=../../packages/core/wasm
-BUDGET_pkg=${BUDGET_pkg:-115500}
+BUDGET_pkg=${BUDGET_pkg:-116400}
 BUDGET_pkg_webgl=${BUDGET_pkg_webgl:-800000}
 # Each chunk's budget, the same in both builds (a shared chunk_<n> takes BUDGET_chunk).
 BUDGET_split_shelf=${BUDGET_split_shelf:-6000}
 BUDGET_split_spin=${BUDGET_split_spin:-3200}
 BUDGET_split_read=${BUDGET_split_read:-3500}
-BUDGET_split_binding=${BUDGET_split_binding:-16400}
+BUDGET_split_binding=${BUDGET_split_binding:-21100}
 BUDGET_chunk=${BUDGET_chunk:-1000}
 # Panic messages carry the source paths of the crates they come from: drop the machine-specific
 # prefixes, which shortens them and makes the build the same on every machine.

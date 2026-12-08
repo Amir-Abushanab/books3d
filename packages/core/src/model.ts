@@ -228,6 +228,17 @@ export interface Design {
    * faintly visible through it, mirrored as it lies behind.
    */
   showThrough: number;
+  /**
+   * A thumb index, as dictionaries and Bibles have: half-moon notches cut into the fore-edge, stepped
+   * down it, one for each section, each cut through every leaf before its section starts, so its
+   * floor is the section's first page, with a tab printed there showing the section's label (a dark
+   * tab in the cover's colour, the label in the foil's). `true` gives the alphabet grouped as a
+   * dictionary's (`THUMB_LETTERS`); or give the labels (up to 26, each up to four letters or digits).
+   * The sections spread evenly through the book unless `thumbPages` places them.
+   */
+  thumbIndex: boolean | readonly string[];
+  /** Each thumb-index section's first page, counted as `page` is (the leaves on the left when it is open there), in the labels' order; missing ones spread evenly. */
+  thumbPages: readonly number[];
   /** The fore-edge corners: `"square"` (the default) or `"round"`, the leaves', the blocks' and the boards' (as a board book's always are). */
   corners: "square" | "round";
   /** A zine: a stapled booklet of at most 32 leaves with paper covers, every leaf live, stiffer paper that bends half as far; tapping a cover closes it. The same as `binding: "zine"`. */
@@ -308,6 +319,8 @@ export const DEFAULT_DESIGN: Design = {
   yapp: false,
   corners: "square",
   showThrough: 0,
+  thumbIndex: false,
+  thumbPages: [],
   zine: false,
   thickness: 3.374,
   dark: false,
@@ -357,8 +370,23 @@ function packed(hex: string): number {
 /** Whether a design is a zine (`zine: true`, or `binding: "zine"`). */
 export const isZine = (d: Partial<Design>): boolean => d.zine === true || d.binding === "zine";
 
-/** Where the more details the `binding` part draws end in `designArray`'s layout. */
+/** Where the more details the `binding` part draws end in `designArray`'s layout (then the show-through), and where a thumb index's tab count is. */
 const BINDING_END = 42;
+const THUMBS_AT = 43;
+
+/** A thumb index's labels with `thumbIndex: true`: the alphabet grouped as a dictionary's. */
+export const THUMB_LETTERS: readonly string[] = ["A", "B", "C", "D", "E", "F", "G", "H", "IJ", "K", "L", "M", "N", "O", "PQ", "R", "S", "T", "UV", "WXYZ"];
+/** The most tabs a thumb index has. */
+const THUMBS_MOST = 26;
+
+/** A thumb-index label as the engine reads it: up to four of A to Z (either case, 1 to 26) and 0 to 9 (27 to 36), six bits each; other characters are left out. */
+function packLabel(label: string): number {
+  const codes = [...label.toUpperCase()]
+    .map((c) => (c >= "A" && c <= "Z" ? c.charCodeAt(0) - 64 : c >= "0" && c <= "9" ? c.charCodeAt(0) - 48 + 27 : 0))
+    .filter((c) => c > 0)
+    .slice(0, 4);
+  return codes.reduce((sum, c, i) => sum + c * 64 ** i, 0);
+}
 
 /** Whether a design in `designArray`'s layout, starting at `offset`, starts open, is a zine, or draws extras (another binding's parts, or details): what parts of the engine it needs. */
 export function designFlag(designs: Float32Array, offset: number, flag: "open" | "zine" | "extras"): boolean {
@@ -366,7 +394,8 @@ export function designFlag(designs: Float32Array, offset: number, flag: "open" |
     return (
       [1, 3, 4, 5, 6, 7].includes(designs[offset + 24] ?? 0) ||
       (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) + (designs[offset + 32] ?? 0) + (designs[offset + 33] ?? 0) > 0 ||
-      designs.subarray(offset + 34, offset + BINDING_END).some((x) => x > 0)
+      designs.subarray(offset + 34, offset + BINDING_END).some((x) => x > 0) ||
+      (designs[offset + THUMBS_AT] ?? 0) > 0
     );
   return (designs[offset + (flag === "open" ? 19 : 20)] ?? 0) > 0.5;
 }
@@ -375,6 +404,7 @@ export function designFlag(designs: Float32Array, offset: number, flag: "open" |
 export function designArray(d: Partial<Design>, rtl = false): Float32Array {
   const full = { ...DEFAULT_DESIGN, ...d };
   const ribbons = (typeof full.ribbon === "string" ? [full.ribbon] : (full.ribbon ?? [])).slice(0, 3);
+  const thumbs = (full.thumbIndex === true ? THUMB_LETTERS : full.thumbIndex || []).slice(0, THUMBS_MOST);
   return Float32Array.from([
     full.leaves,
     full.page,
@@ -411,5 +441,12 @@ export function designArray(d: Partial<Design>, rtl = false): Float32Array {
     full.corners === "round" ? 1 : 0,
     // How much the paper shows through (the engine's main module, not the binding part).
     Math.min(1, Math.max(0, full.showThrough || 0)),
+    // A thumb index: its tab count, then 26 labels (packed) and 26 first leaves (+ 1, 0: spread evenly).
+    thumbs.length,
+    ...Array.from({ length: THUMBS_MOST }, (_, j) => packLabel(thumbs[j] ?? "")),
+    ...Array.from({ length: THUMBS_MOST }, (_, j) => {
+      const p = full.thumbPages[j];
+      return j < thumbs.length && p != null && Number.isFinite(p) ? Math.max(0, Math.round(p)) + 1 : 0;
+    }),
   ]);
 }

@@ -1148,6 +1148,19 @@ if (!asShelf) {
   const yappBlade = details.addBinding(design, "yapp");
   explain(yappBlade, "yapp", DESIGN.yapp ?? "", "yapp");
   refreshers.push(() => (yappBlade.hidden = design.binding !== "case" || design.covers !== "limp"));
+  const thumbUi = { thumbs: design.thumbIndex !== false };
+  const thumbBlade = details.addBinding(thumbUi, "thumbs", { label: "thumb index" });
+  explain(thumbBlade, "thumb index", DESIGN.thumbIndex ?? "", "thumbIndex");
+  onChange(thumbBlade, () => {
+    design.thumbIndex = thumbUi.thumbs;
+    design.thumbPages = [];
+    redesign();
+    edited();
+  });
+  refreshers.push(() => {
+    thumbUi.thumbs = design.thumbIndex !== false && (design.thumbIndex === true || design.thumbIndex.length > 0);
+    thumbBlade.refresh();
+  });
   const cornersBlade = details.addBinding(design, "corners", { options: { square: "square", round: "round" } });
   explain(cornersBlade, "corners", DESIGN.corners ?? "", "corners");
   for (const b of [yappBlade, cornersBlade])
@@ -1266,7 +1279,7 @@ onUi(sound, () => {
 
 /** The keys of `o` that differ from `base`. */
 const changed = <T extends object>(o: T, base: T, keys = Object.keys(base) as (keyof T)[]): Partial<T> =>
-  Object.fromEntries(keys.filter((k) => o[k] !== base[k]).map((k) => [k, o[k]])) as Partial<T>;
+  Object.fromEntries(keys.filter((k) => JSON.stringify(o[k]) !== JSON.stringify(base[k])).map((k) => [k, o[k]])) as Partial<T>;
 const js = (v: unknown, indent: string) =>
   JSON.stringify(v, null, 2)
     .replace(/"(\w+)":/g, "$1:")
@@ -1294,6 +1307,8 @@ const code = (): string => {
     "covers",
     "yapp",
     "corners",
+    "thumbIndex",
+    "thumbPages",
     "aspect",
     "edges",
     "edgeColor",

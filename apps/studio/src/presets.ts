@@ -180,6 +180,14 @@ export const PRESETS: Preset[] = [
     bookOnly: true,
   },
   {
+    id: "book-dictionary",
+    group: "book",
+    name: "Desk dictionary",
+    description: "A thick cloth-bound dictionary on India paper, with a thumb index down its fore-edge, A to Z.",
+    parts: ["tome", "navy-gold", "india", "shape-quarto", "details-dictionary"],
+    bookOnly: true,
+  },
+  {
     id: "book-jacketed",
     group: "book",
     name: "Jacketed hardcover",
@@ -218,7 +226,17 @@ export const PRESETS: Preset[] = [
     group: "details",
     name: "Plain",
     description: "Plain paper edges, no ribbon or headbands, a rounded spine.",
-    design: { edges: "plain", ribbon: null, ribbonPages: [], headbands: null, spine: "round", jacket: false, yapp: false, corners: "square" },
+    design: {
+      edges: "plain",
+      ribbon: null,
+      ribbonPages: [],
+      headbands: null,
+      spine: "round",
+      jacket: false,
+      yapp: false,
+      corners: "square",
+      thumbIndex: false,
+    },
   },
   {
     id: "details-gift",
@@ -235,6 +253,7 @@ export const PRESETS: Preset[] = [
       jacket: false,
       yapp: false,
       corners: "square",
+      thumbIndex: false,
     },
   },
   {
@@ -242,7 +261,17 @@ export const PRESETS: Preset[] = [
     group: "details",
     name: "Dust jacket",
     description: "A printed paper jacket over the cloth case, its flaps folded inside, with headbands.",
-    design: { edges: "plain", ribbon: null, ribbonPages: [], headbands: "#e8dcc0", spine: "round", jacket: true, yapp: false, corners: "square" },
+    design: {
+      edges: "plain",
+      ribbon: null,
+      ribbonPages: [],
+      headbands: "#e8dcc0",
+      spine: "round",
+      jacket: true,
+      yapp: false,
+      corners: "square",
+      thumbIndex: false,
+    },
   },
   {
     id: "details-sprayed",
@@ -259,6 +288,7 @@ export const PRESETS: Preset[] = [
       jacket: false,
       yapp: false,
       corners: "square",
+      thumbIndex: false,
     },
   },
   {
@@ -266,7 +296,17 @@ export const PRESETS: Preset[] = [
     group: "details",
     name: "Deckled",
     description: "Rough-cut, uneven edges, as a hand-made book's, with plain headbands.",
-    design: { edges: "deckled", ribbon: null, ribbonPages: [], headbands: "#e8dcc0", spine: "round", jacket: false, yapp: false, corners: "square" },
+    design: {
+      edges: "deckled",
+      ribbon: null,
+      ribbonPages: [],
+      headbands: "#e8dcc0",
+      spine: "round",
+      jacket: false,
+      yapp: false,
+      corners: "square",
+      thumbIndex: false,
+    },
   },
 
   {
@@ -284,6 +324,7 @@ export const PRESETS: Preset[] = [
       jacket: false,
       yapp: false,
       corners: "square",
+      thumbIndex: false,
     },
   },
 
@@ -302,6 +343,26 @@ export const PRESETS: Preset[] = [
       jacket: false,
       yapp: true,
       corners: "round",
+      thumbIndex: false,
+    },
+  },
+
+  {
+    id: "details-dictionary",
+    group: "details",
+    name: "Thumb index",
+    description: "A dictionary's thumb index: half-moon notches down the fore-edge, A to Z, each opening on its letter's tab; sprayed edges and a ribbon.",
+    design: {
+      edges: "sprayed",
+      edgeColor: "#7a1f2a",
+      ribbon: "#7a1f2a",
+      ribbonPages: [],
+      headbands: "#e8dcc0",
+      spine: "round",
+      jacket: false,
+      yapp: false,
+      corners: "square",
+      thumbIndex: true,
     },
   },
 
@@ -310,7 +371,17 @@ export const PRESETS: Preset[] = [
     group: "details",
     name: "Thread-bound",
     description: "Plain edges, no ribbon, and silk thread in place of headbands: a thread-bound book's sewing.",
-    design: { edges: "plain", ribbon: null, ribbonPages: [], headbands: "#ebe5d5", spine: "flat", jacket: false, yapp: false, corners: "square" },
+    design: {
+      edges: "plain",
+      ribbon: null,
+      ribbonPages: [],
+      headbands: "#ebe5d5",
+      spine: "flat",
+      jacket: false,
+      yapp: false,
+      corners: "square",
+      thumbIndex: false,
+    },
   },
 
   // The page's shape.

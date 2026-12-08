@@ -304,6 +304,8 @@ export const DESIGN: { [K in keyof Design]?: string } = {
   covers:
     "A spiral book's covers: paper (its first and last leaves) or board (card over them, the art outside). A hardcover's: boards (paper or board), or limp: soft leather that flexes as the book swings in the hand and droops past the block as it opens.",
   yapp: "Limp covers' leather overhanging the block and folded round its fore-edge, head and foot, as on a pocket Bible; the folds relax as it opens.",
+  thumbIndex:
+    "A dictionary's thumb index: half-moon notches stepped down the fore-edge, A to Z, each cut through the leaves before its letter, so its floor is that letter's first page with its tab. Pages show the notches of the letters after theirs.",
   corners: "Square, or round: the leaves', the block's and the boards' fore-edge corners rounded, as a board book's are.",
   thickness: "How thick the block of pages is. The spine widens and the cover is drawn again to fit (3.37 is a usual novel).",
   dark: "The lights only: warmer and dimmer, with a spotlight casting shadows. Book colours stay as they are.",

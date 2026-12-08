@@ -25,7 +25,7 @@ const RIBBON_REST: f32 = 1.4;
 const BAND: f32 = 0.11;
 /// The details' mesh kind (the board shader's ribbon and headband material: their colour in the
 /// vertex's extra, two-tone when its w is 1).
-const DETAIL: f32 = 6.0;
+pub(crate) const DETAIL: f32 = 6.0;
 
 /// Appends book `book`'s extras for `design`.
 pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
@@ -53,6 +53,11 @@ pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
     }
     if limp && design.more[6] > 0.5 {
         yapp_lips(book, out);
+    }
+    // A thumb index's notches' floors and tabs (its fore-edges are the blocks').
+    if let Some(t) = crate::thumbs::Thumbs::of(design, book.leaf_count()) {
+        let r = if design.rounded() { corner(design.stretch).y } else { 0.0 };
+        crate::thumbs::draw(book, design, &t, r, &mut Vec::new(), out);
     }
     let [.., ribbon_colour, bands, round, jacketed, _top] = design.details;
     let stabbed = design.binding == STAB;
@@ -456,7 +461,7 @@ fn band(
 
 /// The point a share `f` of the way along a line (two points: straight between them) or a curve (by
 /// its length), and the direction there.
-fn along(p: &[Vec2], f: f32) -> (Vec2, Vec2) {
+pub(crate) fn along(p: &[Vec2], f: f32) -> (Vec2, Vec2) {
     if p.len() == 2 {
         return (p[0] + (p[1] - p[0]) * f, (p[1] - p[0]).normalize_or(Vec2::X));
     }
@@ -528,8 +533,10 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
     let h = 0.5 * PAGE_HEIGHT;
     let curved = design.binding != BOARD_BOOK;
     let cols: Vec<f32> = (0..BLOCK_NODES).map(|k| k as f32 / (BLOCK_NODES - 1) as f32).collect();
-    let (path, head) =
-        if curved { outline_curved(&cols, PAGE_WIDTH, corner(design.stretch), h) } else { (outline(PAGE_WIDTH, corner(design.stretch), h), HEAD) };
+    // Square corners (a book drawn here for its thumb index alone) round by nothing.
+    let r = if design.rounded() { corner(design.stretch) } else { Vec2::ZERO };
+    let (path, head) = if curved { outline_curved(&cols, PAGE_WIDTH, r, h) } else { (outline(PAGE_WIDTH, r, h), HEAD) };
+    let thumbs = crate::thumbs::Thumbs::of(design, book.leaf_count());
     let leaves = book.leaf_count();
     let mut chunk = 0;
     for side in 0..3 {
@@ -558,7 +565,13 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
                 let n = if back { Vec3::new(t.y, 0.0, -t.x) } else { Vec3::new(-t.y, 0.0, t.x) };
                 let line = line(layer);
                 let (face, s) = if curved { (None, if back { -1.0 } else { 1.0 }) } else { (Some(n), 0.0) };
+                let from = out.len();
                 band(out, &path[..head], [&line; 2], [-1.0, 1.0], PAGE_WIDTH, face, s, 0.0, if shown < 0.0 { 0.0 } else { 1.0 }, page, units);
+                // A thumb index's first notch through this face's leaf, for the page shader.
+                if let Some(t) = &thumbs {
+                    let cut = t.first_cut(leaf) as f32;
+                    out[from..].iter_mut().for_each(|v| v.a2[2] = cut);
+                }
             }
         } else {
             let f = 0.125 + 0.875 * ((b.hi - b.lo) as f32 / leaves as f32).clamp(0.0, 1.0);
@@ -582,7 +595,8 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
                 vtx(at(p, y), 0.0, Vec3::new(t.x * nrm.x, nrm.y, t.y * nrm.x), occ, Vec2::new(tex(l), k as f32 / n as f32), ao)
             };
             for l in 0..2 {
-                for k in (1..n).chain([n + 1]) {
+                // A thumb index draws the fore-edge itself, round its notches.
+                for k in (1..n).chain([n + 1]).filter(|k| thumbs.is_none() || *k != head) {
                     quad(out, v(k - 1, l), v(k, l), v(k - 1, l + 1), v(k, l + 1));
                 }
             }
@@ -590,6 +604,9 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
         if side == 2 {
             chunk = (out.len() - start) as u32;
         }
+    }
+    if let (Some(t), None) = (&thumbs, faces) {
+        crate::thumbs::draw(book, design, t, r.y, out, &mut Vec::new());
     }
     chunk
 }

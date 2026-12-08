@@ -280,14 +280,14 @@ pub(crate) fn book_mesh(book: &Book, design: &crate::Design, layer: &dyn Fn(f32)
     let start = out.len();
     // Rounded blocks and boards (a board book's, or any book's with rounded corners) come from the
     // `binding` part.
-    let rounded = crate::parts::rounded().filter(|_| design.rounded());
+    let rounded = crate::parts::rounded().filter(|_| design.own_blocks());
     let (block_faces, block_edges) = rounded.unwrap_or((block_faces, block_edges));
     let chunk = block_faces(book, design, layer, out);
     let faces = (out.len() - start) as u32;
     block_edges(book, design, out);
     let edges = (out.len() - start) as u32 - faces;
     // Limp covers are drawn with the `binding` part's too.
-    boards(book, design.details[6], rounded.is_none() && design.more[5] < 0.5, out);
+    boards(book, design.details[6], !design.rounded() && design.more[5] < 0.5, out);
     // What else the binding and its details draw (a paperback's spine…), once their part is in.
     if let Some(extras) = crate::parts::extras() {
         extras(book, design, out);
@@ -297,8 +297,9 @@ pub(crate) fn book_mesh(book: &Book, design: &crate::Design, layer: &dyn Fn(f32)
 }
 
 /// Appends a book's mesh to a frame's buffer as book `index` (each vertex names its book in a0.w as
-/// kind + 8 × book), and its draws.
-pub(crate) fn append(out: &mut Vec<Vertex>, mesh: &[Vertex], counts: [u32; 4], index: usize, fixed: bool, finished: bool, draws: &mut Vec<Draw>) {
+/// kind + 8 × book), and its draws; `[finished, cut]`: its page edges are finished, its page faces cut
+/// by a thumb index.
+pub(crate) fn append(out: &mut Vec<Vertex>, mesh: &[Vertex], counts: [u32; 4], index: usize, fixed: bool, [finished, cut]: [bool; 2], draws: &mut Vec<Draw>) {
     let base = out.len() as u32;
     let tag = 8.0 * index as f32;
     out.extend(mesh.iter().map(|v| {
@@ -309,7 +310,8 @@ pub(crate) fn append(out: &mut Vec<Vertex>, mesh: &[Vertex], counts: [u32; 4], i
     let mut start = base;
     // Finished page edges (gilt, sprayed, deckled) draw with their own pipeline.
     let edge = if finished { Pipe::Finished } else { Pipe::Edge };
-    for (count, pipe) in counts.into_iter().zip([Pipe::Face, Pipe::ChunkFace, edge, Pipe::Board]) {
+    let faces = if cut { [Pipe::FaceCut, Pipe::ChunkFaceCut] } else { [Pipe::Face, Pipe::ChunkFace] };
+    for (count, pipe) in counts.into_iter().zip([faces[0], faces[1], edge, Pipe::Board]) {
         draws.push(Draw { fixed, pipe, start, end: start + count });
         start += count;
     }

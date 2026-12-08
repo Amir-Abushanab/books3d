@@ -79,7 +79,8 @@ struct Book {
     // sheen, weave, fibre; sheen roughness, wrap, the base grain (0 cloth, 1 board, 2 paper, 3 none),
     // and the first layer of the masks.
     mat: array<vec4<f32>, 5>,
-    // x: how much the paper shows its other side through (0: none, its pass not drawn).
+    // x: how much the paper shows its other side through (0: none, its pass not drawn); a thumb
+    // index's tabs (0: none), its notches' radius as drawn, and the page frame's stretch.
     more: vec4<f32>,
 };
 
@@ -94,7 +95,7 @@ struct Leaf {
     curl2: vec4<f32>,
     // front page id, back page id, turn progress (render angle / π), depth-bias units
     info: vec4<f32>,
-    // front bleed scale, back bleed scale, book
+    // front bleed scale, back bleed scale, book, the first thumb-index notch through it
     info2: vec4<f32>,
     // The front and back pages' layers in the page store (−1: none).
     layers: vec4<f32>,
@@ -572,7 +573,7 @@ struct PageOut {
     @location(2) uv: vec2<f32>,
     // front id, back id, uv flip, turn progress
     @location(3) @interpolate(flat) page: vec4<f32>,
-    // bleed scale, depth factor, depth units, book
+    // bleed scale, the first thumb-index notch through it, depth units, book
     @location(4) @interpolate(flat) misc: vec4<f32>,
     // The front and back pages' layers in the page store (−1: none).
     @location(5) @interpolate(flat) layers: vec2<f32>,
@@ -601,7 +602,7 @@ fn vs_leaf(@location(0) a: vec4<f32>) -> PageOut {
     out.uv = vec2<f32>(mix(a.x, 1.0 - a.x, flip), 1.0 - a.y);
     let p = leaf.info.z;
     out.page = select(vec4<f32>(leaf.info.x, leaf.info.y, 0.0, p), vec4<f32>(leaf.info.y, leaf.info.x, 1.0, 1.0 - p), back);
-    out.misc = vec4<f32>(select(leaf.info2.x, leaf.info2.y, back), 0.0, 0.0, leaf.info2.z);
+    out.misc = vec4<f32>(select(leaf.info2.x, leaf.info2.y, back), leaf.info2.w, 0.0, leaf.info2.z);
     out.layers = select(leaf.layers.xy, leaf.layers.yx, back);
     return out;
 }
@@ -615,8 +616,8 @@ fn vs_leaf_shadow(@location(0) a: vec4<f32>) -> @builtin(position) vec4<f32> {
 }
 
 // The blocks' page faces: positions from the CPU (page frame), the same page shading.
-// a0: position; a1: normal, bleed scale; a2: plane uv (x from the spine), unused, depth-bias
-// units; a3: front id, back id, flip, and the two pages' layers packed as (front + 1) + 4096 (back + 1).
+// a0: position; a1: normal, bleed scale; a2: plane uv (x from the spine), the first thumb-index
+// notch through it, depth-bias units; a3: front id, back id, flip, and the two pages' layers packed as (front + 1) + 4096 (back + 1).
 @vertex
 fn vs_page_face(@location(0) a0: vec4<f32>, @location(1) a1: vec4<f32>, @location(2) a2: vec4<f32>, @location(3) a3: vec4<f32>) -> PageOut {
     let bi = mesh_book(a0.w);
@@ -629,7 +630,7 @@ fn vs_page_face(@location(0) a0: vec4<f32>, @location(1) a1: vec4<f32>, @locatio
     out.normal = normalize((books[bi].rot * vec4<f32>(a1.xyz, 0.0)).xyz);
     out.uv = vec2<f32>(mix(a2.x, 1.0 - a2.x, a3.z), 1.0 - a2.y);
     out.page = vec4<f32>(a3.xyz, 0.0);
-    out.misc = vec4<f32>(a1.w, 0.0, 0.0, f32(bi));
+    out.misc = vec4<f32>(a1.w, a2.z, 0.0, f32(bi));
     let back = floor(a3.w / 4096.0);
     out.layers = vec2<f32>(a3.w - 4096.0 * back, back) - 1.0;
     return out;
@@ -637,6 +638,32 @@ fn vs_page_face(@location(0) a0: vec4<f32>, @location(1) a1: vec4<f32>, @locatio
 
 @fragment
 fn fs_page(in: PageOut) -> @location(0) vec4<f32> {
+    return page(in);
+}
+
+// Whether a thumb index's notch is cut out of this page here: the one up the page's fore-edge at its
+// height, from the first that cuts this leaf (`misc.y`) on, a half-moon `more.z` round as drawn.
+fn notched(in: PageOut) -> bool {
+    let bk = books[u32(in.misc.w)];
+    let n = bk.more.y;
+    let y = 1.0 - in.uv.y;
+    let fore = (1.0 - mix(in.uv.x, 1.0 - in.uv.x, in.page.z)) * PAGE_W;
+    let step = 0.88 / max(n, 1.0);
+    let j = clamp(floor((0.94 - y) / step), 0.0, max(n - 1.0, 0.0));
+    let dy = (y - 0.94 + (j + 0.5) * step) * PAGE_H * bk.more.w;
+    return n > 0.5 && j >= in.misc.y - 0.5 && fore * fore + dy * dy < bk.more.z * bk.more.z;
+}
+
+// A book with a thumb index: its pages without their notches.
+@fragment
+fn fs_page_cut(in: PageOut) -> @location(0) vec4<f32> {
+    if (notched(in)) {
+        discard;
+    }
+    return page(in);
+}
+
+fn page(in: PageOut) -> vec4<f32> {
     // Everything that takes derivatives first (they need uniform control flow).
     let page_uv = vec2<f32>(in.uv.x, 1.0 - in.uv.y);
     let fw = max(fwidth(page_uv.x) * PAGE_W, fwidth(page_uv.y) * PAGE_H);
@@ -818,6 +845,9 @@ fn fs_gold(in: PageOut) -> @location(0) vec4<f32> {
 // behind, softened a mip level and faded by `more.x`, multiplied into what the page drew.
 @fragment
 fn fs_through(in: PageOut) -> @location(0) vec4<f32> {
+    if (notched(in)) {
+        discard;
+    }
     let page_uv = vec2<f32>(in.uv.x, 1.0 - in.uv.y);
     let fw = max(fwidth(page_uv.x) * PAGE_W, fwidth(page_uv.y) * PAGE_H);
     let tdx = dpdx(in.uv);

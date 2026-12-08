@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 const PAGE_WIDTH = 15.6 * 0.96 + 0.07;
 const PAGE_HEIGHT = 21.45 * 1.07;
-import { DEFAULT_PARAMS, PARAM_KEYS, PARAM_RANGES, designArray, designFlag, paramsArray, rgb } from "./model.ts";
+import { DEFAULT_PARAMS, PARAM_KEYS, PARAM_RANGES, THUMB_LETTERS, designArray, designFlag, paramsArray, rgb } from "./model.ts";
 
 describe("model", () => {
   it("lists every param once, in the engine's 34 fields", () => {
@@ -27,8 +27,8 @@ describe("model", () => {
     expect(rgb("#000000")).toEqual([0, 0, 0]);
     expect(rgb("#808080")[0]).toBeCloseTo(128 / 255, 5);
   });
-  it("writes a design in the engine's 43 fields", () => {
-    expect(designArray({})).toHaveLength(43);
+  it("writes a design in the engine's 96 fields", () => {
+    expect(designArray({})).toHaveLength(96);
     expect(designArray({ zine: true })[20]).toBe(1);
     expect(designArray({}, true)[21]).toBe(1);
     expect(designArray({})[21]).toBe(0);
@@ -73,7 +73,11 @@ describe("model", () => {
     expect(designFlag(designArray({ edges: "gilt" }), 0, "extras")).toBe(false);
   });
   it("writes up to three ribbons, each at its own place or the open page's", () => {
-    expect(Array.from(designArray({}).subarray(34))).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(
+      designArray({})
+        .subarray(34)
+        .every((x) => x === 0),
+    ).toBe(true);
     const one = designArray({ ribbon: "#8a1c2b" });
     expect(one[29]).toBe(0x8a1c2b + 1);
     const three = designArray({ ribbon: ["#8a1c2b", "#c9a24a", "#1f3a5f", "#ffffff"], ribbonPages: [null, 30, 0] });
@@ -90,13 +94,25 @@ describe("model", () => {
     expect(designFlag(designArray({ corners: "round" }), 0, "extras")).toBe(true);
     // In a shelf's run of designs, each is read in its own place.
     const run = new Float32Array([...designArray({}), ...designArray({ corners: "round" })]);
-    expect([designFlag(run, 0, "extras"), designFlag(run, 43, "extras")]).toEqual([false, true]);
+    expect([designFlag(run, 0, "extras"), designFlag(run, 96, "extras")]).toEqual([false, true]);
   });
   it("writes how much the paper shows through, clamped, without the binding part", () => {
     expect(designArray({ showThrough: 0.6 })[42]).toBeCloseTo(0.6);
     expect(designArray({ showThrough: 3 })[42]).toBe(1);
     expect(designArray({ showThrough: Number.NaN })[42]).toBe(0);
     expect(designFlag(designArray({ showThrough: 1 }), 0, "extras")).toBe(false);
+  });
+  it("writes a thumb index: its tab count, labels packed six bits a character, and placed sections", () => {
+    const d = designArray({ thumbIndex: true });
+    expect(d[43]).toBe(THUMB_LETTERS.length);
+    // "A" is 1, "IJ" 9 + 64 × 10, "WXYZ" 23 + 64 × 24 + 64² × 25 + 64³ × 26.
+    expect([d[44], d[44 + 8], d[44 + 19]]).toEqual([1, 9 + 64 * 10, 23 + 64 * 24 + 4096 * 25 + 262144 * 26]);
+    expect(designFlag(d, 0, "extras")).toBe(true);
+    const own = designArray({ thumbIndex: ["Gen", "ex", "Ps 1", "?"], thumbPages: [2, 40] });
+    expect(own[43]).toBe(4);
+    expect([own[44], own[45], own[46], own[47]]).toEqual([7 + 64 * 5 + 4096 * 14, 5 + 64 * 24, 16 + 64 * 19 + 4096 * 28, 0]);
+    expect(Array.from(own.subarray(70, 74))).toEqual([3, 41, 0, 0]);
+    expect(designArray({ thumbIndex: false })[43]).toBe(0);
   });
   it("writes the reference's page shape exactly, and keeps a page's area", () => {
     expect(Array.from(designArray({}).subarray(22, 24))).toEqual([1, 1]);

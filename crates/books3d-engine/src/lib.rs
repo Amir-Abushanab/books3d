@@ -13,6 +13,7 @@ mod mesh;
 mod parts;
 mod read;
 mod textures;
+mod thumbs;
 
 use books3d_sim::{Book, Hit, Hover, Params, ReadView, BLOCK_NODES, BOARD, BOARD_GAP, BOARD_OVERHANG, COVER_NODES, NODES, PAGE_HEIGHT, PAGE_WIDTH};
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4, Vec4Swizzles};
@@ -79,8 +80,11 @@ pub const DETAILS: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 /// and their yapp (1: overhanging and folded round the block); rounded corners (1: the leaves', the
 /// blocks' and the boards' fore-edge corners, as a board book's); all the `binding` part's. Then how
 /// much the paper shows its other side through (0…1: thin paper, India paper; a pass of its own).
+/// Then a thumb index (the `binding` part's, its notches cut by the page shader): how many tabs (0:
+/// none), each tab's label (up to four characters packed six bits each: A to Z as 1 to 26, 0 to 9 as
+/// 27 to 36) and each one's first leaf + 1 (0: spread evenly through the book), 26 of each.
 pub const MORE: [f32; MORE_LEN] = [0.0; MORE_LEN];
-pub const MORE_LEN: usize = 9;
+pub const MORE_LEN: usize = 62;
 
 /// `Design::binding`'s values.
 pub const CASE: u8 = 0;
@@ -133,7 +137,15 @@ impl Design {
 
     /// Whether it needs the `binding` part: another binding's parts, details, or a top binding.
     pub fn extras(&self) -> bool {
-        self.binding != CASE || self.details[4] + self.details[5] + self.details[7] + self.details[8] > 0.0 || self.more[..8].iter().any(|x| *x > 0.0)
+        self.binding != CASE
+            || self.details[4] + self.details[5] + self.details[7] + self.details[8] > 0.0
+            || self.more[..8].iter().any(|x| *x > 0.0)
+            || self.more[9] > 0.0
+    }
+
+    /// Whether its blocks are drawn by the `binding` part: rounded, or cut by a thumb index.
+    pub(crate) fn own_blocks(&self) -> bool {
+        self.rounded() || self.more[9] > 0.5
     }
 
     /// Whether its fore-edge corners are rounded: a board book's, or any with rounded corners.
@@ -1610,6 +1622,9 @@ impl Stage {
         if !book.leaves_shown() {
             return out;
         }
+        // A thumb index's first notch through each leaf.
+        let design = &self.slots[self.active].design;
+        let cut = |leaf: usize| parts::thumbs().map_or(0.0, |t| (t.first)(design, leaves, leaf));
         for l in book.live().iter().filter(|l| l.visible()) {
             let nodes: [[f32; 4]; NODES] = std::array::from_fn(|i| {
                 let a = l.nodes[i.saturating_sub(1)];
@@ -1637,7 +1652,7 @@ impl Stage {
                 curl: [cu.amount, cu.power, cu.angle, cu.span],
                 curl2: [cu.pivot_u, cu.pivot_v, cu.stretch, cu.lift_sign],
                 info: [front, back, (l.render_angle / PI).clamp(0.0, 1.0), d],
-                info2: [if front < 0.0 { 0.0 } else { 1.0 }, if back < 0.0 { 0.0 } else { 1.0 }, gpu_index as f32, 0.0],
+                info2: [if front < 0.0 { 0.0 } else { 1.0 }, if back < 0.0 { 0.0 } else { 1.0 }, gpu_index as f32, cut(l.leaf)],
                 layers: [slot.layer(front), slot.layer(back), 0.0, 0.0],
                 pad: [[0.0; 4]; 10],
             });
@@ -1687,7 +1702,10 @@ impl Stage {
                 ],
                 content: [s.cover[0] as f32, if s.content { 1.0 } else { 0.0 }, if s.design.rtl { 1.0 } else { -d[8] }, s.cover[1] as f32],
                 mat: bytemuck::cast(s.material),
-                more: [s.design.more[8], 0.0, 0.0, 0.0],
+                more: {
+                    let [n, r, stretch] = parts::thumbs().map_or([0.0; 3], |t| (t.uniform)(&s.design));
+                    [s.design.more[8], n, r, stretch]
+                },
             })
             .collect();
         // The books at rest: their meshes, built once, go up only when the set changes.
@@ -1704,7 +1722,7 @@ impl Stage {
                     let counts = mesh::book_mesh(&slot.book, &slot.design, &|_| -1.0, &mut m);
                     (m, counts)
                 });
-                mesh::append(&mut fixed_mesh, mesh, *counts, i - first, true, slot.design.details[0] > 0.5, &mut self.fixed_draws);
+                mesh::append(&mut fixed_mesh, mesh, *counts, i - first, true, [slot.design.details[0] > 0.5, slot.design.more[9] > 0.5], &mut self.fixed_draws);
             }
             fixed = Some(fixed_mesh.as_slice());
         }
@@ -1714,7 +1732,7 @@ impl Stage {
         let counts = mesh::book_mesh(&slot.book, &slot.design, &|id| slot.layer(id), &mut own);
         let mut draws = self.fixed_draws.clone();
         let mut meshes = Vec::with_capacity(own.len());
-        mesh::append(&mut meshes, &own, counts, self.active - first, false, slot.design.details[0] > 0.5, &mut draws);
+        mesh::append(&mut meshes, &own, counts, self.active - first, false, [slot.design.details[0] > 0.5, slot.design.more[9] > 0.5], &mut draws);
         let globals = self.globals();
         let leaves = self.leaf_slots(self.active - first);
         let frame = gpu::Frame {
@@ -1727,6 +1745,7 @@ impl Stage {
             shadow_size: SHADOW_MAP,
             rounded: if slot.design.rounded() { slot.design.stretch } else { 0.0 },
             through: slot.design.more[8] > 0.0 && slot.book.cover_progress() > 0.0,
+            cut: slot.design.more[9] > 0.5,
         };
         self.renderer.render(device, queue, target, width, height, &frame);
     }
