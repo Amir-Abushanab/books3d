@@ -54,8 +54,8 @@ fn main() {
         thickness: num("thickness=").unwrap_or(design.thickness),
         ..design
     };
-    if design.extras() {
-        pollster::block_on(books3d_engine::load(books3d_engine::Part::Binding)).expect("binding part");
+    for part in books3d_engine::Part::DRAWN.into_iter().filter(|p| design.needs(*p)) {
+        pollster::block_on(books3d_engine::load(part)).expect("part");
     }
     // `shelf`: twenty-one books in a row, the middle one face-out; `seconds` after a step along it.
     let mut stage = if mode == "shelf" {

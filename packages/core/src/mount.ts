@@ -1,7 +1,7 @@
 import type { BookView } from "../wasm/pkg/books3d_web.js";
 import { Announcer, focusRing, label, Mirror, type Books, type ReadState } from "./a11y.ts";
 import type { Content } from "./content.ts";
-import { designFlag } from "./model.ts";
+import { designOpen, designParts, type DrawnPart } from "./model.ts";
 import type { Sound } from "./sound.ts";
 import type { TextLayer } from "./text-layer.ts";
 import { CoverStore, type CoverLook } from "./covers.ts";
@@ -44,10 +44,11 @@ async function hasWebGPU(): Promise<boolean> {
 /**
  * The engine's lazily loaded parts (crates/books3d-engine/src/parts.rs): each is a wasm chunk that
  * downloads the first time a book needs it. `shelf`: a row of books; `spin`: the closed book turned in
- * the hand, its boards flapping; `binding`: a zine's rules, and what other bindings and a book's details
- * draw (a paperback's spine); `read`: read mode on a phone.
+ * the hand, its boards flapping; `read`: read mode on a phone; and those a design's binding and details
+ * draw with (`designParts`): `binding` (a zine's rules, and what other bindings draw), `details` (a
+ * paperback's spine, ribbons, headbands, a jacket, a top binding), `thumbs`, `metal` and `scroll`.
  */
-type Part = "shelf" | "spin" | "binding" | "read";
+type Part = "shelf" | "spin" | "read" | DrawnPart;
 
 /** What the page uses of a build (both builds have the same). */
 interface Engine {
@@ -96,8 +97,8 @@ function partsFor(o: MountOptions, readMode: boolean): Part[] {
   // A shelf's books stay in the row (no spin in the hand); a closed book on its own turns in the hand.
   const parts = new Set<Part>(o.shelf ? ["shelf"] : []);
   for (let i = 0; i < o.designs.length; i += fields) {
-    if (designFlag(o.designs, i, "zine") || designFlag(o.designs, i, "extras")) parts.add("binding");
-    if (!o.shelf && !designFlag(o.designs, i, "open")) parts.add("spin");
+    for (const p of designParts(o.designs, i)) parts.add(p);
+    if (!o.shelf && !designOpen(o.designs, i)) parts.add("spin");
   }
   if (readMode) parts.add("read");
   return [...parts];

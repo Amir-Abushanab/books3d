@@ -56,9 +56,9 @@ fn load_error(e: LoadError) -> JsValue {
     error.into()
 }
 
-/// Loads a lazily loaded part of the engine (`shelf`, `binding`, `read`, `spin`): its wasm chunk downloads the
-/// first time. Rejects with an error named `Books3dLoadError` when it couldn't be downloaded (a later
-/// call tries again).
+/// Loads a lazily loaded part of the engine (`shelf`, `binding`, `details`, `thumbs`, `metal`, `scroll`,
+/// `read`, `spin`): its wasm chunk downloads the first time. Rejects with an error named
+/// `Books3dLoadError` when it couldn't be downloaded (a later call tries again).
 #[wasm_bindgen]
 pub async fn load_part(name: String) -> Result<(), JsValue> {
     let part = Part::from_name(&name).ok_or_else(|| JsValue::from_str("no such part"))?;
@@ -273,8 +273,8 @@ impl BookView {
         self.stage.params().to_array().to_vec()
     }
 
-    /// A new design for the book in hand. A zine or another binding needs the `binding` part loaded first (`load_part`);
-    /// until then it is drawn as a book.
+    /// A new design for the book in hand. The parts its binding and details need are loaded first
+    /// (`load_part`: `Design::needs`); until then it is drawn without them.
     pub fn set_design(&mut self, design: &[f32]) {
         self.stage.set_design(Design::from_slice(design));
     }

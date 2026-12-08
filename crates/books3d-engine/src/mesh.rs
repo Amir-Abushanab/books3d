@@ -279,19 +279,32 @@ pub(crate) fn boards(book: &Book, round: f32, slabs: bool, out: &mut Vec<Vertex>
 /// fittings; returns how many of each.
 pub(crate) fn book_mesh(book: &Book, design: &crate::Design, layer: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> [u32; 5] {
     let start = out.len();
-    // Rounded blocks and boards (a board book's, or any book's with rounded corners) come from the
-    // `binding` part.
-    let rounded = crate::parts::rounded().filter(|_| design.own_blocks());
-    let (block_faces, block_edges) = rounded.unwrap_or((block_faces, block_edges));
+    // Rounded blocks (a board book's, or any book's with rounded corners or a thumb index) and a
+    // scroll's sheet come from the parts that draw them.
+    let (block_faces, block_edges) = crate::parts::blocks(design).unwrap_or((block_faces, block_edges));
     let chunk = block_faces(book, design, layer, out);
     let faces = (out.len() - start) as u32;
     block_edges(book, design, out);
     let edges = (out.len() - start) as u32 - faces;
     // Limp covers are drawn with the `binding` part's too.
     boards(book, design.details[6], !design.rounded() && design.more[5] < 0.5, out);
-    // What else the binding and its details draw (a paperback's spine…), once their part is in.
-    if let Some(extras) = crate::parts::extras() {
-        extras(book, design, out);
+    // What else the binding and its details draw, from their parts once they are in: a scroll's
+    // rollers alone; or a paperback's spine, another binding's parts, a thumb index's tabs, the
+    // sewing, then the details.
+    let draw = |extras: Option<crate::parts::Extras>, out: &mut Vec<Vertex>| {
+        if let Some(extras) = extras {
+            extras(book, design, out);
+        }
+    };
+    if design.binding == crate::SCROLL {
+        draw(crate::parts::scroll().map(|k| k.extras), out);
+    } else {
+        let (binding, details) = (crate::parts::binding(), crate::parts::details());
+        draw(details.map(|k| k.spine), out);
+        draw(binding.map(|k| k.extras), out);
+        draw(crate::parts::thumbs().map(|k| k.extras), out);
+        draw(binding.map(|k| k.sewing), out);
+        draw(details.map(|k| k.extras), out);
     }
     let boards = (out.len() - start) as u32 - faces - edges;
     // Its metal fittings, for the metal pass.

@@ -1,4 +1,4 @@
-//! A book's metal fittings, in the `binding` part: clasps over the fore-edge (straps hinged on the
+//! A book's metal fittings, in the `metal` part: clasps over the fore-edge (straps hinged on the
 //! back board, hooked over a catch on the front, swung back off it before the book opens), and bosses
 //! (corner pieces at the boards' corners and a domed boss in each one's middle). They are drawn in
 //! the metal pass (`fs_metal`), their colour in the vertices.

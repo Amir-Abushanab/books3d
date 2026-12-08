@@ -4,26 +4,34 @@
 #   packages/core/wasm/pkg-webgl  WebGL 2 fallback, for browsers without WebGPU
 # Each package is a main module plus lazily loaded chunks, one per `#[wasm_split(name)]` split point
 # (crates/books3d-engine/src/parts.rs: split_<name>.wasm; chunk_<n>.wasm holds code that several of
-# them share). A page downloads a chunk the first time a book needs it (`load_part`), or earlier: the
-# package's `preload(names)` starts the named parts' downloads (split-preload.mjs), which the page
-# does with the main module's for the book or shelf it shows.
+# them share, named in __wasm_split.js by the parts that load it). A page downloads a chunk the first
+# time a book needs it (`load_part`), or earlier: the package's `preload(names)` starts the named
+# parts' downloads (split-preload.mjs), which the page does with the main module's for the book or
+# shelf it shows.
 # Needs: rustup target add wasm32-unknown-unknown; cargo install wasm-bindgen-cli --version 0.2.130;
 # cargo install wasm_split_cli_support --version 0.2.5 --features build-binary --locked; wasm-opt
 # (binaryen); Node. The wasm link keeps relocations for the splitter (.cargo/config.toml).
 # Every file but the entry, <pkg>/books3d_web.js, carries a content hash in its name (fingerprint).
 # Size budgets (gzip -9 bytes) fail the build when exceeded: one for each build's main module and one
-# for each of its chunks. Raise them on purpose.
+# for each of its chunks (a shared chunk's by the parts that load it, BUDGET_chunk_<part>_<part>…, or
+# BUDGET_chunk). Raise them on purpose.
 set -e
 cd "$(dirname "$0")"
 WASM=../../target/wasm32-unknown-unknown/web/books3d_web.wasm
 OUT=../../packages/core/wasm
-BUDGET_pkg=${BUDGET_pkg:-116400}
+BUDGET_pkg=${BUDGET_pkg:-117300}
 BUDGET_pkg_webgl=${BUDGET_pkg_webgl:-800000}
 # Each chunk's budget, the same in both builds (a shared chunk_<n> takes BUDGET_chunk).
 BUDGET_split_shelf=${BUDGET_split_shelf:-6000}
 BUDGET_split_spin=${BUDGET_split_spin:-3200}
 BUDGET_split_read=${BUDGET_split_read:-3500}
-BUDGET_split_binding=${BUDGET_split_binding:-24900}
+BUDGET_split_binding=${BUDGET_split_binding:-9200}
+BUDGET_split_details=${BUDGET_split_details:-4800}
+BUDGET_split_thumbs=${BUDGET_split_thumbs:-5200}
+BUDGET_split_metal=${BUDGET_split_metal:-3400}
+BUDGET_split_scroll=${BUDGET_split_scroll:-2100}
+# The rounded blocks, which the `binding` and `thumbs` parts share; any other shared chunk.
+BUDGET_chunk_binding_thumbs=${BUDGET_chunk_binding_thumbs:-3800}
 BUDGET_chunk=${BUDGET_chunk:-1000}
 # Panic messages carry the source paths of the crates they come from: drop the machine-specific
 # prefixes, which shortens them and makes the build the same on every machine.
@@ -35,8 +43,12 @@ build() { # out-dir cargo-feature-args...
   out=$1; shift
   cargo build --profile web --target wasm32-unknown-unknown -p books3d-web --config "target.wasm32-unknown-unknown.rustflags=[${remap%, }]" "$@"
   split=$(mktemp -d)
-  # Every split point is a deliberate lazy part, so keep them all (no cost-model merging).
-  wasm-split-cli "$WASM" "$split" --target web --out-name books3d_web --cost-model none
+  # Every split point stays a lazy part of its own (the cost model never merges those). Code that
+  # several parts share is a chunk of its own; crumbs of it (a small std function, a constant two
+  # parts happen to share) would each cost a request and its loader for a few bytes, so the cost
+  # model folds a shared chunk under about 400 to 900 bytes into the main module (a request costing
+  # 4,000 bytes, a part loaded one time in twenty) and keeps the rounded blocks' chunk.
+  wasm-split-cli "$WASM" "$split" --target web --out-name books3d_web --cost-model binary --request-cost 4000 --load-probability 0.05
   rm -rf "$OUT/$out"
   # The chunks import the main module's function table: keep the linker's exports.
   wasm-bindgen --target web --keep-lld-exports --out-dir "$OUT/$out" "$split/books3d_web.wasm"
@@ -113,7 +125,12 @@ for out in pkg pkg-webgl; do
     name=${name%%.*}
     case $name in
       split_*) budget=$(eval echo "\${BUDGET_$name:-}") ;;
-      *) budget=$BUDGET_chunk ;;
+      *)
+        # The loader names a shared chunk's parts in a comment above it: /* binding, thumbs */.
+        set -- $(grep -B1 "^const __${name} = " "$OUT/$out"/__wasm_split.*.js | head -1 | tr -d '/*,')
+        shared=$(echo "$@" | tr ' ' _)
+        budget=$(eval echo "\${BUDGET_chunk_$shared:-$BUDGET_chunk}")
+        ;;
     esac
     if [ -z "$budget" ]; then
       echo "error: $out/$name has no budget (BUDGET_$name in build-web.sh)" >&2

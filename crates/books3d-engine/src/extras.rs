@@ -1,7 +1,10 @@
 //! What other bindings and a book's details add to its mesh, after the boards: a paperback's spine,
 //! a spiral's coil and boards, a thread-bound book's sewing and folded fore-edge, a dust jacket, the
-//! ribbon bookmark and the headbands. It is in the `binding` part of the engine (`crate::parts`),
-//! loaded only for a book that needs it, so a plain hardcover carries none of it.
+//! ribbon bookmark and the headbands; and the rounded blocks of a board book, of a book with rounded
+//! corners and of one with a thumb index. Each is in a lazily loaded part of the engine
+//! (`crate::parts`), loaded only for a book that needs it: another binding's in the `binding` part,
+//! the paperback's spine and the details in the `details` part (the blocks in both the `binding` and
+//! the `thumbs` part), so a plain hardcover carries none of it.
 
 use crate::gpu::{COLS, ROWS};
 use crate::mesh::{at, pack_layers, page_id, quad, slab, spine_curve, vtx, Vertex};
@@ -27,15 +30,18 @@ const BAND: f32 = 0.11;
 /// vertex's extra, two-tone when its w is 1).
 pub(crate) const DETAIL: f32 = 6.0;
 
-/// Appends book `book`'s extras for `design`.
-pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
-    if design.binding == crate::SCROLL {
-        crate::scroll::rollers(book, design, out);
-        return;
-    }
+/// A paperback's glued spine: the `details` part's, the first of what is drawn after the boards.
+pub(crate) fn spine(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
     if design.binding == PAPERBACK {
         paperback_spine(book, out);
     }
+}
+
+/// What another binding draws after the boards (the `binding` part's): an accordion's boards and
+/// folds, a spiral's coil and boards, a board book's rounded boards and its leaves' rims, rounded or
+/// limp covers along their curves and a yapp's lips. A thread-bound book's sewing comes after a thumb
+/// index's tabs (`sewing`).
+pub(crate) fn bindings(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
     let folded = design.binding == ACCORDION;
     let limp = design.binding == crate::CASE && design.more[5] > 0.5;
     if folded {
@@ -58,18 +64,24 @@ pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
     if limp && design.more[6] > 0.5 {
         yapp_lips(book, out);
     }
-    // A thumb index's notches' floors and tabs (its fore-edges are the blocks').
-    if let Some(t) = crate::thumbs::Thumbs::of(design, book.leaf_count()) {
-        let r = if design.rounded() { corner(design.stretch).y } else { 0.0 };
-        crate::thumbs::draw(book, design, &t, r, &mut Vec::new(), out);
-    }
-    let [.., ribbon_colour, bands, round, jacketed, _top] = design.details;
-    let stabbed = design.binding == STAB;
-    if stabbed {
+}
+
+/// A thread-bound book's sewing and its folded fore-edges (the `binding` part's).
+pub(crate) fn sewing(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
+    if design.binding == STAB {
         // A thread-bound book's thread is its headbands' colour (it has none), else silk white.
+        let bands = design.details[5];
         stab(book, design.stretch, if bands > 0.0 { colour(bands) } else { SILK }, out);
         folded_edges(book, design.paper, false, out);
     }
+}
+
+/// The details (the `details` part's, the last drawn after the boards): a dust jacket, the headbands
+/// and the ribbons.
+pub(crate) fn details(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
+    let limp = design.binding == crate::CASE && design.more[5] > 0.5;
+    let [.., ribbon_colour, bands, round, jacketed, _top] = design.details;
+    let stabbed = design.binding == STAB;
     if jacketed > 0.0 && !book.paper_covers() && !limp {
         jacket(book, round, out);
     }
@@ -86,7 +98,24 @@ pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
     }
 }
 
+/// Everything a book's binding and details draw after its boards, in the order `mesh::book_mesh`
+/// draws the parts' (a scroll's rollers alone, or the paperback's spine, another binding's parts, a
+/// thumb index's, the sewing, then the details).
+#[cfg(test)]
+pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
+    if design.binding == crate::SCROLL {
+        crate::scroll::rollers(book, design, out);
+        return;
+    }
+    spine(book, design, out);
+    bindings(book, design, out);
+    crate::thumbs::extras(book, design, out);
+    sewing(book, design, out);
+    details(book, design, out);
+}
+
 /// A colour packed as `rgb + 1` (0 for none), as sRGB channels.
+#[inline(always)]
 fn colour(packed: f32) -> [f32; 3] {
     let c = (packed - 1.0).max(0.0) as u32;
     [((c >> 16) & 255) as f32 / 255.0, ((c >> 8) & 255) as f32 / 255.0, (c & 255) as f32 / 255.0]
@@ -534,13 +563,6 @@ pub(crate) fn rounded_edges(book: &Book, design: &Design, out: &mut Vec<Vertex>)
 /// A book's blocks with their corners rounded (a board book's, straight; any other's along their
 /// curves): their faces (given the page store's layers), or their edges.
 fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out: &mut Vec<Vertex>) -> u32 {
-    // A scroll's sheet in place of the blocks' faces, and no edges.
-    if design.binding == crate::SCROLL {
-        if let Some(layer_of) = faces {
-            crate::scroll::sheet(book, layer_of, out);
-        }
-        return 0;
-    }
     let h = 0.5 * PAGE_HEIGHT;
     let curved = design.binding != BOARD_BOOK;
     let cols: Vec<f32> = (0..BLOCK_NODES).map(|k| k as f32 / (BLOCK_NODES - 1) as f32).collect();
@@ -549,7 +571,9 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
     let (path, head) = if curved { outline_curved(&cols, PAGE_WIDTH, r, h) } else { (outline(PAGE_WIDTH, r, h), HEAD) };
     // The run along the head (`head` is within the outline: taken so as not to need a panic's message).
     let along_head = path.get(..head).unwrap_or(&path);
-    let thumbs = crate::thumbs::Thumbs::of(design, book.leaf_count());
+    // A thumb index's notches, once its part is in (`crate::parts::ThumbKit`).
+    let kit = crate::parts::thumbs();
+    let thumbs = kit.and_then(|k| (k.of)(design, book.leaf_count()));
     let leaves = book.leaf_count();
     let mut chunk = 0;
     for side in 0..3 {
@@ -618,8 +642,8 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
             chunk = (out.len() - start) as u32;
         }
     }
-    if let (Some(t), None) = (&thumbs, faces) {
-        crate::thumbs::draw(book, design, t, r.y, out, &mut Vec::new());
+    if let (Some(t), Some(k), None) = (&thumbs, kit, faces) {
+        (k.draw)(book, design, t, r.y, out, &mut Vec::new());
     }
     chunk
 }
@@ -966,7 +990,7 @@ mod tests {
         let mut more = crate::MORE;
         more[5..8].copy_from_slice(&[1.0, 1.0, 1.0]);
         let design = Design { more, ..Design::default() };
-        assert!(design.rounded() && design.extras());
+        assert!(design.rounded() && design.needs(crate::Part::Binding));
         let r = BOARD_CORNER;
         let c = Vec2::new(PAGE_WIDTH - r, 0.5 * PAGE_HEIGHT - r);
         let within = |p: Vec2| {

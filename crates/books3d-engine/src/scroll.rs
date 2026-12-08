@@ -1,4 +1,4 @@
-//! A scroll (`binding: "scroll"`), in the `binding` part: one long sheet rolled on two wooden rollers,
+//! A scroll (`binding: "scroll"`), in the `scroll` part: one long sheet rolled on two wooden rollers,
 //! read by rolling it along. The physics is a paperback's, its leaves never drawn: the sheet's place is
 //! how far over its leaves have gone (every leaf before the window, and the share of a turn each live
 //! leaf has made, or the reading position sliding while leaves turn together), two pages to a leaf, so
@@ -30,6 +30,16 @@ pub(crate) fn place(book: &Book) -> f32 {
     let first = live.first().map_or(book.split(), |l| l.leaf);
     first as f32 + live.iter().map(|l| (l.render_angle / PI).clamp(0.0, 1.0)).sum::<f32>()
 }
+
+/// A scroll's blocks' faces: its sheet in their place (no turning chunk's: returns 0), as
+/// `mesh::block_faces` draws a book's.
+pub(crate) fn faces(book: &Book, _: &Design, layer_of: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> u32 {
+    sheet(book, layer_of, out);
+    0
+}
+
+/// A scroll's blocks' edges: none.
+pub(crate) fn edges(_: &Book, _: &Design, _: &mut Vec<Vertex>) {}
 
 /// The sheet between the rollers (page faces, for the page shader: each content page's part of it,
 /// with its layer in the page store).

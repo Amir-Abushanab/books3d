@@ -2,7 +2,7 @@
 //! the book, each cut through every leaf before its section starts, so its floor is the section's
 //! first page, with its tab printed there (the section's label on a dark tab). The leaves' and the
 //! blocks' faces are cut by the page shader (`fs_page_cut`, which leaves out a leaf's bites); this
-//! draws the rest, in the `binding` part: each block's fore-edge round the notches, their walls (the
+//! draws the rest, in the `thumbs` part: each block's fore-edge round the notches, their walls (the
 //! cut leaves' edges), their floors and the tabs, and a section's first page's tab where it lies open.
 
 use crate::extras::{along, DETAIL};
@@ -105,6 +105,16 @@ impl Thumbs {
     /// Tab `j`'s middle up the page frame.
     pub(crate) fn y(&self, j: usize) -> f32 {
         tab_y(j, self.len())
+    }
+}
+
+/// A thumb index's notches' floors and tabs, after a book's boards (its fore-edges are its blocks',
+/// `crate::extras::rounded_edges`).
+pub(crate) fn extras(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
+    if let Some(t) = Thumbs::of(design, book.leaf_count()) {
+        // The fore-edge's corners' radius up the page, as the rounded blocks have it (`extras::corner`).
+        let r = if design.rounded() { crate::BOARD_CORNER / design.stretch } else { 0.0 };
+        draw(book, design, &t, r, &mut Vec::new(), out);
     }
 }
 

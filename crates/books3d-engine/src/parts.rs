@@ -4,14 +4,22 @@
 //! waiting, from here.
 //!
 //! - `shelf`: a row of books and the way it steps (`books3d_sim::Row`);
-//! - `binding`: a zine's own rules (`books3d_sim::ZINE`), and what other bindings and a book's
-//!   details draw beside the case (`crate::extras`), a board book's rounded blocks and leaf grid among
-//!   them;
+//! - `binding`: a zine's own rules (`books3d_sim::ZINE`), the other bindings' (a spiral's, a board
+//!   book's, an accordion's, limp covers') and what they draw beside the case (`crate::extras`): a
+//!   spiral's coil, an accordion's boards and folds, a thread-bound book's sewing, a board book's and
+//!   rounded corners' rounded blocks, boards and leaf grid, a yapp's lips;
+//! - `details`: a paperback's spine, a dust jacket, the headbands and ribbons, and a top binding's turn;
+//! - `thumbs`: a thumb index (`crate::thumbs`): its notches' floors and tabs, its blocks' fore-edges
+//!   round them, and the page shader's uniform for its cuts;
+//! - `metal`: clasps and bosses (`crate::hardware`);
+//! - `scroll`: a scroll's sheet and rollers (`crate::scroll`);
 //! - `read`: read mode, for phones (`books3d_sim::ReadView` and the stage's touch handling);
 //! - `spin`: the closed book turned in the hand, its boards flapping (`books3d_sim::Spin`).
 //!
-//! A part's code is reached only through what its split point returns (a constructor, or a trait
-//! object), so nothing in the main module calls into it directly.
+//! A book loads only the parts its design draws (`Design::needs`). A part's code is reached only
+//! through what its split point returns (a constructor, a trait object or a kit of functions), so
+//! nothing in the main module calls into it directly; code that two parts share (the rounded blocks,
+//! the `binding` and `thumbs` parts') is a chunk of its own that downloads with whichever comes first.
 
 use books3d_sim::{Bound, Row, Shelved, Spin, Zine};
 use std::sync::OnceLock;
@@ -21,18 +29,28 @@ use std::sync::OnceLock;
 pub enum Part {
     Shelf,
     Binding,
+    Details,
+    Thumbs,
+    Metal,
+    Scroll,
     Read,
     Spin,
 }
 
 impl Part {
-    pub const ALL: [Part; 4] = [Part::Shelf, Part::Binding, Part::Read, Part::Spin];
+    pub const ALL: [Part; 8] = [Part::Shelf, Part::Binding, Part::Details, Part::Thumbs, Part::Metal, Part::Scroll, Part::Read, Part::Spin];
+    /// The parts a book's design may need (`Design::needs`).
+    pub const DRAWN: [Part; 5] = [Part::Binding, Part::Details, Part::Thumbs, Part::Metal, Part::Scroll];
 
     /// Its split point's name (the web build's `split_<name>` chunk).
     pub const fn name(self) -> &'static str {
         match self {
             Part::Shelf => "shelf",
             Part::Binding => "binding",
+            Part::Details => "details",
+            Part::Thumbs => "thumbs",
+            Part::Metal => "metal",
+            Part::Scroll => "scroll",
             Part::Read => "read",
             Part::Spin => "spin",
         }
@@ -206,37 +224,77 @@ fn shelf_part() -> Result<NewRow, ChunkUnavailable> {
     Ok(new_row)
 }
 
-/// The `binding` part: a zine's rules, and what other bindings and details draw.
+/// The `binding` part: a zine's rules, the other bindings', and what they draw.
 #[derive(Clone, Copy)]
-pub(crate) struct Kit {
+pub(crate) struct BindingKit {
     zine: &'static dyn Zine,
     spiral: &'static dyn Bound,
     boards: &'static dyn Bound,
     accordion: &'static dyn Bound,
     limp: [&'static dyn Bound; 2],
-    thumbs: ThumbKit,
-    metal: Extras,
-    extras: Extras,
-    turn: Turn,
+    /// Drawn after the boards, and after a thumb index's (the sewing).
+    pub(crate) extras: Extras,
+    pub(crate) sewing: Extras,
     rounded: (Faces, Edges),
     grid: Grid,
 }
 
 #[wasm_split_helpers::wasm_split(binding, fallible)]
-fn binding_part() -> Result<Kit, ChunkUnavailable> {
-    Ok(Kit {
+fn binding_part() -> Result<BindingKit, ChunkUnavailable> {
+    Ok(BindingKit {
         zine: &books3d_sim::ZINE,
         spiral: &books3d_sim::SPIRAL,
         boards: &books3d_sim::BOARDS,
         accordion: &books3d_sim::ACCORDION,
         limp: [&books3d_sim::LIMP, &books3d_sim::YAPP],
-        thumbs: ThumbKit { uniform: crate::thumbs::uniform, first: crate::thumbs::first },
-        metal: crate::hardware::append,
-        extras: crate::extras::append,
-        turn: crate::extras::turn,
+        extras: crate::extras::bindings,
+        sewing: crate::extras::sewing,
         rounded: (crate::extras::rounded_faces, crate::extras::rounded_edges),
         grid: crate::extras::grid,
     })
+}
+
+/// The `details` part: a paperback's spine (drawn first after the boards), the details (last), and a
+/// top binding's turn.
+#[derive(Clone, Copy)]
+pub(crate) struct DetailsKit {
+    pub(crate) spine: Extras,
+    pub(crate) extras: Extras,
+    turn: Turn,
+}
+
+#[wasm_split_helpers::wasm_split(details, fallible)]
+fn details_part() -> Result<DetailsKit, ChunkUnavailable> {
+    Ok(DetailsKit { spine: crate::extras::spine, extras: crate::extras::details, turn: crate::extras::turn })
+}
+
+#[wasm_split_helpers::wasm_split(thumbs, fallible)]
+fn thumbs_part() -> Result<ThumbKit, ChunkUnavailable> {
+    Ok(ThumbKit {
+        uniform: crate::thumbs::uniform,
+        first: crate::thumbs::first,
+        of: crate::thumbs::Thumbs::of,
+        draw: crate::thumbs::draw,
+        extras: crate::thumbs::extras,
+        blocks: (crate::extras::rounded_faces, crate::extras::rounded_edges),
+    })
+}
+
+#[wasm_split_helpers::wasm_split(metal, fallible)]
+fn metal_part() -> Result<Extras, ChunkUnavailable> {
+    Ok(crate::hardware::append)
+}
+
+/// The `scroll` part: its sheet (in its blocks' place, and no edges) and its rollers.
+#[derive(Clone, Copy)]
+pub(crate) struct ScrollKit {
+    blocks: (Faces, Edges),
+    pub(crate) extras: Extras,
+}
+
+#[wasm_split_helpers::wasm_split(scroll, fallible)]
+fn scroll_part() -> Result<ScrollKit, ChunkUnavailable> {
+    Ok(ScrollKit { blocks: (crate::scroll::faces, crate::scroll::edges), extras: crate::scroll::rollers })
 }
 
 #[wasm_split_helpers::wasm_split(read, fallible)]
@@ -249,7 +307,8 @@ fn read_part() -> Result<&'static dyn crate::read::Reader, ChunkUnavailable> {
 pub(crate) type Turn = fn(glam::Vec3, f32) -> (glam::Mat4, glam::Mat4);
 
 /// A book's blocks' page faces (returning how many vertices a turning chunk's are, last), and their
-/// edges: square in the main module (`mesh`), a board book's rounded in the `binding` part.
+/// edges: square in the main module (`mesh`), rounded in the `binding` and `thumbs` parts, a scroll's
+/// sheet in the `scroll` part.
 pub(crate) type Faces = fn(&books3d_sim::Book, &crate::Design, &dyn Fn(f32) -> f32, &mut Vec<crate::mesh::Vertex>) -> u32;
 pub(crate) type Edges = fn(&books3d_sim::Book, &crate::Design, &mut Vec<crate::mesh::Vertex>);
 
@@ -266,7 +325,11 @@ fn spin_part() -> Result<NewHand, ChunkUnavailable> {
 
 static SHELF: OnceLock<NewRow> = OnceLock::new();
 static SPIN: OnceLock<NewHand> = OnceLock::new();
-static BINDING: OnceLock<Kit> = OnceLock::new();
+static BINDING: OnceLock<BindingKit> = OnceLock::new();
+static DETAILS: OnceLock<DetailsKit> = OnceLock::new();
+static THUMBS: OnceLock<ThumbKit> = OnceLock::new();
+static METAL: OnceLock<Extras> = OnceLock::new();
+static SCROLL: OnceLock<ScrollKit> = OnceLock::new();
 static READ: OnceLock<&'static dyn crate::read::Reader> = OnceLock::new();
 
 /// Loads `part` (on the web, downloads its chunk the first time). Fails only when the download
@@ -276,6 +339,10 @@ pub async fn load(part: Part) -> Result<(), LoadError> {
     match part {
         Part::Shelf if SHELF.get().is_none() => _ = SHELF.set(shelf_part().await.map_err(err)?),
         Part::Binding if BINDING.get().is_none() => _ = BINDING.set(binding_part().await.map_err(err)?),
+        Part::Details if DETAILS.get().is_none() => _ = DETAILS.set(details_part().await.map_err(err)?),
+        Part::Thumbs if THUMBS.get().is_none() => _ = THUMBS.set(thumbs_part().await.map_err(err)?),
+        Part::Metal if METAL.get().is_none() => _ = METAL.set(metal_part().await.map_err(err)?),
+        Part::Scroll if SCROLL.get().is_none() => _ = SCROLL.set(scroll_part().await.map_err(err)?),
         Part::Read if READ.get().is_none() => _ = READ.set(read_part().await.map_err(err)?),
         Part::Spin if SPIN.get().is_none() => _ = SPIN.set(spin_part().await.map_err(err)?),
         _ => {}
@@ -288,6 +355,10 @@ pub fn loaded(part: Part) -> bool {
     match part {
         Part::Shelf => SHELF.get().is_some(),
         Part::Binding => BINDING.get().is_some(),
+        Part::Details => DETAILS.get().is_some(),
+        Part::Thumbs => THUMBS.get().is_some(),
+        Part::Metal => METAL.get().is_some(),
+        Part::Scroll => SCROLL.get().is_some(),
         Part::Read => READ.get().is_some(),
         Part::Spin => SPIN.get().is_some(),
     }
@@ -302,7 +373,7 @@ pub(crate) fn hand() -> Option<NewHand> {
 }
 
 pub(crate) fn turn() -> Option<Turn> {
-    BINDING.get().map(|k| k.turn)
+    DETAILS.get().map(|k| k.turn)
 }
 
 pub(crate) fn boards() -> Option<&'static dyn Bound> {
@@ -313,16 +384,25 @@ pub(crate) fn accordion() -> Option<&'static dyn Bound> {
     BINDING.get().map(|k| k.accordion)
 }
 
-/// A thumb index's: the page shader's uniform for a design (its tab count, notch radius and stretch),
-/// and the first tab whose notch cuts a leaf (of a book of so many).
+/// The `thumbs` part: the page shader's uniform for a design (its tab count, notch radius and
+/// stretch), the first tab whose notch cuts a leaf (of a book of so many), a design's index, and what
+/// it draws: the fore-edges round its notches (`draw`, for the blocks' edges), the floors and tabs
+/// after the boards (`extras`), and the blocks (square, as rounded corners draws them round).
 #[derive(Clone, Copy)]
 pub(crate) struct ThumbKit {
     pub(crate) uniform: fn(&crate::Design) -> [f32; 3],
     pub(crate) first: fn(&crate::Design, usize, usize) -> f32,
+    pub(crate) of: fn(&crate::Design, usize) -> Option<crate::thumbs::Thumbs>,
+    pub(crate) draw: Draw,
+    pub(crate) extras: Extras,
+    blocks: (Faces, Edges),
 }
 
+/// `thumbs::draw`: a block's fore-edge round a thumb index's notches, and the rest of it.
+pub(crate) type Draw = fn(&books3d_sim::Book, &crate::Design, &crate::thumbs::Thumbs, f32, &mut Vec<crate::mesh::Vertex>, &mut Vec<crate::mesh::Vertex>);
+
 pub(crate) fn thumbs() -> Option<ThumbKit> {
-    BINDING.get().map(|k| k.thumbs)
+    THUMBS.get().copied()
 }
 
 /// Limp covers' rules, with a yapp or without.
@@ -338,8 +418,16 @@ pub(crate) fn zine() -> Option<&'static dyn Zine> {
     BINDING.get().map(|k| k.zine)
 }
 
-pub(crate) fn rounded() -> Option<(Faces, Edges)> {
-    BINDING.get().map(|k| k.rounded)
+/// A book's blocks, where a part draws them (`Design::own_blocks`): a scroll's sheet, or rounded
+/// blocks (a board book's, rounded corners', a thumb index's, whichever part brought them).
+pub(crate) fn blocks(design: &crate::Design) -> Option<(Faces, Edges)> {
+    if design.binding == crate::SCROLL {
+        SCROLL.get().map(|k| k.blocks)
+    } else if design.own_blocks() {
+        BINDING.get().map(|k| k.rounded).or_else(|| THUMBS.get().map(|k| k.blocks))
+    } else {
+        None
+    }
 }
 
 /// The leaves' grid (`gpu::grid`'s vertices) for the book in hand: a board book's (its stretch; 0 for
@@ -350,11 +438,19 @@ pub(crate) fn grid() -> Option<Grid> {
 
 /// A book's metal fittings (clasps, bosses), drawn in the metal pass.
 pub(crate) fn metal() -> Option<Extras> {
-    BINDING.get().map(|k| k.metal)
+    METAL.get().copied()
 }
 
-pub(crate) fn extras() -> Option<Extras> {
-    BINDING.get().map(|k| k.extras)
+pub(crate) fn binding() -> Option<BindingKit> {
+    BINDING.get().copied()
+}
+
+pub(crate) fn details() -> Option<DetailsKit> {
+    DETAILS.get().copied()
+}
+
+pub(crate) fn scroll() -> Option<ScrollKit> {
+    SCROLL.get().copied()
 }
 
 pub(crate) fn reader() -> Option<&'static dyn crate::read::Reader> {

@@ -76,19 +76,20 @@ pub struct Design {
 /// (sRGB, 0…1), the ribbon's colour and the headbands' (each packed as `0xrrggbb + 1`, 0 for none),
 /// the spine's rounding (1 rounded, 0 flat), a dust jacket (1), and binding along the top (1: the book
 /// is drawn a quarter turn round, flipping upward). The edges and the jacket go to the shader; the
-/// rest is the `binding` part's, but the top's, which the stage turns.
+/// ribbon, headbands and jacket are drawn by the `details` part, which also turns a top-bound book.
 pub const DETAILS: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
 /// `Design::more`, after the details: the second and third ribbons' colours (packed as the first's, 0
 /// for none) and where each of the three lies (its leaf + 1, as `page` counts; 0: at the page the
 /// book is open at, beside any others there); limp covers (1: a hardcover's boards are limp leather)
 /// and their yapp (1: overhanging and folded round the block); rounded corners (1: the leaves', the
-/// blocks' and the boards' fore-edge corners, as a board book's); all the `binding` part's. Then how
-/// much the paper shows its other side through (0…1: thin paper, India paper; a pass of its own).
-/// Then a thumb index (the `binding` part's, its notches cut by the page shader): how many tabs (0:
+/// blocks' and the boards' fore-edge corners, as a board book's); the ribbons the `details` part's, the
+/// rest the `binding` part's. Then how much the paper shows its other side through (0…1: thin paper,
+/// India paper; a pass of its own).
+/// Then a thumb index (the `thumbs` part's, its notches cut by the page shader): how many tabs (0:
 /// none), each tab's label (up to four characters packed six bits each: A to Z as 1 to 26, 0 to 9 as
 /// 27 to 36) and each one's first leaf + 1 (0: spread evenly through the book), 26 of each. Then
-/// metal fittings (the `binding` part's, drawn in the metal pass): clasps over the fore-edge (0 to 2),
+/// metal fittings (the `metal` part's, drawn in the metal pass): clasps over the fore-edge (0 to 2),
 /// bosses (1: corner pieces and a boss on each board), and the metal's colour (packed as the
 /// ribbon's; 0: brass). Then the leaves' stock (1: vellum, stiffer, warm, translucent and cockled; its
 /// look the show-through pass's).
@@ -148,13 +149,23 @@ impl Design {
         }
     }
 
-    /// Whether it needs the `binding` part: another binding's parts, details, or a top binding.
-    pub fn extras(&self) -> bool {
-        self.binding != CASE
-            || self.details[4] + self.details[5] + self.details[7] + self.details[8] > 0.0
-            || self.more[..8].iter().any(|x| *x > 0.0)
-            || self.more[9] > 0.0
-            || self.more[62] + self.more[63] > 0.0
+    /// Whether it needs a part of the engine: `binding` for a zine, another binding (but a paperback's
+    /// and a scroll's), limp covers or rounded corners; `details` for a paperback's spine, ribbons,
+    /// headbands, a jacket or a top binding; `thumbs` for a thumb index; `metal` for clasps or bosses;
+    /// `scroll` for a scroll. (`Part::DRAWN` are those a design may need.)
+    pub fn needs(&self, part: Part) -> bool {
+        match part {
+            Part::Binding => self.zine || ![CASE, PAPERBACK, SCROLL].contains(&self.binding) || self.more[5..8].iter().any(|x| *x > 0.0),
+            Part::Details => {
+                self.binding == PAPERBACK
+                    || self.details[4] + self.details[5] + self.details[7] + self.details[8] > 0.0
+                    || self.more[..5].iter().any(|x| *x > 0.0)
+            }
+            Part::Thumbs => self.more[9] > 0.0,
+            Part::Metal => self.more[62] + self.more[63] > 0.0,
+            Part::Scroll => self.binding == SCROLL,
+            Part::Shelf | Part::Read | Part::Spin => false,
+        }
     }
 
     /// Whether it has clasps, which open before its boards may swing.
@@ -162,7 +173,8 @@ impl Design {
         self.more[62] > 0.5 && self.binding == CASE
     }
 
-    /// Whether its blocks are drawn by the `binding` part: rounded, or cut by a thumb index.
+    /// Whether its blocks are drawn by a part (`parts::blocks`): rounded, cut by a thumb index, or a
+    /// scroll's sheet.
     pub(crate) fn own_blocks(&self) -> bool {
         self.rounded() || self.more[9] > 0.5 || self.binding == SCROLL
     }
@@ -525,13 +537,21 @@ pub struct Stage {
     fixed_draws: Vec<gpu::Draw>,
 }
 
-impl Stage {
-    /// One book on its own. Loads the parts of the engine its design needs first (a zine's rules, another binding's parts):
-    /// fails only when one couldn't be downloaded.
-    pub async fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, design: Design, params: Params) -> Result<Self, LoadError> {
-        if design.zine || design.extras() {
-            load(Part::Binding).await?;
+/// Loads the parts of the engine that draw these designs (`Design::needs`).
+async fn load_drawn(designs: &[Design]) -> Result<(), LoadError> {
+    for part in Part::DRAWN {
+        if designs.iter().any(|d| d.needs(part)) {
+            load(part).await?;
         }
+    }
+    Ok(())
+}
+
+impl Stage {
+    /// One book on its own. Loads the parts of the engine its design needs first (`Design::needs`: a
+    /// zine's rules, another binding's parts, its details…): fails only when one couldn't be downloaded.
+    pub async fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, design: Design, params: Params) -> Result<Self, LoadError> {
+        load_drawn(std::slice::from_ref(&design)).await?;
         if !design.open {
             load(Part::Spin).await?;
         }
@@ -540,7 +560,7 @@ impl Stage {
     }
 
     /// A shelf of books standing spine-out in a row, `selected` turned face-out in its place. Loads the
-    /// shelf part of the engine first (and a zine's rules if a book is one).
+    /// shelf part of the engine first, and the parts its books' designs need.
     pub async fn new_shelf(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -550,9 +570,7 @@ impl Stage {
         selected: usize,
     ) -> Result<Self, LoadError> {
         load(Part::Shelf).await?;
-        if designs.iter().any(|d| d.zine || d.extras()) {
-            load(Part::Binding).await?;
-        }
+        load_drawn(&designs).await?;
         let n = designs.len().max(1);
         let selected = selected.min(n - 1);
         let mut designs = designs;

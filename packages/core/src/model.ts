@@ -392,10 +392,9 @@ function packed(hex: string): number {
 /** Whether a design is a zine (`zine: true`, or `binding: "zine"`). */
 export const isZine = (d: Partial<Design>): boolean => d.zine === true || d.binding === "zine";
 
-/** Where the more details the `binding` part draws end in `designArray`'s layout (then the show-through), and where a thumb index's tab count is. */
-const BINDING_END = 42;
+/** Where the more details start in `designArray`'s layout (the ribbons', then limp covers, a yapp and rounded corners), where a thumb index's tab count is, and the clasps' count and the bosses. */
+const MORE_AT = 34;
 const THUMBS_AT = 43;
-/** Where the clasps' count and the bosses are. */
 const METAL_AT = 96;
 
 /** A thumb index's labels with `thumbIndex: true`: the alphabet grouped as a dictionary's. */
@@ -412,17 +411,31 @@ function packLabel(label: string): number {
   return codes.reduce((sum, c, i) => sum + c * 64 ** i, 0);
 }
 
-/** Whether a design in `designArray`'s layout, starting at `offset`, starts open, is a zine, or draws extras (another binding's parts, or details): what parts of the engine it needs. */
-export function designFlag(designs: Float32Array, offset: number, flag: "open" | "zine" | "extras"): boolean {
-  if (flag === "extras")
-    return (
-      [1, 3, 4, 5, 6, 7, 8].includes(designs[offset + 24] ?? 0) ||
-      (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) + (designs[offset + 32] ?? 0) + (designs[offset + 33] ?? 0) > 0 ||
-      designs.subarray(offset + 34, offset + BINDING_END).some((x) => x > 0) ||
-      (designs[offset + THUMBS_AT] ?? 0) > 0 ||
-      (designs[offset + METAL_AT] ?? 0) + (designs[offset + METAL_AT + 1] ?? 0) > 0
-    );
-  return (designs[offset + (flag === "open" ? 19 : 20)] ?? 0) > 0.5;
+/** Whether a design in `designArray`'s layout, starting at `offset`, starts open. */
+export function designOpen(designs: Float32Array, offset: number): boolean {
+  return (designs[offset + 19] ?? 0) > 0.5;
+}
+
+/** The engine's parts that draw a design's binding and details (`books3d_engine::Part::DRAWN`). */
+export type DrawnPart = "binding" | "details" | "thumbs" | "metal" | "scroll";
+
+/**
+ * The parts of the engine a design in `designArray`'s layout, starting at `offset`, needs
+ * (`books3d_engine::Design::needs`): `binding` for a zine, another binding (but a paperback or a
+ * scroll), limp covers or rounded corners; `details` for a paperback's spine, ribbons, headbands, a
+ * jacket or a top binding; `thumbs` for a thumb index; `metal` for clasps or bosses; `scroll` for a scroll.
+ */
+export function designParts(designs: Float32Array, offset: number): DrawnPart[] {
+  const at = (i: number) => designs[offset + i] ?? 0;
+  const any = (from: number, to: number) => designs.subarray(offset + from, offset + to).some((x) => x > 0);
+  const binding = at(24);
+  const parts: DrawnPart[] = [];
+  if (at(20) > 0.5 || ![BINDINGS.case, BINDINGS.paperback, BINDINGS.scroll].includes(binding) || any(MORE_AT + 5, MORE_AT + 8)) parts.push("binding");
+  if (binding === BINDINGS.paperback || at(29) + at(30) + at(32) + at(33) > 0 || any(MORE_AT, MORE_AT + 5)) parts.push("details");
+  if (at(THUMBS_AT) > 0) parts.push("thumbs");
+  if (at(METAL_AT) + at(METAL_AT + 1) > 0) parts.push("metal");
+  if (binding === BINDINGS.scroll) parts.push("scroll");
+  return parts;
 }
 
 /** `Design` in the engine's layout (`books3d_engine::Design::from_slice`), for a book that reads right to left if `rtl`. */

@@ -1,5 +1,5 @@
 import { leavesFor, resolveContent, type BookContent, type Content } from "./content.ts";
-import { DEFAULT_DESIGN, DEFAULT_PARAMS, designArray, designFlag, isZine, paramsArray, type Design, type Params } from "./model.ts";
+import { DEFAULT_DESIGN, DEFAULT_PARAMS, designArray, designParts, paramsArray, type Design, type Params } from "./model.ts";
 import { lookOf, mount, type Backend, type Mounted } from "./mount.ts";
 
 export type { Backend } from "./mount.ts";
@@ -162,10 +162,10 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
         if ((["ink", "cover", "accent", "thickness", "aspect", "jacket", "bound"] as const).some((k) => next[k] !== was[k]))
           m.setContent(0, content, lookOf(next));
       };
-      // A zine and another binding's parts wait for their part of the engine; a closed book starts loading its hand.
+      // A zine, another binding and the details wait for their parts of the engine; a closed book starts loading its hand.
       if (!next.open) void m.need("spin").then(m.wake, () => {});
-      if (isZine(next) || designFlag(designArray(next), 0, "extras"))
-        m.need("binding").then(apply, (e: unknown) => console.error(`books3d: ${(e as Error)?.message ?? e}`));
+      const parts = designParts(designArray(next), 0);
+      if (parts.length) Promise.all(parts.map((p) => m.need(p))).then(apply, (e: unknown) => console.error(`books3d: ${(e as Error)?.message ?? e}`));
       else apply();
     },
     setContent(c) {
