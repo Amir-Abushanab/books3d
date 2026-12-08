@@ -145,6 +145,47 @@ export const FAMOUS: FamousBook[] = [
     ],
     load: () => import("./analects/index.ts").then((m) => m.load()),
   },
+  {
+    id: "hours",
+    name: "Très Riches Heures",
+    description:
+      "A Book of Hours, the Très Riches Heures of the Duke of Berry: the calendar's twelve miniatures by the Limbourg brothers and their successors, each facing its month's page, then the Gospel lesson and the Hours of the Virgin from Matins to Compline in two columns of textura on vellum, rubrics in red, painted initials, line fillers and ivy borders laid in burnished gold that catches the light, bound in crimson velvet with gilt edges.",
+    swatch:
+      "radial-gradient(circle 2px at 5px 5px, #d9b25a 0 100%, transparent) no-repeat, radial-gradient(circle 2px at 11px 12px, #d9b25a 0 100%, transparent) no-repeat, linear-gradient(135deg, #23479a 0 50%, #c24a6a 50%) 3px 3px / 10px 12px no-repeat, #6e1020",
+    design: {
+      aspect: 0.7,
+      binding: "case",
+      bound: "side",
+      jacket: false,
+      thickness: 1.7,
+      cover: "#6e1020",
+      accent: "#d9b25a",
+      paper: "#f4ead2",
+      ink: "#241a14",
+      endpaper: "#efe3c6",
+      edges: "gilt",
+      ribbon: null,
+      headbands: "#8a1c2c",
+      spine: "round",
+    },
+    // Vellum: stiffer than paper, slow to settle, springing back as it lands.
+    params: { damping: 0.3, sweepMaxDeg: 196, flop: 0.6, tipFlop: 1.2, curlRad: 6.2, span: 30 },
+    credits: [
+      {
+        text: "Miniatures: the Limbourg brothers, Barthélemy d'Eyck and Jean Colombe, Très Riches Heures du duc de Berry (Musée Condé, Chantilly, Ms. 65), calendar, ff. 1v–12v; photographs public domain (PD-Art), via Wikimedia Commons.",
+        href: "https://commons.wikimedia.org/wiki/Category:Très_Riches_Heures_du_Duc_de_Berry",
+      },
+      {
+        text: "Text: the Clementine Vulgate (psalms, John 1, Luke 1) from Latin Wikisource, and the hymns from J. H. Newman's Hymni Ecclesiae, Project Gutenberg eBook #34733; public domain.",
+        href: "https://la.wikisource.org/wiki/Vulgata_Clementina",
+      },
+      {
+        text: "Font: Texturina, The Texturina Project Authors, SIL Open Font License 1.1 (instanced and cut down).",
+        href: "https://github.com/Omnibus-Type/Texturina",
+      },
+    ],
+    load: () => import("./hours/index.ts").then((m) => m.load()),
+  },
 ];
 
 export const famousById = (id: string | null | undefined): FamousBook | undefined => FAMOUS.find((b) => b.id === id);

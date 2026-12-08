@@ -1,7 +1,8 @@
 # typos (https://github.com/crate-ci/typos): spelling for the whole repository (scripts/check-rust.sh).
 [files]
 # Book Studio's famous books: third-party text, data and fonts, kept verbatim (the Quran's, the
-# Analects'), and Byrne's Euclid as transcribed, with its 1847 spellings, long s and point names.
+# Analects', the Book of Hours' Latin), and Byrne's Euclid as transcribed, with its 1847 spellings,
+# long s and point names.
 extend-exclude = [
     "Cargo.lock",
     "pnpm-lock.yaml",
@@ -9,6 +10,7 @@ extend-exclude = [
     "apps/studio/public/quran/**",
     "apps/studio/public/analects/**",
     "apps/studio/src/byrne/book1.ts",
+    "apps/studio/src/hours/text.ts",
 ]
 
 [default.extend-words]
@@ -16,3 +18,5 @@ extend-exclude = [
 nd = "nd"
 # A surname in THIRD_PARTY_NOTICES.md (wasm_split_helpers' authors).
 Shepard = "Shepard"
+# A file name in THIRD_PARTY_NOTICES.md (August, in French, unaccented: a Très Riches Heures miniature).
+aout = "aout"
