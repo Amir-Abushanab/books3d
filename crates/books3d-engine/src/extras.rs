@@ -33,13 +33,13 @@ pub(crate) fn append(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
     let folded = design.binding == ACCORDION;
     if folded {
         // An accordion's boards are thicker than a spiral's card, its strip's folds show at both edges.
-        cover_boards(book, 0.16, out);
+        cover_boards(book, 0.16, true, out);
         folded_edges(book, design.paper, true, out);
     } else {
         coil(book, out);
     }
     if design.binding == SPIRAL_BOARDS {
-        cover_boards(book, 0.12, out);
+        cover_boards(book, 0.12, false, out);
     }
     if design.binding == BOARD_BOOK {
         let r = corner(design.stretch);
@@ -124,17 +124,18 @@ fn coil(book: &Book, out: &mut Vec<Vertex>) {
 
 /// Board covers (a spiral's card, an accordion's boards) `thick` over its first and last leaves
 /// (wherever those lie), a square past the head and foot, the art outside and the endpaper's stock
-/// inside.
-fn cover_boards(book: &Book, thick: f32, out: &mut Vec<Vertex>) {
+/// inside: outside the first leaf's front and the last's back where `faces` (an accordion's leaves
+/// turn rigidly, the front board lying under the left-hand stack), else away from the book's middle.
+fn cover_boards(book: &Book, thick: f32, faces: bool, out: &mut Vec<Vertex>) {
     let last = book.leaf_count() - 1;
     let centre = middle(book);
     for (leaf, kind) in [(0usize, 0.0), (last, 4.0)] {
-        let Some(profile) = face_of(book, leaf) else { continue };
+        let Some(profile) = face_of(book, leaf, faces) else { continue };
         let n = profile.len();
         let t = (profile[n - 1] - profile[0]).normalize_or(Vec2::X);
         let mut nrm = Vec2::new(-t.y, t.x);
         let p = profile[n / 2];
-        if (p + nrm - centre).length() < (p - nrm - centre).length() {
+        if if faces { leaf == last } else { (p + nrm - centre).length() < (p - nrm - centre).length() } {
             nrm = -nrm;
         }
         let outer: Vec<Vec2> = profile.iter().map(|q| *q + nrm * thick).collect();
@@ -155,10 +156,11 @@ fn middle(book: &Book) -> Vec2 {
 }
 
 /// Where the first or last leaf lies this frame, from the spine to the fore-edge: live, or the outer
-/// face of the block it is in (none while it is hidden in a chunk).
-fn face_of(book: &Book, leaf: usize) -> Option<Vec<Vec2>> {
+/// face of the block it is in (none while it is hidden in a chunk). `shown`: a live leaf only while the
+/// leaves are drawn (shut, the halves of the block hold them all).
+fn face_of(book: &Book, leaf: usize, shown: bool) -> Option<Vec<Vec2>> {
     let (l, r) = (book.block(0), book.block(1));
-    if let Some(x) = book.live().iter().find(|x| x.leaf == leaf && x.visible()) {
+    if let Some(x) = book.live().iter().find(|x| x.leaf == leaf && x.visible() && (!shown || book.leaves_shown())) {
         Some(x.nodes[..NODES].to_vec())
     } else if l.hi > l.lo && (l.lo == leaf || l.hi == leaf + 1) {
         Some(l.layers[if l.lo == leaf { 2 } else { 0 }].to_vec())
@@ -188,7 +190,7 @@ pub(crate) fn stitch_heights(stretch: f32) -> [f32; 4] {
 
 fn stab(book: &Book, stretch: f32, c: [f32; 3], out: &mut Vec<Vertex>) {
     let last = book.leaf_count() - 1;
-    let (Some(front), Some(back)) = (face_of(book, 0), face_of(book, last)) else { return };
+    let (Some(front), Some(back)) = (face_of(book, 0, false), face_of(book, last, false)) else { return };
     let centre = middle(book);
     // A point `x` across a cover from the spine edge, lifted off its outside by the thread's radius
     // (and pushed out past the spine edge at 0, round which the thread wraps).
@@ -828,6 +830,20 @@ mod tests {
         // Its boards over the first and last leaves, the art outside (kinds 0 and 4); no wire, no thread.
         assert!(out.iter().any(|v| v.a0[3] == 0.0) && out.iter().any(|v| v.a0[3] == 4.0));
         assert!(!out.iter().any(|v| v.a3[..3] == STEEL[..3] || v.a3[..3] == SILK[..]));
+        // Shut (here from its first opening), the boards lie flat over the block, not where the
+        // hidden leaves were left standing.
+        let mut shut = Book::new(22, 1, 0.8, Params::default());
+        shut.set_binding(books3d_sim::Binding::Accordion);
+        shut.set_bound(Some(&books3d_sim::ACCORDION));
+        shut.set_open(false);
+        for _ in 0..300 {
+            shut.step(1.0 / 60.0, 16.0);
+        }
+        let mut out = Vec::new();
+        append(&shut, &design, &mut out);
+        let half = shut.stack_half();
+        let front: Vec<f32> = out.iter().filter(|v| v.a0[3] == 0.0).map(|v| v.a0[2]).collect();
+        assert!(!front.is_empty() && front.iter().all(|z| *z > half - 0.2 && *z < half + 0.4), "{front:?}");
     }
 
     #[test]

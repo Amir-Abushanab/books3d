@@ -2,8 +2,8 @@
 
 Book Studio and the `@books3d/*` packages are MIT-licensed (see [LICENSE](./LICENSE)). The book
 engine is compiled with the Rust crates listed below, under their own licences. Book Studio's famous
-books, the Holy Quran, the Analects, Byrne's Euclid and the Très Riches Heures, are made from
-third-party text, data, images and fonts, listed at the end.
+books, the Holy Quran, the Analects, Byrne's Euclid, the Très Riches Heures and the Dresden Codex, are
+made from third-party text, data, images and fonts, listed at the end.
 
 This file ships with everything that carries the book engine: `@books3d/core` (npm), with the engine's
 WebGPU and WebGL 2 wasm builds in `wasm/`.
@@ -1218,3 +1218,17 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
+
+## Book Studio's Dresden Codex
+
+Book Studio shows the Dresden Codex (SLUB Dresden, Mscr.Dresd.R.310), the Maya screenfold of about
+1200–1250, as one of its famous books, bound as an accordion. Its boards are drawn by Book Studio, its
+own work under its licence. Its pages are photographs of the codex's leaves in
+`apps/studio/public/dresden/` (`p01.webp` … `p24.webp`, `p46.webp` … `p60.webp`, named by
+Förstemann's page numbers), fetched only when that book is picked and part of no `@books3d/*`
+package: SLUB Dresden's own photographs, which it publishes under the Public Domain Mark 1.0
+(its record: https://sachsen.digital/oai?verb=GetRecord&metadataPrefix=mets&identifier=oai:de:slub-dresden:db:id-280742827), taken from the copy on Wikimedia Commons
+that it marks public domain, `{{PD-Art|PD-old-100-expired}}`
+(https://commons.wikimedia.org/wiki/File:The_Dresden_Codex_WDL11621.pdf), each cut to its leaf,
+scaled to 420 pixels across and saved as WebP. Book Studio credits them, with a link, under the book's
+tile.

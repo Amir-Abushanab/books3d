@@ -186,6 +186,39 @@ export const FAMOUS: FamousBook[] = [
     ],
     load: () => import("./hours/index.ts").then((m) => m.load()),
   },
+  {
+    id: "dresden",
+    name: "Dresden Codex",
+    description:
+      "The Dresden Codex, a Maya book of about 1200–1250: a strip of bark paper coated in lime plaster, painted on both sides with almanacs, tables of Venus and eclipses, and gods, folded into 39 leaves. Bound as an accordion between wooden boards, it reads its obverse by turning, pages 1–24 then 46–60 as the strip runs, each page the leaf as SLUB Dresden photographed it.",
+    swatch:
+      "linear-gradient(#b8442e, #b8442e) 4px 3px / 8px 3px no-repeat, linear-gradient(#5d9a96, #5d9a96) 4px 8px / 4px 4px no-repeat, linear-gradient(90deg, #e9e1cf 0 5px, #d9cfb8 5px 6px, #e9e1cf 6px 11px, #d9cfb8 11px 12px, #e9e1cf 12px) 2px 2px / 12px 14px no-repeat, #6b4a2c",
+    design: {
+      aspect: 0.45,
+      binding: "accordion",
+      bound: "side",
+      jacket: false,
+      thickness: 2.6,
+      cover: "#6b4a2c",
+      accent: "#c9a46a",
+      paper: "#f5efe2",
+      ink: "#2a2420",
+      endpaper: "#efe6d2",
+      edges: "plain",
+      ribbon: null,
+      headbands: null,
+      spine: "flat",
+    },
+    // Bark paper under plaster: stiff, turning flat over the fold and barely curling.
+    params: { damping: 0.32, sweepMaxDeg: 180, flop: 0.15, tipFlop: 0.4, endReverse: 0.03, curlRad: 3, span: 40, hoverFrac: 0.08 },
+    credits: [
+      {
+        text: "Pages: the Dresden Codex (SLUB Dresden, Mscr.Dresd.R.310), SLUB Dresden's photographs, Public Domain Mark 1.0, via Wikimedia Commons (PD-Art).",
+        href: "https://commons.wikimedia.org/wiki/File:The_Dresden_Codex_WDL11621.pdf",
+      },
+    ],
+    load: () => import("./dresden/index.ts").then((m) => m.load()),
+  },
 ];
 
 export const famousById = (id: string | null | undefined): FamousBook | undefined => FAMOUS.find((b) => b.id === id);
