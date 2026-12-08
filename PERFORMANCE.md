@@ -204,6 +204,71 @@ code by crate puts it near 10 to 15 KB gzipped, but it is woven through the engi
 steps the leaves inline), so taking it out into a chunk is a refactor of the frame, not a split point;
 not done.
 
+## Each book's parts
+
+The `binding` part had grown to hold everything any binding or detail draws (24.8 KB gzipped), and
+a hardcover with only a ribbon downloaded all of it. It is five parts now, each downloaded only by a
+book that draws with it (`Design::needs`, `designParts`): `binding` (a zine's, a spiral's, a board
+book's, an accordion's and limp covers' rules and what they draw), `details` (a paperback's spine, a
+jacket, the headbands and ribbons, a top binding's turn), `thumbs`, `metal` and `scroll`; the rounded
+blocks, which `binding` and `thumbs` both draw, are a chunk shared by the two. Measured with twiggy
+over the unsplit build and over each chunk as wasm-split cuts it, a size pass first took out what was
+there by accident: two slicing panics' formatted messages in the part, the thumb index's font parsed
+with the UTF-8 char splitter, and `mesh::vtx` inlined at every call. Sizes in bytes, gzip -9, before
+(18833df) and after:
+
+| | WebGPU before | WebGPU after | WebGL before | WebGL after |
+| --- | ---: | ---: | ---: | ---: |
+| main module | 116,147 | 117,194 | 755,275 | 756,055 |
+| chunk loader (JS) | 1,423 | 1,557 | 1,426 | 1,554 |
+| `shelf` | 5,513 | 5,513 | 5,520 | 5,518 |
+| `spin` | 2,564 | 2,567 | 2,248 | 2,254 |
+| `read` | 2,876 | 2,881 | 2,890 | 2,884 |
+| `binding` | 24,816 | 9,137 | 24,521 | 9,054 |
+| `details` | | 4,747 | | 4,749 |
+| `thumbs` | | 5,163 | | 5,158 |
+| `metal` | | 3,332 | | 3,343 |
+| `scroll` | | 2,064 | | 2,067 |
+| shared: rounded blocks (`binding`, `thumbs`) | | 3,792 | | 3,701 |
+| shared: `shelf`, `spin` | 472 | in the main module | 476 | in the main module |
+
+What an open book on its own downloads of the WebGPU build's wasm, before and after (a closed one
+adds its spin, 2.6 KB):
+
+| Book | before | after |
+| --- | ---: | ---: |
+| A plain hardcover | 116.1 KB | 117.2 KB |
+| Ribbons, headbands, a jacket or a top binding; a paperback | 141.0 | 121.9 |
+| A scroll | 141.0 | 119.3 |
+| Clasps and bosses (with headbands: 125.3) | 141.0 | 120.5 |
+| A thumb index (a desk dictionary, with ribbon and headbands: 130.9) | 141.0 | 126.1 |
+| A spiral, thread-bound, accordion or board book, a zine (the `binding` part brings the rounded blocks' chunk) | 141.0 | 130.1 |
+| Limp covers with a yapp, rounded corners and ribbons | 141.0 | 134.9 |
+
+A plain hardcover pays for the others: each part's loader is an async state machine in the main
+module (some 300 bytes gzipped each), and the parts' loaders in `__wasm_split.js` grow with them.
+Awaiting a book's parts in one loop rather than one await each in `Stage::new` and `new_shelf` took
+0.9 KB of it back. wasm-split had also cut crumbs of code that parts share into chunks of their own (a
+constant two parts happen to share, `Vec3::normalize_or`, `<[Vec2]>::to_vec`: a request and a loader
+each for a few hundred bytes, fetched by nearly every book with a part); the build's cost model now
+folds shared chunks under about 400 to 900 bytes into the main module (about 180 bytes there), the shelf's
+and spin's old chunk with them.
+
+Not done:
+
+- **The extra passes' shaders in the parts.** wasm-split moves data only one part uses into its chunk
+  (the thumb index's font went with it), so a part's WGSL can travel with it. Tried for the metal
+  pass and the thumb index's cut (`fs_metal`, `fs_page_cut` in their parts' files, compiled after the
+  book's shader into a second module, their pipelines made the first time a book needs them): their
+  source is 108 and about 60 bytes of the main module gzipped, but making pipelines later from a
+  second module cost it 1.4 KB more code (a second `create_shader_module` path, the pipelines'
+  descriptors out of line, the checks in the frame). The gold (`fs_gold`, 270 bytes gzipped) and
+  show-through (`fs_through`, 206) passes would each need a part of their own, whose loader costs about
+  as much as their source; they stay in the main module's shader.
+- **`panic=immediate-abort`, `-Zlocation-detail=none`.** Both need a nightly compiler; the stable
+  toolchain refuses them. `panic = "abort"` is set. The main module's formatting is wgpu's error
+  messages and the panic hook's, and it formats no floats.
+
 ## Very large books
 
 A book may have up to 1600 leaves (3,196 pages; the engine took 600 before), as a lectern Bible or an
