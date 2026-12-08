@@ -477,8 +477,8 @@ The engine's two builds, gzipped:
 
 | Build | main wasm (gzip) | JS glue and chunk loader (gzip) | chunks (gzip): shelf, spin, read, binding, details, thumbs, metal, scroll, strip, rounded blocks (shared) |
 | --- | --- | --- | --- |
-| WebGPU | 119 KB | 16 + 1.6 KB | 5.4, 2.5, 3.1, 9.1, 4.6, 6.7, 3.4, 2.1, 6.3, 3.6 KB |
-| WebGL 2 fallback | 758 KB | 15 + 1.6 KB | 5.4, 2.2, 3.2, 9.1, 4.6, 6.7, 3.4, 2.1, 6.3, 3.6 KB |
+| WebGPU | 119 KB | 16 + 1.6 KB | 5.4, 2.5, 3.1, 9.5, 4.6, 6.7, 3.4, 2.1, 6.3, 3.6 KB |
+| WebGL 2 fallback | 758 KB | 15 + 1.6 KB | 5.4, 2.2, 3.2, 9.5, 4.6, 6.7, 3.4, 2.1, 6.3, 3.6 KB |
 
 - An open book needs only the main module, and a book downloads only the parts it draws ([the engine's parts](ARCHITECTURE.md#the-engines-parts)).
 - The book draws only while something moves.

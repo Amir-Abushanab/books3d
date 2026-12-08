@@ -720,35 +720,54 @@ fn yapp_lips(book: &Book, r: Option<Vec2>, out: &mut Vec<Vertex>) {
             let s = ((along[k] - (len - rc.x)) / rc.x.max(1e-4)).clamp(0.0, 1.0);
             h - rc.y * (1.0 - (1.0 - s * s).max(0.0).sqrt())
         };
-        for up in [1.0f32, -1.0] {
-            for k in c.hinge_end..COVER_NODES - 1 {
-                // Each face of the lip: from its edge of the cover, turned in by the fold, the two a
-                // leather's thickness apart across the lip.
-                for (face, lift) in [(true, 0.5), (false, -0.5)] {
-                    let p = |k: usize| {
-                        let (o, i) = (c.outer[k], c.inner[k]);
-                        let inward = (i - o).normalize_or(Vec2::Y);
-                        let base = if face { o } else { i };
-                        let off = lift * books3d_sim::LEATHER;
-                        (base, base + inward * (reach * fs - off * fc), up * (y0(k) + off * fs), up * (y0(k) + reach * fc + off * fs))
+        let inward = |k: usize| (c.inner[k] - c.outer[k]).normalize_or(Vec2::Y);
+        for (face, lift) in [(true, 0.5f32), (false, -0.5)] {
+            // Each face of the lip, from its edge of the cover (the outside's from the cover's top edge,
+            // so the fold leaves no gap under it) turned in by the fold, the two a leather's thickness
+            // apart across the lip: `reach` across, mitred at the fore-edge's
+            // corner (the turn-in along the board and along the flap meet on a line, `m` the corner of
+            // their inner edges). Round a rounded corner its inner edge drops with the cover's as it
+            // stands up, and as it turns in flat it stays as high as the head's, so the lip rises from
+            // the cover's lowered edge and closes the corner over the block.
+            let off = lift * books3d_sim::LEATHER;
+            let base = |k: usize| if face { c.outer[k] } else { c.inner[k] };
+            let across = reach * fs - off * fc;
+            let (nb, nf) = (inward(COVER_NODES / 2), inward(COVER_NODES - 1));
+            let along = board.dot(nf);
+            let pb = base(COVER_NODES / 2) + nb * across;
+            let m = pb + board * ((across - (pb - base(COVER_NODES - 1)).dot(nf)) / along);
+            let lip = |k: usize| {
+                // Kept inside both inner edges: past both, at their corner; past one, on it.
+                let mut q = base(k) + inward(k) * across;
+                let (sb, sf) = ((q - m).dot(nb), (q - m).dot(nf));
+                if along.abs() > 0.3 {
+                    q = if sb < 1e-3 && sf < 1e-3 {
+                        m
+                    } else if sf < 0.0 {
+                        q - nf * sf
+                    } else if sb < 0.0 {
+                        q - nb * sb
+                    } else {
+                        q
                     };
-                    let ((a0, a1, ya0, ya1), (b0, b1, yb0, yb1)) = (p(k), p(k + 1));
-                    let n = Vec3::new(0.0, up * if face { 1.0 } else { -1.0 }, 0.0);
-                    let v = |q: Vec2, y: f32, k: usize| vtx(at(q, y), kind, n, 0.0, u(k), [0.0; 4]);
+                }
+                (base(k), q, y0(k) + off.min(0.0) * fs, h + (y0(k) - h) * fc.max(0.0) + reach * fc + off * fs)
+            };
+            for up in [1.0f32, -1.0] {
+                let n = Vec3::new(0.0, up * if face { 1.0 } else { -1.0 }, 0.0);
+                let v = |q: Vec2, y: f32, k: usize| vtx(at(q, up * y), kind, n, 0.0, u(k), [0.0; 4]);
+                for k in c.hinge_end..COVER_NODES - 1 {
+                    let ((a0, a1, ya0, ya1), (b0, b1, yb0, yb1)) = (lip(k), lip(k + 1));
                     quad(out, v(a0, ya0, k), v(b0, yb0, k + 1), v(a1, ya1, k), v(b1, yb1, k + 1));
                 }
             }
         }
         // The turn-in: leather inside, from the block's edge round the fold to the flap's end.
-        let hc = 0.5 * PAGE_HEIGHT + crate::BOARD_SQUARE - 0.02;
+        // As high as the cover there, under its lips (round a rounded corner too).
         for k in 13..COVER_NODES - 2 {
-            let lay = |k: usize| {
-                let n = (c.inner[k] - c.outer[k]).normalize_or(Vec2::Y);
-                (c.inner[k] + n * 0.006, Vec3::new(n.x, 0.0, n.y))
-            };
-            let ((p, m), (q, n)) = (lay(k), lay(k + 1));
-            let v = |p: Vec2, n: Vec3, y: f32, k: usize| vtx(at(p, y), kind, n, 0.0, u(k), [0.0; 4]);
-            quad(out, v(p, m, -hc, k), v(q, n, -hc, k + 1), v(p, m, hc, k), v(q, n, hc, k + 1));
+            let v = |y: f32, k: usize| vtx(at(c.inner[k] + inward(k) * 0.006, y), kind, Vec3::new(inward(k).x, 0.0, inward(k).y), 0.0, u(k), [0.0; 4]);
+            let (a, b) = (y0(k) - 0.02, y0(k + 1) - 0.02);
+            quad(out, v(-a, k), v(-b, k + 1), v(a, k), v(b, k + 1));
         }
     }
 }

@@ -289,6 +289,7 @@ just above it:
 | | `binding` | 10,620 / 10,631 | 9,321 / 9,332 |
 | | `strip` (new) | | 6,475 / 6,479 |
 | Vellum's leaves cockled in their shape, by their own vertex entry points and pipelines | main module | 118,770 / 757,740 | 119,242 / 757,912 |
+| A yapp's corners closed: lips mitred, turned in over a rounded corner | `binding` | 9,327 / 9,330 | 9,697 / 9,708 |
 
 The strip's code is a part of its own, `strip`, downloaded with an accordion (`Design::needs`), so
 the other bindings' `binding` part is back to its size before the strip. The main module keeps the
