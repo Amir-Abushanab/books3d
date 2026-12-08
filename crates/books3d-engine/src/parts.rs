@@ -215,6 +215,7 @@ pub(crate) struct Kit {
     accordion: &'static dyn Bound,
     limp: [&'static dyn Bound; 2],
     thumbs: ThumbKit,
+    metal: Extras,
     extras: Extras,
     turn: Turn,
     rounded: (Faces, Edges),
@@ -230,6 +231,7 @@ fn binding_part() -> Result<Kit, ChunkUnavailable> {
         accordion: &books3d_sim::ACCORDION,
         limp: [&books3d_sim::LIMP, &books3d_sim::YAPP],
         thumbs: ThumbKit { uniform: crate::thumbs::uniform, first: crate::thumbs::first },
+        metal: crate::hardware::append,
         extras: crate::extras::append,
         turn: crate::extras::turn,
         rounded: (crate::extras::rounded_faces, crate::extras::rounded_edges),
@@ -344,6 +346,11 @@ pub(crate) fn rounded() -> Option<(Faces, Edges)> {
 /// any other) has its corners rounded.
 pub(crate) fn grid() -> Option<Grid> {
     BINDING.get().map(|k| k.grid)
+}
+
+/// A book's metal fittings (clasps, bosses), drawn in the metal pass.
+pub(crate) fn metal() -> Option<Extras> {
+    BINDING.get().map(|k| k.metal)
 }
 
 pub(crate) fn extras() -> Option<Extras> {

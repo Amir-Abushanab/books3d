@@ -9,6 +9,7 @@
 
 mod extras;
 mod gpu;
+mod hardware;
 mod mesh;
 mod parts;
 mod read;
@@ -65,6 +66,9 @@ pub struct Design {
     pub details: [f32; 9],
     /// More details, as `MORE` lays them out.
     pub more: [f32; MORE_LEN],
+    /// How far its clasps have swung open (0 shut … 1): the stage's, as it opens the book, not the
+    /// host's.
+    pub clasp_open: f32,
 }
 
 /// `Design::details`: the page edges' finish (0 plain, 1 gilt, 2 sprayed, 3 deckled) and their colour
@@ -82,9 +86,12 @@ pub const DETAILS: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 /// much the paper shows its other side through (0…1: thin paper, India paper; a pass of its own).
 /// Then a thumb index (the `binding` part's, its notches cut by the page shader): how many tabs (0:
 /// none), each tab's label (up to four characters packed six bits each: A to Z as 1 to 26, 0 to 9 as
-/// 27 to 36) and each one's first leaf + 1 (0: spread evenly through the book), 26 of each.
+/// 27 to 36) and each one's first leaf + 1 (0: spread evenly through the book), 26 of each. Then
+/// metal fittings (the `binding` part's, drawn in the metal pass): clasps over the fore-edge (0 to 2),
+/// bosses (1: corner pieces and a boss on each board), and the metal's colour (packed as the
+/// ribbon's; 0: brass).
 pub const MORE: [f32; MORE_LEN] = [0.0; MORE_LEN];
-pub const MORE_LEN: usize = 62;
+pub const MORE_LEN: usize = 65;
 
 /// `Design::binding`'s values.
 pub const CASE: u8 = 0;
@@ -132,6 +139,8 @@ impl Design {
             binding: at(24, 0.0) as u8,
             details: std::array::from_fn(|i| at(25 + i, DETAILS[i])),
             more: std::array::from_fn(|i| at(34 + i, MORE[i])),
+            // A book that starts open has its clasps open.
+            clasp_open: if at(19, 1.0) > 0.5 { 1.0 } else { 0.0 },
         }
     }
 
@@ -141,6 +150,12 @@ impl Design {
             || self.details[4] + self.details[5] + self.details[7] + self.details[8] > 0.0
             || self.more[..8].iter().any(|x| *x > 0.0)
             || self.more[9] > 0.0
+            || self.more[62] + self.more[63] > 0.0
+    }
+
+    /// Whether it has clasps, which open before its boards may swing.
+    fn clasped(&self) -> bool {
+        self.more[62] > 0.5 && self.binding == CASE
     }
 
     /// Whether its blocks are drawn by the `binding` part: rounded, or cut by a thumb index.
@@ -183,6 +198,7 @@ impl Default for Design {
             binding: CASE,
             details: DETAILS,
             more: MORE,
+            clasp_open: 0.0,
         }
     }
 }
@@ -399,7 +415,7 @@ struct Slot {
     /// Whether it is drawn turned a quarter.
     turned: bool,
     /// Its mesh while at rest, built once.
-    mesh: Option<(Vec<Vertex>, [u32; 4])>,
+    mesh: Option<(Vec<Vertex>, [u32; 5])>,
     /// Whether it has pages of its own (else the placeholder art), each content page's layer in the
     /// page store (−1: blank paper until it is up), its cover art's slot and whole layer in the cover
     /// store (−1: none), and the cover's material.
@@ -539,7 +555,7 @@ impl Stage {
         if designs.is_empty() {
             designs.push(Design::default());
         }
-        let slots: Vec<Slot> = designs.into_iter().map(|d| Slot::new(Design { open: false, ..d }, params, false)).collect();
+        let slots: Vec<Slot> = designs.into_iter().map(|d| Slot::new(Design { open: false, clasp_open: 0.0, ..d }, params, false)).collect();
         // Packed by their spines' widths.
         let (mut widths, mut faces) = (Vec::new(), Vec::new());
         for s in &slots {
@@ -805,7 +821,8 @@ impl Stage {
         let book = Self::make_book(&d, page, params, self.reduced_motion);
         let slot = &mut self.slots[self.active];
         slot.book = book;
-        slot.design = design;
+        // Its clasps stay as they are.
+        slot.design = Design { clasp_open: slot.design.clasp_open, ..design };
         slot.mesh = None;
         self.fixed_dirty = true;
         self.place();
@@ -1453,7 +1470,16 @@ impl Stage {
         self.sync_selection();
         // On a shelf the boards wait for the book to come forward out of the row.
         let lead = self.row.as_ref().map_or(1.0, |r| r.lead());
-        self.book_mut().hold_open(lead < 1.0);
+        // Clasps swing open before the boards may (0.45 s), and shut after them.
+        let (clasped, book) = (self.design().clasped(), self.book());
+        let goal = if book.is_open() || book.cover_progress() > 0.0 { 1.0 } else { 0.0 };
+        let clasp = self.slots[self.active].design.clasp_open;
+        let clasping = clasped && clasp != goal;
+        if clasped {
+            let step = if self.reduced_motion { 1.0 } else { dt / 0.45 };
+            self.slots[self.active].design.clasp_open = if goal > clasp { (clasp + step).min(1.0) } else { (clasp - step).max(0.0) };
+        }
+        self.book_mut().hold_open(lead < 1.0 || (clasped && clasp < 1.0));
         // A closed book on its own turns in the hand and its boards flap; opening, it lets go. On the
         // shelf it stays in the row.
         let shelf = self.row.is_some();
@@ -1468,8 +1494,9 @@ impl Stage {
             }
             false
         };
+        // A clasped book's boards don't flap.
         let [front, back] = match &self.spin {
-            Some(h) if !shelf && !self.book().is_open() => h.flaps(),
+            Some(h) if !shelf && !self.book().is_open() && !self.design().clasped() => h.flaps(),
             _ => [0.0; 2],
         };
         // Read mode: a finger held still takes the page; the page in view pushes.
@@ -1491,7 +1518,7 @@ impl Stage {
         let leaning = self.lean != lean && self.book().cover_progress() > 0.0;
         self.place();
         self.ease_lights(dt.min(0.05));
-        moving || book_moving || leaning || self.lights_moving || self.press.is_some() || spinning || reading || !self.touches.is_empty()
+        moving || book_moving || leaning || clasping || self.lights_moving || self.press.is_some() || spinning || reading || !self.touches.is_empty()
     }
 
     /// What a host's sound follows in the book in hand, after `advance`: the fastest visible leaf's

@@ -23,7 +23,7 @@ BUDGET_pkg_webgl=${BUDGET_pkg_webgl:-800000}
 BUDGET_split_shelf=${BUDGET_split_shelf:-6000}
 BUDGET_split_spin=${BUDGET_split_spin:-3200}
 BUDGET_split_read=${BUDGET_split_read:-3500}
-BUDGET_split_binding=${BUDGET_split_binding:-21100}
+BUDGET_split_binding=${BUDGET_split_binding:-23600}
 BUDGET_chunk=${BUDGET_chunk:-1000}
 # Panic messages carry the source paths of the crates they come from: drop the machine-specific
 # prefixes, which shortens them and makes the build the same on every machine.

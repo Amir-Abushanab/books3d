@@ -1209,6 +1209,24 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
     return vec4<f32>(raw_out(col), 1.0);
 }
 
+// Metal fittings (clasps, corner pieces, bosses: `crate::hardware`, their own pass): polished metal
+// in the vertex's colour, the key, the fill and the spot as sharp highlights over a broad sheen, the
+// room mirrored as a soft gradient from the floor's dark to the ceiling's light.
+@fragment
+fn fs_metal(in: MeshOut) -> @location(0) vec4<f32> {
+    let c = srgb_to_linear(in.extra.rgb);
+    let n = normalize(in.normal);
+    let v = normalize(g.eye.xyz - in.world);
+    let r = reflect(-v, n);
+    let room = mix(vec3<f32>(0.05), vec3<f32>(0.75), smoothstep(-0.6, 0.9, r.y));
+    var col = c * (0.25 * g.ambient.rgb + room);
+    let lights = array<Light, 3>(Light(g.key_dir.xyz, g.key_color.rgb * shadow_pcf(shadow_coord(in.world, n), g.shadow.z, 5, ign(in.clip.xy))), paper_sun(), shadowed_spot(in.world, n, in.clip.xy));
+    for (var i = 0; i < 3; i++) {
+        col += blinn_phong(n, v, lights[i], c * 0.3, c, 70.0, 2.4, 0.0) + blinn_phong(n, v, lights[i], vec3<f32>(0.0), c, 12.0, 0.8, 0.0);
+    }
+    return vec4<f32>(raw_out(col), 1.0);
+}
+
 // The wall behind: transparent except where the book's shadow falls on it.
 struct WallOut {
     @builtin(position) clip: vec4<f32>,

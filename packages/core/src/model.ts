@@ -239,6 +239,12 @@ export interface Design {
   thumbIndex: boolean | readonly string[];
   /** Each thumb-index section's first page, counted as `page` is (the leaves on the left when it is open there), in the labels' order; missing ones spread evenly. */
   thumbPages: readonly number[];
+  /** Clasps over the fore-edge: 0 (the default), 1 or 2 metal straps hinged on the back board and hooked over a catch on the front, which swing back off before the boards open, and shut after them. A hardcover's. */
+  clasps: number;
+  /** Bosses: metal corner pieces at each board's four corners and a domed boss in its middle. */
+  bosses: boolean;
+  /** The clasps' and bosses' metal (a CSS colour): brass by default. */
+  metal: string;
   /** The fore-edge corners: `"square"` (the default) or `"round"`, the leaves', the blocks' and the boards' (as a board book's always are). */
   corners: "square" | "round";
   /** A zine: a stapled booklet of at most 32 leaves with paper covers, every leaf live, stiffer paper that bends half as far; tapping a cover closes it. The same as `binding: "zine"`. */
@@ -321,6 +327,9 @@ export const DEFAULT_DESIGN: Design = {
   showThrough: 0,
   thumbIndex: false,
   thumbPages: [],
+  clasps: 0,
+  bosses: false,
+  metal: "#b88a45",
   zine: false,
   thickness: 3.374,
   dark: false,
@@ -373,6 +382,8 @@ export const isZine = (d: Partial<Design>): boolean => d.zine === true || d.bind
 /** Where the more details the `binding` part draws end in `designArray`'s layout (then the show-through), and where a thumb index's tab count is. */
 const BINDING_END = 42;
 const THUMBS_AT = 43;
+/** Where the clasps' count and the bosses are. */
+const METAL_AT = 96;
 
 /** A thumb index's labels with `thumbIndex: true`: the alphabet grouped as a dictionary's. */
 export const THUMB_LETTERS: readonly string[] = ["A", "B", "C", "D", "E", "F", "G", "H", "IJ", "K", "L", "M", "N", "O", "PQ", "R", "S", "T", "UV", "WXYZ"];
@@ -395,7 +406,8 @@ export function designFlag(designs: Float32Array, offset: number, flag: "open" |
       [1, 3, 4, 5, 6, 7].includes(designs[offset + 24] ?? 0) ||
       (designs[offset + 29] ?? 0) + (designs[offset + 30] ?? 0) + (designs[offset + 32] ?? 0) + (designs[offset + 33] ?? 0) > 0 ||
       designs.subarray(offset + 34, offset + BINDING_END).some((x) => x > 0) ||
-      (designs[offset + THUMBS_AT] ?? 0) > 0
+      (designs[offset + THUMBS_AT] ?? 0) > 0 ||
+      (designs[offset + METAL_AT] ?? 0) + (designs[offset + METAL_AT + 1] ?? 0) > 0
     );
   return (designs[offset + (flag === "open" ? 19 : 20)] ?? 0) > 0.5;
 }
@@ -448,5 +460,9 @@ export function designArray(d: Partial<Design>, rtl = false): Float32Array {
       const p = full.thumbPages[j];
       return j < thumbs.length && p != null && Number.isFinite(p) ? Math.max(0, Math.round(p)) + 1 : 0;
     }),
+    // Metal fittings: clasps, bosses, the metal's colour.
+    Math.min(2, Math.max(0, Math.round(full.clasps || 0))),
+    full.bosses ? 1 : 0,
+    packed(full.metal) + 1,
   ]);
 }

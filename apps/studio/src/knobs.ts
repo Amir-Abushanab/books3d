@@ -306,6 +306,10 @@ export const DESIGN: { [K in keyof Design]?: string } = {
   yapp: "Limp covers' leather overhanging the block and folded round its fore-edge, head and foot, as on a pocket Bible; the folds relax as it opens.",
   thumbIndex:
     "A dictionary's thumb index: half-moon notches stepped down the fore-edge, A to Z, each cut through the leaves before its letter, so its floor is that letter's first page with its tab. Pages show the notches of the letters after theirs.",
+  clasps:
+    "Metal clasps over the fore-edge (none, one or two), hinged on the back board: opening, they swing back off the front before the boards move, and shut after them.",
+  bosses: "Metal corner pieces at each board's corners and a domed boss in its middle, as on a medieval binding.",
+  metal: "The clasps' and bosses' metal: brass by default.",
   corners: "Square, or round: the leaves', the block's and the boards' fore-edge corners rounded, as a board book's are.",
   thickness: "How thick the block of pages is. The spine widens and the cover is drawn again to fit (3.37 is a usual novel).",
   dark: "The lights only: warmer and dimmer, with a spotlight casting shadows. Book colours stay as they are.",

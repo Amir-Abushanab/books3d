@@ -274,9 +274,9 @@ pub(crate) fn boards(book: &Book, round: f32, slabs: bool, out: &mut Vec<Vertex>
     }
 }
 
-/// A book's whole mesh: the blocks' page faces, a turning chunk's, edges, then boards; returns how
-/// many of each.
-pub(crate) fn book_mesh(book: &Book, design: &crate::Design, layer: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> [u32; 4] {
+/// A book's whole mesh: the blocks' page faces, a turning chunk's, edges, then boards, then metal
+/// fittings; returns how many of each.
+pub(crate) fn book_mesh(book: &Book, design: &crate::Design, layer: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> [u32; 5] {
     let start = out.len();
     // Rounded blocks and boards (a board book's, or any book's with rounded corners) come from the
     // `binding` part.
@@ -293,13 +293,18 @@ pub(crate) fn book_mesh(book: &Book, design: &crate::Design, layer: &dyn Fn(f32)
         extras(book, design, out);
     }
     let boards = (out.len() - start) as u32 - faces - edges;
-    [faces - chunk, chunk, edges, boards]
+    // Its metal fittings, for the metal pass.
+    if let Some(metal) = crate::parts::metal() {
+        metal(book, design, out);
+    }
+    let metal = (out.len() - start) as u32 - faces - edges - boards;
+    [faces - chunk, chunk, edges, boards, metal]
 }
 
 /// Appends a book's mesh to a frame's buffer as book `index` (each vertex names its book in a0.w as
 /// kind + 8 × book), and its draws; `[finished, cut]`: its page edges are finished, its page faces cut
 /// by a thumb index.
-pub(crate) fn append(out: &mut Vec<Vertex>, mesh: &[Vertex], counts: [u32; 4], index: usize, fixed: bool, [finished, cut]: [bool; 2], draws: &mut Vec<Draw>) {
+pub(crate) fn append(out: &mut Vec<Vertex>, mesh: &[Vertex], counts: [u32; 5], index: usize, fixed: bool, [finished, cut]: [bool; 2], draws: &mut Vec<Draw>) {
     let base = out.len() as u32;
     let tag = 8.0 * index as f32;
     out.extend(mesh.iter().map(|v| {
@@ -311,7 +316,7 @@ pub(crate) fn append(out: &mut Vec<Vertex>, mesh: &[Vertex], counts: [u32; 4], i
     // Finished page edges (gilt, sprayed, deckled) draw with their own pipeline.
     let edge = if finished { Pipe::Finished } else { Pipe::Edge };
     let faces = if cut { [Pipe::FaceCut, Pipe::ChunkFaceCut] } else { [Pipe::Face, Pipe::ChunkFace] };
-    for (count, pipe) in counts.into_iter().zip([faces[0], faces[1], edge, Pipe::Board]) {
+    for (count, pipe) in counts.into_iter().zip([faces[0], faces[1], edge, Pipe::Board, Pipe::Metal]) {
         draws.push(Draw { fixed, pipe, start, end: start + count });
         start += count;
     }

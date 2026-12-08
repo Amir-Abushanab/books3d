@@ -1161,6 +1161,22 @@ if (!asShelf) {
     thumbUi.thumbs = design.thumbIndex !== false && (design.thumbIndex === true || design.thumbIndex.length > 0);
     thumbBlade.refresh();
   });
+  const claspsBlade = details.addBinding(design, "clasps", { min: 0, max: 2, step: 1 });
+  explain(claspsBlade, "clasps", DESIGN.clasps ?? "", "clasps");
+  const bossesBlade = details.addBinding(design, "bosses");
+  explain(bossesBlade, "bosses", DESIGN.bosses ?? "", "bosses");
+  const metalBlade = details.addBinding(design, "metal");
+  explain(metalBlade, "metal", DESIGN.metal ?? "", "metal");
+  for (const b of [claspsBlade, bossesBlade, metalBlade])
+    onChange(b, () => {
+      redesign();
+      edited();
+    });
+  refreshers.push(() => {
+    claspsBlade.hidden = design.binding !== "case";
+    bossesBlade.hidden = design.binding !== "case";
+    metalBlade.hidden = design.binding !== "case" || (design.clasps === 0 && !design.bosses);
+  });
   const cornersBlade = details.addBinding(design, "corners", { options: { square: "square", round: "round" } });
   explain(cornersBlade, "corners", DESIGN.corners ?? "", "corners");
   for (const b of [yappBlade, cornersBlade])
@@ -1309,6 +1325,9 @@ const code = (): string => {
     "corners",
     "thumbIndex",
     "thumbPages",
+    "clasps",
+    "bosses",
+    "metal",
     "aspect",
     "edges",
     "edgeColor",

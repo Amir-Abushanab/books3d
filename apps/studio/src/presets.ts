@@ -188,6 +188,14 @@ export const PRESETS: Preset[] = [
     bookOnly: true,
   },
   {
+    id: "book-clasped",
+    group: "book",
+    name: "Clasped tome",
+    description: "A heavy leather book with brass corners, bosses and two clasps that open before it does, on yellowed pages.",
+    parts: ["tome", "leather", "aged", "shape-octavo", "details-brass"],
+    bookOnly: true,
+  },
+  {
     id: "book-jacketed",
     group: "book",
     name: "Jacketed hardcover",
@@ -236,6 +244,8 @@ export const PRESETS: Preset[] = [
       yapp: false,
       corners: "square",
       thumbIndex: false,
+      clasps: 0,
+      bosses: false,
     },
   },
   {
@@ -254,6 +264,8 @@ export const PRESETS: Preset[] = [
       yapp: false,
       corners: "square",
       thumbIndex: false,
+      clasps: 0,
+      bosses: false,
     },
   },
   {
@@ -271,6 +283,8 @@ export const PRESETS: Preset[] = [
       yapp: false,
       corners: "square",
       thumbIndex: false,
+      clasps: 0,
+      bosses: false,
     },
   },
   {
@@ -289,6 +303,8 @@ export const PRESETS: Preset[] = [
       yapp: false,
       corners: "square",
       thumbIndex: false,
+      clasps: 0,
+      bosses: false,
     },
   },
   {
@@ -306,6 +322,8 @@ export const PRESETS: Preset[] = [
       yapp: false,
       corners: "square",
       thumbIndex: false,
+      clasps: 0,
+      bosses: false,
     },
   },
 
@@ -325,6 +343,8 @@ export const PRESETS: Preset[] = [
       yapp: false,
       corners: "square",
       thumbIndex: false,
+      clasps: 0,
+      bosses: false,
     },
   },
 
@@ -344,6 +364,8 @@ export const PRESETS: Preset[] = [
       yapp: true,
       corners: "round",
       thumbIndex: false,
+      clasps: 0,
+      bosses: false,
     },
   },
 
@@ -363,6 +385,31 @@ export const PRESETS: Preset[] = [
       yapp: false,
       corners: "square",
       thumbIndex: true,
+      clasps: 0,
+      bosses: false,
+    },
+  },
+
+  {
+    id: "details-brass",
+    group: "details",
+    name: "Brass fittings",
+    description:
+      "Two brass clasps over the fore-edge, which swing back before the boards open, brass corners and bosses on both boards, gilt edges and headbands.",
+    design: {
+      edges: "gilt",
+      edgeColor: "#c9a24a",
+      ribbon: "#6b1f24",
+      ribbonPages: [],
+      headbands: "#6b1f24",
+      spine: "round",
+      jacket: false,
+      yapp: false,
+      corners: "square",
+      thumbIndex: false,
+      clasps: 2,
+      bosses: true,
+      metal: "#b88a45",
     },
   },
 
@@ -381,6 +428,8 @@ export const PRESETS: Preset[] = [
       yapp: false,
       corners: "square",
       thumbIndex: false,
+      clasps: 0,
+      bosses: false,
     },
   },
 

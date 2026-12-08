@@ -89,6 +89,8 @@ pub(crate) enum Pipe {
     /// Page faces cut by a thumb index's notches.
     FaceCut,
     ChunkFaceCut,
+    /// Metal fittings.
+    Metal,
 }
 
 /// A run of mesh vertices: in the static buffer or this frame's, drawn with `pipe`.
@@ -159,6 +161,7 @@ struct Pipelines {
     through: [wgpu::RenderPipeline; 3],
     /// The leaves, block faces and a chunk's faces of a book with a thumb index, its notches left out.
     cut: [wgpu::RenderPipeline; 3],
+    metal: wgpu::RenderPipeline,
 }
 
 pub struct Renderer {
@@ -473,6 +476,7 @@ impl Renderer {
                 main("gold", "vs_page_face", "fs_gold", MESH_LAYOUT, None, false, mesh::BLOCK_SLOPE, &blended),
                 main("gold", "vs_page_face", "fs_gold", MESH_LAYOUT, None, false, mesh::CHUNK_SLOPE, &blended),
             ],
+            metal: main("metal", "vs_mesh", "fs_metal", MESH_LAYOUT, None, true, 0.0, &opaque),
             cut: [
                 main("cut leaves", "vs_leaf", "fs_page_cut", GRID_LAYOUT, Some(wgpu::Face::Back), true, LEAF_SLOPE, &opaque),
                 main("cut faces", "vs_page_face", "fs_page_cut", MESH_LAYOUT, None, true, mesh::BLOCK_SLOPE, &opaque),
@@ -851,6 +855,7 @@ impl Renderer {
                     Pipe::Finished => &p.finished,
                     Pipe::FaceCut => &p.cut[1],
                     Pipe::ChunkFaceCut => &p.cut[2],
+                    Pipe::Metal => &p.metal,
                 });
                 pass.draw(d.start..d.end, 0..1);
             }
