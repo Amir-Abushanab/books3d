@@ -1,6 +1,6 @@
 {
   "name": "book-studio",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "description": "Tune a 3D book's paper and turn its pages",
   "license": "MIT",
