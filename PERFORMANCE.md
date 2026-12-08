@@ -283,6 +283,16 @@ just above it:
 | | `thumbs` | 5,163 / 5,158 | 6,467 / 6,467 |
 | | `scroll` | 2,064 / 2,067 | 2,150 / 2,150 |
 | | `read` | 2,881 / 2,884 | 3,224 / 3,228 |
+| An accordion's strip pulled out flat | main module | 117,700 / 756,736 | 119,706 / 757,779 |
+| | `binding` | 9,327 / 9,333 | 10,620 / 10,631 |
+
+The main module's share of the strip (its state, the press that turns it over, the drag that pulls it
+out, the key that does, its pages for the store, read mode's zoom eased out) is some 1.2 KB gzipped
+in the WebGPU build, but gzip makes that number noisy here: the same code laid out by wasm-opt in
+another order measured 118,901 (with 155 more raw bytes), so the budget allows for the larger.
+The store made for a strip pulled out holds a layer for every panel of both faces at 192 pixels
+across: for the Dresden Codex's 80 panels, 192 × 427 with its mips, about 35 MB while it is out (the
+reading store's 12 layers at up to 1024 across are freed meanwhile).
 
 ## Very large books
 

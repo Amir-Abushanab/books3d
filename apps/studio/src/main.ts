@@ -452,6 +452,28 @@ function showOpen(o: boolean) {
 let retakeShut: (() => void) | undefined;
 showOpen(target.isOpen);
 toggle.addEventListener("click", () => (target.isOpen ? target.close() : target.open()));
+// An accordion's strip: pulled out flat as a frieze and folded back, and turned over once it is out.
+const unfold = $<HTMLButtonElement>("unfold");
+const turnover = $<HTMLButtonElement>("turnover");
+let stripWatch: ReturnType<typeof setTimeout> | undefined;
+const showStrip = () => {
+  const b = asShelf ? null : (target as Book);
+  const out = !!b?.unfolded;
+  unfold.hidden = !b || design.binding !== "accordion";
+  unfold.textContent = out ? "Fold up" : "Pull out";
+  turnover.hidden = unfold.hidden || !out;
+  // Out (or on its way back), it is watched until it is folded in again.
+  clearTimeout(stripWatch);
+  if (out) stripWatch = setTimeout(showStrip, 300);
+};
+unfold.addEventListener("click", () => {
+  const b = target as Book;
+  b.unfold(!b.unfolded);
+  showStrip();
+});
+turnover.addEventListener("click", () => (target as Book).turnOver());
+for (const e of ["pointerup", "keyup"]) $<HTMLCanvasElement>("book").addEventListener(e, () => requestAnimationFrame(showStrip));
+showStrip();
 const view = $<HTMLAnchorElement>("view");
 view.textContent = asShelf ? "Book" : "Shelf";
 view.href = (() => {
@@ -478,6 +500,7 @@ const redesign = () => {
       b.setContent(shown());
     }
     showPage();
+    showStrip();
   } else void rebuildShelf();
   save();
 };
@@ -737,6 +760,7 @@ const applyFamous = async (b: FamousBook, tile: HTMLElement) => {
     book.setContent(shown());
     pagedFor = design.aspect;
   }
+  showStrip();
   refresh();
   showFeel();
   showPicture();

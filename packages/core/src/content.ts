@@ -35,6 +35,12 @@ export interface BookContent {
    * art. `paginate()` splits a long text into pages.
    */
   pages?: PageContent[];
+  /**
+   * An accordion's other face (`binding: "accordion"`): the strip's reverse, panel by panel, `reverse[i]`
+   * the back of page `i + 1` (blank where it is missing). Turning reads `pages`; these show when the
+   * strip is pulled out flat (`Book.unfold()`) and turned over (`Book.turnOver()`).
+   */
+  reverse?: PageContent[];
   /** CSS added to every page's stylesheet (`.b3-page`, `.b3-body`, `.b3-head`, `.b3-folio`, and your content). */
   pageStyle?: string;
   /** The width pages are laid out at, in CSS pixels (default 528); the height follows the page's proportions. Pass the same to `paginate()`. */
@@ -58,6 +64,8 @@ export interface Content {
   cover: Cover | null;
   /** The pages' HTML ("" for blank), or null for the placeholder art. */
   pages: string[] | null;
+  /** An accordion's reverse, panel by panel ("" for blank), or null. */
+  reverse: string[] | null;
   pageStyle: string;
   pageSize: number;
   fonts: PageFont[];
@@ -90,6 +98,7 @@ export function resolveContent(c: BookContent, aspect = DEFAULT_ASPECT, top = fa
     author: c.author?.trim() ?? "",
     cover: c.coverArt ?? null,
     pages: c.pages ? c.pages.map(pageHtml) : null,
+    reverse: c.reverse ? c.reverse.map(pageHtml) : null,
     pageStyle: c.pageStyle ?? "",
     pageSize: c.pageSize ?? DEFAULT_PAGE_WIDTH,
     fonts: c.fonts ?? [],
@@ -103,6 +112,16 @@ export function resolveContent(c: BookContent, aspect = DEFAULT_ASPECT, top = fa
 /** Leaves that hold `pages` pages, with an endpaper either side (at least 4). */
 export function leavesFor(pages: number): number {
   return Math.max(4, Math.ceil(pages / 2) + 2);
+}
+
+/**
+ * The pages the engine draws, by number from 1: the pages, then (an accordion's) its reverse after
+ * every page its leaves hold, panel `k`'s back as page `pageCount(leaves) + k + 1`.
+ */
+export function drawnPages(c: Content): string[] | null {
+  if (!c.pages || !c.reverse) return c.pages;
+  const slots = pageCount(leavesFor(c.pages.length));
+  return [...c.pages, ...Array.from({ length: slots - c.pages.length }, () => ""), ...c.reverse.slice(0, slots)];
 }
 
 /** Pages a book of `leaves` leaves holds between its endpapers. */

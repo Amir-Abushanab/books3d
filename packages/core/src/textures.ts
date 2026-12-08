@@ -18,12 +18,19 @@
  */
 
 import type { BookView } from "../wasm/pkg/books3d_web.js";
-import type { Content } from "./content.ts";
+import { drawnPages, type Content } from "./content.ts";
 import { pageHeight } from "./page.ts";
 import { drawLevels, giltLevels, levelCanvases, PageRaster, type Pixels } from "./raster.ts";
 
 /** Layers in the page store: the spread and its show-through, a turn either way, and the rest of what the engine draws. */
 const LAYERS = 12;
+/**
+ * An accordion's strip pulled out flat shows every panel of a face at once, each small (the frieze is
+ * zoomed out to the view's width): the store is made again for it, with a layer for every panel of
+ * both faces (at most this many) at this width, and made again as usual when it folds back.
+ */
+const FRIEZE_LAYERS = 128;
+const FRIEZE_WIDTH = 192;
 /**
  * A page image's width bounds (pixels): WebGL 2 allows 2048, and 1024 already holds a little more
  * than a page's width on a 2× screen 800 CSS pixels high.
@@ -89,6 +96,9 @@ export class PageTextures {
   /** The page each layer holds (0: none), when each was last wanted, and which page is in which layer. */
   private holds: number[] = Array.from({ length: LAYERS }, () => 0);
   private stamps: number[] = Array.from({ length: LAYERS }, () => 0);
+  /** The pages the engine draws (with an accordion's reverse after them), and whether the store is a frieze's. */
+  private pages: string[] | null = null;
+  private frieze = false;
   private stamp = 0;
   private placed = new Map<number, number>();
   /** Pages with nothing to draw. */
@@ -113,7 +123,8 @@ export class PageTextures {
     this.book = book;
     this.content = content;
     this.ink = ink;
-    this.raster = content.pages ? new PageRaster(content, ink) : null;
+    this.pages = drawnPages(content);
+    this.raster = this.pages ? new PageRaster({ ...content, pages: this.pages }, ink) : null;
     this.update();
   }
 
@@ -132,6 +143,7 @@ export class PageTextures {
   /** Frees the store and its level canvases (the engine unmaps every page). */
   private release(): void {
     if (!this.size.width) return;
+    this.forget();
     this.host.view.make_store(false, 1, 1, 2, 1);
     this.size = { width: 0, height: 0 };
     this.levels = [];
@@ -147,15 +159,18 @@ export class PageTextures {
 
   /** Makes the store the first time pages are wanted (the book opens), and again, larger, when the canvas has grown a lot. */
   private ensureStore(): void {
-    const width = this.wantedWidth();
-    if (this.size.width && width <= this.size.width * 1.3) return;
+    const width = this.frieze ? FRIEZE_WIDTH : this.wantedWidth();
+    if (this.size.width && (this.frieze || width <= this.size.width * 1.3)) return;
+    const layers = this.frieze ? Math.min(FRIEZE_LAYERS, this.pages?.length ?? LAYERS) : LAYERS;
+    this.holds = Array.from({ length: layers }, () => 0);
+    this.stamps = Array.from({ length: layers }, () => 0);
     // A top-bound book's page goes in turned a quarter round: the store's page is the reader's turned.
     const aspect = this.content?.aspect;
     this.size = { width, height: pageHeight(width, this.content?.top && aspect ? 1 / aspect : aspect) };
     this.levels = levelCanvases(this.size.width, this.size.height, this.pixels);
     this.gilt = [];
     // The engine unmaps everything when it makes a new store.
-    this.host.view.make_store(false, this.size.width, this.size.height, LAYERS, this.levels.length);
+    this.host.view.make_store(false, this.size.width, this.size.height, this.holds.length, this.levels.length);
     this.placed.clear();
     this.holds.fill(0);
     this.gen++;
@@ -163,8 +178,14 @@ export class PageTextures {
 
   /** Works out which pages are wanted now (after the engine has moved) and starts drawing those missing. */
   update(): void {
-    const pages = this.content?.pages;
+    const pages = this.pages;
     if (this.destroyed || !pages || this.book < 0) return;
+    // An accordion's strip pulled out, or folded back: a store for what it shows.
+    const frieze = this.host.view.strip()[0] > 0;
+    if (frieze !== this.frieze) {
+      this.frieze = frieze;
+      this.release();
+    }
     // A shut book shows none of its pages (the endpapers are drawn without them): nothing is drawn,
     // nor the store made, until it opens.
     if (!this.size.width && !this.host.view.is_open()) return;
@@ -175,12 +196,12 @@ export class PageTextures {
     const near = around(heading);
     const here = around(split);
     const drawn = [...view.pages_drawn()].map((p) => p + 1);
-    const order = [...near.slice(0, 4), ...here.slice(0, 4), ...drawn, ...near.slice(4), ...here.slice(4)];
+    const order = frieze ? drawn : [...near.slice(0, 4), ...here.slice(0, 4), ...drawn, ...near.slice(4), ...here.slice(4)];
     const wanted: number[] = [];
     for (const n of order) {
       if (n < 1 || n > pages.length || wanted.includes(n) || this.blank.has(n) || !pages[n - 1]?.trim()) continue;
       wanted.push(n);
-      if (wanted.length === LAYERS) break;
+      if (wanted.length === this.holds.length) break;
     }
     this.wanted = wanted;
     this.stamp++;

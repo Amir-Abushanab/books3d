@@ -76,6 +76,17 @@ export interface Book {
   goTo(page: number): boolean;
   /** A spiral book's left-hand side folded all the way round behind it (`true`, the default), or back. Returns whether it moves. */
   fold(folded?: boolean): boolean;
+  /**
+   * An accordion's strip pulled out of its boards and laid flat (`true`, the default; a shut book
+   * opens first), shown whole as a frieze, or folded back in (`false`). Dragging the board past its
+   * last panel on to the left, or turning on past the last page, pulls it out too. Returns whether
+   * that changes anything.
+   */
+  unfold(out?: boolean): boolean;
+  /** Turns an accordion's strip, pulled out, over to its other face (`BookContent.reverse`), or back. Returns whether it turns. */
+  turnOver(): boolean;
+  /** Whether an accordion's strip is pulled out (or on its way). */
+  readonly unfolded: boolean;
   setParams(p: Partial<Params>): void;
   /** Read mode on or off. */
   setReadMode(on: boolean): void;
@@ -145,6 +156,12 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     prev: () => book.flip(-1),
     goTo: (p) => act(() => m.view.go_to(Math.max(0, Math.round(p)))),
     fold: (folded = true) => act(() => m.view.fold(folded)),
+    unfold: (out = true) => act(() => m.view.unfold(out)),
+    turnOver: () => act(() => m.view.turn_over()),
+    get unfolded() {
+      const s = m.view.strip();
+      return s[0] > 0 || s[2] > 0.5;
+    },
     setParams(p) {
       params = { ...params, ...p };
       act(() => m.view.set_params(paramsArray(params)));

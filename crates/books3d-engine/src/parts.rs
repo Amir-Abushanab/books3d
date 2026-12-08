@@ -237,6 +237,8 @@ pub(crate) struct BindingKit {
     pub(crate) sewing: Extras,
     rounded: (Faces, Edges),
     grid: Grid,
+    /// An accordion's strip pulled out (`extras::frieze`): its page faces, all it draws then.
+    pub(crate) frieze: Faces,
 }
 
 #[wasm_split_helpers::wasm_split(binding, fallible)]
@@ -251,6 +253,7 @@ fn binding_part() -> Result<BindingKit, ChunkUnavailable> {
         sewing: crate::extras::sewing,
         rounded: (crate::extras::rounded_faces, crate::extras::rounded_edges),
         grid: crate::extras::grid,
+        frieze: crate::extras::frieze,
     })
 }
 

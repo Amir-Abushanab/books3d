@@ -425,6 +425,11 @@ export type DrawnPart = "binding" | "details" | "thumbs" | "metal" | "scroll";
  * scroll), limp covers or rounded corners; `details` for a paperback's spine, ribbons, headbands, a
  * jacket or a top binding; `thumbs` for a thumb index; `metal` for clasps or bosses; `scroll` for a scroll.
  */
+/** Whether the design at `offset` is an accordion, whose strip pulls out flat. */
+export function designStrip(designs: Float32Array, offset: number): boolean {
+  return designs[offset + 24] === BINDINGS.accordion;
+}
+
 export function designParts(designs: Float32Array, offset: number): DrawnPart[] {
   const at = (i: number) => designs[offset + i] ?? 0;
   const any = (from: number, to: number) => designs.subarray(offset + from, offset + to).some((x) => x > 0);

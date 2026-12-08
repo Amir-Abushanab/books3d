@@ -1224,8 +1224,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 Book Studio shows the Dresden Codex (SLUB Dresden, Mscr.Dresd.R.310), the Maya screenfold of about
 1200–1250, as one of its famous books, bound as an accordion. Its boards are drawn by Book Studio, its
 own work under its licence. Its pages are photographs of the codex's leaves in
-`apps/studio/public/dresden/` (`p01.webp` … `p24.webp`, `p46.webp` … `p60.webp`, named by
-Förstemann's page numbers), fetched only when that book is picked and part of no `@books3d/*`
+`apps/studio/public/dresden/` (`p01.webp` … `p74.webp`, named by Förstemann's page numbers, and
+`p18b.webp`, `p19b.webp`, `p20b.webp` and `p60b.webp`, the unpainted backs of those pages), fetched
+only when that book is picked and part of no `@books3d/*`
 package: SLUB Dresden's own photographs, which it publishes under the Public Domain Mark 1.0
 (its record: https://sachsen.digital/oai?verb=GetRecord&metadataPrefix=mets&identifier=oai:de:slub-dresden:db:id-280742827), taken from the copy on Wikimedia Commons
 that it marks public domain, `{{PD-Art|PD-old-100-expired}}`

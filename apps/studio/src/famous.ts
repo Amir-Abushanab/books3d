@@ -190,7 +190,7 @@ export const FAMOUS: FamousBook[] = [
     id: "dresden",
     name: "Dresden Codex",
     description:
-      "The Dresden Codex, a Maya book of about 1200–1250: a strip of bark paper coated in lime plaster, painted on both sides with almanacs, tables of Venus and eclipses, and gods, folded into 39 leaves. Bound as an accordion between wooden boards, it reads its obverse by turning, pages 1–24 then 46–60 as the strip runs, each page the leaf as SLUB Dresden photographed it.",
+      "The Dresden Codex, a Maya book of about 1200–1250: a strip of bark paper coated in lime plaster, painted on both sides with almanacs, tables of Venus and eclipses, and gods, folded into 39 leaves. Bound as an accordion between wooden boards, it reads its obverse by turning, pages 1–24 then 46–60 as the strip runs; Pull out lays the whole strip out flat and Turn over shows its reverse, 61–74 then 25–45. Each page is the leaf as SLUB Dresden photographed it.",
     swatch:
       "linear-gradient(#b8442e, #b8442e) 4px 3px / 8px 3px no-repeat, linear-gradient(#5d9a96, #5d9a96) 4px 8px / 4px 4px no-repeat, linear-gradient(90deg, #e9e1cf 0 5px, #d9cfb8 5px 6px, #e9e1cf 6px 11px, #d9cfb8 11px 12px, #e9e1cf 12px) 2px 2px / 12px 14px no-repeat, #6b4a2c",
     design: {

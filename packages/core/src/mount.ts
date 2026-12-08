@@ -1,7 +1,7 @@
 import type { BookView } from "../wasm/pkg/books3d_web.js";
 import { Announcer, focusRing, label, Mirror, type Books, type ReadState } from "./a11y.ts";
 import type { Content } from "./content.ts";
-import { designOpen, designParts, type DrawnPart } from "./model.ts";
+import { designOpen, designParts, designStrip, type DrawnPart } from "./model.ts";
 import type { Sound } from "./sound.ts";
 import type { TextLayer } from "./text-layer.ts";
 import { CoverStore, type CoverLook } from "./covers.ts";
@@ -340,7 +340,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     leaves: (i) => (i === selected ? view.leaves() : Math.round(o.designs[i * fields] ?? 0)),
   };
   const state = (): ReadState => ({ selected, open: isOpen, split: page });
-  const mirror = new Mirror(canvas, o.shelf, openable, designParts(o.designs, selected * fields).includes("thumbs"));
+  const mirror = new Mirror(canvas, o.shelf, openable, designParts(o.designs, selected * fields).includes("thumbs"), designStrip(o.designs, selected * fields));
   const announcer = new Announcer(state());
   let speaker: ReturnType<typeof setTimeout> | undefined;
   // The label and the page text follow the book once it settles, with the announcement, so a chunk
@@ -500,9 +500,17 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       wake();
     }
   };
+  // At the end of an accordion's pages: turning on past them pulls its strip out.
+  const pullable = (forward: boolean) => forward && view.opened() >= view.leaves() - 1;
   const onKey = (e: KeyboardEvent) => {
     let used = true;
-    if (!isOpen && (e.key === "Enter" || e.key === " ")) {
+    // An accordion's strip pulled out: Enter or Space turns it over, Escape folds it back in.
+    const strip = view.strip();
+    if (strip[0] > 0 || strip[2] > 0.5) {
+      if (e.key === "Escape") view.unfold(false);
+      else if (e.key === "Enter" || e.key === " ") view.turn_over();
+      else used = false;
+    } else if (!isOpen && (e.key === "Enter" || e.key === " ")) {
       o.onClick?.();
       view.set_open(true);
     } else if (isOpen && e.key === "Escape") view.set_open(false);
@@ -512,8 +520,10 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
       // A right-to-left book turns forward to the left (one bound at the top flips upward, not mirrored).
       const forward = (e.key === "ArrowLeft") === (contents[selected]?.dir === "rtl" && !contents[selected]?.top);
-      used = view.flip(forward ? 1 : -1);
-    } else if (e.key === "PageDown" || e.key === "PageUp") used = view.flip(e.key === "PageDown" ? 1 : -1);
+      // On past an accordion's last page (or back before its first), the strip pulls out flat.
+      used = view.flip(forward ? 1 : -1) || (isOpen && !e.repeat && pullable(forward) && view.unfold(true));
+    } else if (e.key === "PageDown" || e.key === "PageUp")
+      used = view.flip(e.key === "PageDown" ? 1 : -1) || (isOpen && !e.repeat && pullable(e.key === "PageDown") && view.unfold(true));
     // A letter or digit: the thumb index's section whose tab carries it (as labels pack them).
     else if ((isOpen || !o.shelf) && openable && !e.altKey && !e.ctrlKey && !e.metaKey && /^[a-z0-9]$/i.test(e.key)) {
       const c = e.key.toUpperCase().charCodeAt(0);

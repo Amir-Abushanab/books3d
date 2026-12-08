@@ -165,6 +165,23 @@ impl BookView {
         self.stage.go_to_tab(ch.min(63) as u8)
     }
 
+    /// Pulls an accordion's strip out flat (`true`, opening the book first if it is shut) or folds it
+    /// back in. Returns whether that changes anything.
+    pub fn unfold(&mut self, out: bool) -> bool {
+        self.stage.unfold(out)
+    }
+
+    /// Turns an accordion's strip, pulled out, over (or back). Returns whether it turns.
+    pub fn turn_over(&mut self) -> bool {
+        self.stage.turn_over()
+    }
+
+    /// An accordion's strip: how far it is pulled out and how far turned over (0 … 1 each), and
+    /// whether each is on its way out (1) or back (0).
+    pub fn strip(&self) -> Vec<f32> {
+        self.stage.strip().to_vec()
+    }
+
     /// The shelf's book in hand, and how many it holds.
     pub fn selected(&self) -> u32 {
         self.stage.selected() as u32

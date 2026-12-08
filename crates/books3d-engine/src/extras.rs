@@ -66,6 +66,81 @@ pub(crate) fn bindings(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
     }
 }
 
+/// An accordion's strip pulled out of its boards (`Design::strip`), in the `binding` part: every
+/// panel of the strip (two to a leaf: content page `k` is panel `k`), its obverse the pages that
+/// turning reads and its reverse the content pages after them (panel `k`'s back is content page
+/// `2 × (leaves − 2) + k`), page faces for the page shader. It unfolds from the open spread: the fold
+/// between the spread's two pages is open from the start, and the folds either side open after it,
+/// nearer ones first, the folded panels lying stacked below, a leaf apart, until the strip lies flat,
+/// a frieze zoomed out to the view's width and centred; then it turns over about its middle to show
+/// its other face. Returns 0 (no turning chunk's faces among them).
+pub(crate) fn frieze(book: &Book, design: &Design, layer_of: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> u32 {
+    let m = 2 * book.leaf_count().saturating_sub(2);
+    if m == 0 {
+        return 0;
+    }
+    let u = books3d_sim::smoothstep01(design.strip[0]);
+    let w = PAGE_WIDTH;
+    let thick = book.leaf_step().max(0.004);
+    // The fold between the spread's pages (between panels `jc` and `jc + 1`; −1 before the first).
+    let jc = (2 * book.split() as i32 - 3).clamp(-1, m as i32 - 1);
+    let reach = (jc + 1).max(m as i32 - 1 - jc).max(1) as f32;
+    let open = |j: i32| {
+        if j == jc {
+            return 1.0;
+        }
+        let d = (j - jc).abs() as f32 / reach;
+        books3d_sim::smoothstep(0.5 * d, 0.5 * d + 0.5, u)
+    };
+    // Each panel's ends in the strip's frame (x along it, z up), its strip order's start first: walked
+    // out from the middle fold to the right and (mirrored) to the left, each fold turning the strip
+    // back under itself by as much as it is still closed, alternately one way and the other.
+    let mut ends = vec![(Vec2::ZERO, Vec2::ZERO); m];
+    for side in [1.0f32, -1.0] {
+        let (mut p, mut a) = (Vec2::ZERO, 0.0f32);
+        let panels: Vec<i32> = if side > 0.0 { (jc + 1..m as i32).collect() } else { (0..=jc).rev().collect() };
+        for (i, k) in panels.into_iter().enumerate() {
+            let q = p + w * Vec2::from_angle(a);
+            let flip = |v: Vec2| Vec2::new(side * v.x, v.y);
+            ends[k as usize] = if side > 0.0 { (p, q) } else { (flip(q), flip(p)) };
+            // The fold past it: k's own (to the right) or the one before it (to the left).
+            let shut = 1.0 - open(if side > 0.0 { k } else { k - 1 });
+            a += if i % 2 == 0 { -PI } else { PI } * shut;
+            p = q - Vec2::Y * thick * shut;
+        }
+    }
+    // Flat, it runs from −(jc + 1) to m − 1 − jc panels: centred, and zoomed out to fit as the stage
+    // says (`strip[4]` open spreads wide: 1.1, or the view's width where a spread is wider); then
+    // turned over about its middle.
+    let mid = 0.5 * (m as f32 - 2.0 * jc as f32 - 2.0) * w;
+    let scale = 1.0 + (2.0 * design.strip[4] / m as f32 - 1.0).min(0.0) * u;
+    let turn = Vec2::from_angle(PI * books3d_sim::smoothstep01(design.strip[1]));
+    let yaw = Vec2::from_angle(-book.frame_yaw());
+    let place = |v: Vec2| yaw.rotate(turn.rotate(Vec2::new(v.x - mid * u, v.y) * scale));
+    let h = 0.5 * PAGE_HEIGHT * scale;
+    // The strip's two faces a little apart (the nearer drawn), each panel's page on its own face.
+    let apart = 0.01;
+    for (k, (a, b)) in ends.iter().enumerate() {
+        let along = (*b - *a).normalize_or(Vec2::X);
+        let n = yaw.rotate(turn.rotate(Vec2::new(-along.y, along.x)));
+        let (a, b) = (place(*a), place(*b));
+        for (front, id) in [(true, k + 3), (false, m + k + 3)] {
+            let id = id as f32;
+            let s = if front { 1.0 } else { -1.0 };
+            let off = n * (0.5 * apart * s);
+            let normal = Vec3::new(n.x * s, 0.0, n.y * s);
+            let page = [id, -1.0, if front { 0.0 } else { 1.0 }, pack_layers(layer_of(id), -1.0)];
+            let v = |p: Vec2, x: f32, up: bool| {
+                let mut v = vtx(at(p + off, if up { h } else { -h }), 0.0, normal, -1.0, Vec2::new(x, if up { 1.0 } else { 0.0 }), page);
+                v.a2[3] = crate::mesh::BLOCK_UNITS;
+                v
+            };
+            quad(out, v(a, 0.0, false), v(b, 1.0, false), v(a, 0.0, true), v(b, 1.0, true));
+        }
+    }
+    0
+}
+
 /// A thread-bound book's sewing and its folded fore-edges (the `binding` part's).
 pub(crate) fn sewing(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
     if design.binding == STAB {
@@ -1114,6 +1189,41 @@ mod tests {
         let half = shut.stack_half();
         let front: Vec<f32> = out.iter().filter(|v| v.a0[3] == 0.0).map(|v| v.a0[2]).collect();
         assert!(!front.is_empty() && front.iter().all(|z| *z > half - 0.2 && *z < half + 0.4), "{front:?}");
+    }
+
+    #[test]
+    fn an_accordions_strip_pulls_out_flat_into_a_frieze_and_turns_over() {
+        let mut book = Book::new(22, 10, 0.8, Params::default());
+        book.set_binding(books3d_sim::Binding::Accordion);
+        book.set_bound(Some(&books3d_sim::ACCORDION));
+        for _ in 0..240 {
+            book.step(1.0 / 60.0, 16.0);
+        }
+        let m = 2 * (22 - 2);
+        let at = |u: f32, t: f32| {
+            let mut out = Vec::new();
+            frieze(&book, &Design { binding: ACCORDION, strip: [u, t, 1.0, 0.0, 1.15], ..Design::default() }, &|_| -1.0, &mut out);
+            out
+        };
+        // Every panel's two faces: its obverse the pages turning reads, its reverse after them.
+        let flat = at(1.0, 0.0);
+        assert_eq!(flat.len(), 2 * m * 6);
+        let ids: std::collections::BTreeSet<i32> = flat.iter().map(|v| v.a3[0] as i32).collect();
+        assert_eq!(ids.into_iter().collect::<Vec<_>>(), (3..3 + 2 * m as i32).collect::<Vec<_>>());
+        // Flat: level, centred, one panel after another, about as wide as an open book.
+        let rot = Vec2::from_angle(book.frame_yaw());
+        let xz: Vec<Vec2> = flat.iter().map(|v| rot.rotate(Vec2::new(v.a0[0], v.a0[2]))).collect();
+        let (lo, hi) = xz.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.x), b.max(p.x)));
+        assert!((lo + hi).abs() < 0.1 && (hi - lo - 2.3 * PAGE_WIDTH).abs() < 0.2, "{lo} {hi}");
+        assert!(xz.iter().all(|p| p.y.abs() < 0.02));
+        // Just pulled, the spread lies flat and the rest is still folded: much narrower than flat.
+        let start: Vec<f32> = at(0.02, 0.0).iter().map(|v| rot.rotate(Vec2::new(v.a0[0], v.a0[2])).x).collect();
+        let span = start.iter().fold(f32::MIN, |a, x| a.max(*x)) - start.iter().fold(f32::MAX, |a, x| a.min(*x));
+        assert!(span < 3.0 * PAGE_WIDTH, "{span}");
+        // Turned over, the reverse faces the reader: its normals point the way the obverse's did.
+        let over = at(1.0, 1.0);
+        let n = |out: &[Vertex], back: bool| out.iter().find(|v| (v.a3[0] as usize >= 3 + m) == back).map(|v| rot.rotate(Vec2::new(v.a1[0], v.a1[2])).y);
+        assert!(n(&flat, false).expect("obverse") > 0.9 && n(&over, true).expect("reverse") > 0.9);
     }
 
     #[test]

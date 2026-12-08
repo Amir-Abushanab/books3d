@@ -43,12 +43,13 @@ function which(i: number, b: Books): string {
 }
 
 /** How to work it (the canvas's description, read once rather than on every change). */
-function instructions(shelf: boolean, openable: boolean, thumbs = false): string {
+function instructions(shelf: boolean, openable: boolean, thumbs = false, strip = false): string {
   if (!openable) return shelf ? "Left and right arrow keys step along the shelf; drag a book to turn it over." : "Drag the book to turn it over.";
   const open = "Click or press Enter to open the book; drag it to turn it over.";
   const read = "Open, drag a page or press the arrow keys or Page Up and Page Down to turn; Home and End go to the first and last pages; Escape closes it.";
   const tabs = thumbs ? " A section's letter, or a click on its tab in the fore-edge, goes to it." : "";
-  return shelf ? `Left and right arrow keys step along the shelf. ${open} ${read}${tabs}` : `${open} ${read}${tabs}`;
+  const pull = strip ? " Turning on past the last page pulls the folded strip out flat; Enter or a click then turns it over, and Escape folds it back." : "";
+  return shelf ? `Left and right arrow keys step along the shelf. ${open} ${read}${tabs}${pull}` : `${open} ${read}${tabs}${pull}`;
 }
 
 /**
@@ -128,15 +129,15 @@ export class Mirror {
   private readonly description: HTMLParagraphElement;
   private shown = "";
 
-  /** `thumbs`: the book has a thumb index, whose sections a letter key goes to. */
-  constructor(canvas: HTMLCanvasElement, shelf: boolean, openable = true, thumbs = false) {
+  /** `thumbs`: the book has a thumb index, whose sections a letter key goes to; `strip`: an accordion, whose strip pulls out. */
+  constructor(canvas: HTMLCanvasElement, shelf: boolean, openable = true, thumbs = false, strip = false) {
     const id = `books3d-${++ids}`;
     this.root = document.createElement("div");
     this.root.dataset.books3dText = "";
     this.root.style.cssText = HIDDEN;
     this.description = document.createElement("p");
     this.description.id = `${id}-how`;
-    this.description.textContent = instructions(shelf, openable, thumbs);
+    this.description.textContent = instructions(shelf, openable, thumbs, strip);
     this.status = document.createElement("div");
     this.status.setAttribute("role", "status");
     this.status.setAttribute("aria-live", "polite");
