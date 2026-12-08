@@ -62,7 +62,7 @@ pub(crate) fn bindings(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
         curved_boards(book, design.rounded().then_some(r), out);
     }
     if limp && design.more[6] > 0.5 {
-        yapp_lips(book, out);
+        yapp_lips(book, design.rounded().then_some(r), out);
     }
 }
 
@@ -695,11 +695,12 @@ fn curved_boards(book: &Book, r: Option<Vec2>, out: &mut Vec<Vertex>) {
 
 /// A yapp's head and foot: the leather past the block's head and foot turned in over it as its
 /// fore-edge is, as far as its fold there has turned (lying back flatter as the book opens), short of
-/// the other cover's; and the leather turned in inside both covers past the block's fore-edge, where
-/// the endpaper stops.
-fn yapp_lips(book: &Book, out: &mut Vec<Vertex>) {
+/// the other cover's, on round the fore-edge's fold to the cover's end, so the head and the fore-edge
+/// meet at the corner (rounded by `r` with the cover, as `curved_boards` draws it); and the leather
+/// turned in inside both covers past the block's fore-edge, where the endpaper stops.
+fn yapp_lips(book: &Book, r: Option<Vec2>, out: &mut Vec<Vertex>) {
     let reach = 0.9 * (book.stack_half() + BOARD_GAP);
-    let y0 = 0.5 * PAGE_HEIGHT + crate::BOARD_SQUARE;
+    let h = 0.5 * PAGE_HEIGHT + crate::BOARD_SQUARE;
     let open = books3d_sim::smoothstep01(book.cover_progress());
     for (side, kind) in [(0usize, 0.0), (1, 4.0)] {
         let c = book.cover(side);
@@ -708,8 +709,19 @@ fn yapp_lips(book: &Book, out: &mut Vec<Vertex>) {
         let fold = board.angle_to(flap).abs() * (1.0 - 0.7 * open);
         let (fs, fc) = fold.sin_cos();
         let u = |k: usize| Vec2::new(BOARD_U * k as f32 / COVER_NODES as f32, 1.0);
+        // Each node's height: the head's, dropping round a rounded corner as the cover's outline does.
+        let mut along = [0.0f32; COVER_NODES];
+        for k in 1..COVER_NODES {
+            along[k] = along[k - 1] + (c.inner[k] - c.inner[k - 1]).length();
+        }
+        let len = along[COVER_NODES - 1];
+        let rc = r.map_or(Vec2::ZERO, |r| r + Vec2::new((len - PAGE_WIDTH).max(0.0), crate::BOARD_SQUARE));
+        let y0 = |k: usize| {
+            let s = ((along[k] - (len - rc.x)) / rc.x.max(1e-4)).clamp(0.0, 1.0);
+            h - rc.y * (1.0 - (1.0 - s * s).max(0.0).sqrt())
+        };
         for up in [1.0f32, -1.0] {
-            for k in c.hinge_end..COVER_NODES - 4 {
+            for k in c.hinge_end..COVER_NODES - 1 {
                 // Each face of the lip: from its edge of the cover, turned in by the fold, the two a
                 // leather's thickness apart across the lip.
                 for (face, lift) in [(true, 0.5), (false, -0.5)] {
@@ -718,12 +730,12 @@ fn yapp_lips(book: &Book, out: &mut Vec<Vertex>) {
                         let inward = (i - o).normalize_or(Vec2::Y);
                         let base = if face { o } else { i };
                         let off = lift * books3d_sim::LEATHER;
-                        (base, base + inward * (reach * fs - off * fc), up * (y0 + off * fs), up * (y0 + reach * fc + off * fs))
+                        (base, base + inward * (reach * fs - off * fc), up * (y0(k) + off * fs), up * (y0(k) + reach * fc + off * fs))
                     };
-                    let ((a0, a1, y0a, y1a), (b0, b1, _, _)) = (p(k), p(k + 1));
+                    let ((a0, a1, ya0, ya1), (b0, b1, yb0, yb1)) = (p(k), p(k + 1));
                     let n = Vec3::new(0.0, up * if face { 1.0 } else { -1.0 }, 0.0);
                     let v = |q: Vec2, y: f32, k: usize| vtx(at(q, y), kind, n, 0.0, u(k), [0.0; 4]);
-                    quad(out, v(a0, y0a, k), v(b0, y0a, k + 1), v(a1, y1a, k), v(b1, y1a, k + 1));
+                    quad(out, v(a0, ya0, k), v(b0, yb0, k + 1), v(a1, ya1, k), v(b1, yb1, k + 1));
                 }
             }
         }

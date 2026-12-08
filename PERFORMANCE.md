@@ -269,6 +269,15 @@ Not done:
   toolchain refuses them. `panic = "abort"` is set. The main module's formatting is wgpu's error
   messages and the panic hook's, and it formats no floats.
 
+## Since
+
+What later changes cost the parts (bytes, gzip -9, WebGPU / WebGL), each change's budget raised to
+just above it:
+
+| Change | part | before | after |
+| --- | --- | ---: | ---: |
+| A yapp's head and foot meet its fore-edge | `binding` | 9,137 / 9,054 | 9,416 / 9,332 |
+
 ## Very large books
 
 A book may have up to 1600 leaves (3,196 pages; the engine took 600 before), as a lectern Bible or an
