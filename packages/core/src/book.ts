@@ -1,5 +1,5 @@
 import { leavesFor, resolveContent, type BookContent, type Content } from "./content.ts";
-import { DEFAULT_DESIGN, DEFAULT_PARAMS, designArray, designParts, paramsArray, type Design, type Params } from "./model.ts";
+import { DEFAULT_DESIGN, DEFAULT_PARAMS, designArray, designParts, paramsArray, STRIP_DID, STRIP_GOING, STRIP_OUT, type Design, type Params } from "./model.ts";
 import { lookOf, mount, type Backend, type Mounted } from "./mount.ts";
 
 export type { Backend } from "./mount.ts";
@@ -78,12 +78,13 @@ export interface Book {
   fold(folded?: boolean): boolean;
   /**
    * An accordion's strip pulled out of its boards and laid flat (`true`, the default; a shut book
-   * opens first), shown whole as a frieze, or folded back in (`false`). Dragging the board past its
-   * last panel on to the left, or turning on past the last page, pulls it out too. Returns whether
-   * that changes anything.
+   * opens first), unfolding from the open spread into a frieze between its boards, a few panels
+   * across; or folded back in (`false`). Out, a drag or the arrow keys move along it and the wheel, a
+   * pinch or + and − zoom. Dragging the board past its last panel on to the left, or turning on past
+   * the last page, pulls it out too. Returns whether that changes anything.
    */
   unfold(out?: boolean): boolean;
-  /** Turns an accordion's strip, pulled out, over to its other face (`BookContent.reverse`), or back. Returns whether it turns. */
+  /** Turns an accordion's strip, pulled out, over about its long axis to its other face (`BookContent.reverse`, each panel's back in its place), or back. Returns whether it turns. */
   turnOver(): boolean;
   /** Whether an accordion's strip is pulled out (or on its way). */
   readonly unfolded: boolean;
@@ -117,7 +118,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
   let design = { ...contentDesign(content, options.design), ...shut };
   let params: Params = { ...DEFAULT_PARAMS, ...options.params };
   const m = await mount(canvas, {
-    designs: designArray(design, content.dir === "rtl"),
+    designs: designArray(design, content.dir === "rtl", content.pages?.length),
     contents: [content],
     looks: [lookOf(design)],
     params: paramsArray(params),
@@ -156,11 +157,10 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     prev: () => book.flip(-1),
     goTo: (p) => act(() => m.view.go_to(Math.max(0, Math.round(p)))),
     fold: (folded = true) => act(() => m.view.fold(folded)),
-    unfold: (out = true) => act(() => m.view.unfold(out)),
-    turnOver: () => act(() => m.view.turn_over()),
+    unfold: (out = true) => act(() => (m.view.strip(1, out ? 1 : 0, 0) & STRIP_DID) !== 0),
+    turnOver: () => act(() => (m.view.strip(2, 0, 0) & STRIP_DID) !== 0),
     get unfolded() {
-      const s = m.view.strip();
-      return s[0] > 0 || s[2] > 0.5;
+      return (m.view.strip(0, 0, 0) & (STRIP_OUT | STRIP_GOING)) !== 0;
     },
     setParams(p) {
       params = { ...params, ...p };
@@ -172,7 +172,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
       const next = design;
       const apply = () => {
         if (design !== next) return; // a later design is on its way
-        act(() => m.view.set_design(designArray(next, content.dir === "rtl")));
+        act(() => m.view.set_design(designArray(next, content.dir === "rtl", content.pages?.length)));
         // A page of another shape: its pages are laid out again.
         if (next.aspect !== content.aspect || (next.bound === "top") !== content.top) content = { ...content, aspect: next.aspect, top: next.bound === "top" };
         // New colours, thickness or shape: the pages' ink, and the cover drawn again (its spine's width changes with the thickness, its boards' with the shape).

@@ -8,6 +8,7 @@
 //!   book's, an accordion's, limp covers') and what they draw beside the case (`crate::extras`): a
 //!   spiral's coil, an accordion's boards and folds, a thread-bound book's sewing, a board book's and
 //!   rounded corners' rounded blocks, boards and leaf grid, a yapp's lips;
+//! - `strip`: an accordion's strip pulled out of its boards and laid flat (`crate::strip`);
 //! - `details`: a paperback's spine, a dust jacket, the headbands and ribbons, and a top binding's turn;
 //! - `thumbs`: a thumb index (`crate::thumbs`): its notches' floors and tabs, its blocks' fore-edges
 //!   round them, and the page shader's uniform for its cuts;
@@ -35,12 +36,13 @@ pub enum Part {
     Scroll,
     Read,
     Spin,
+    Strip,
 }
 
 impl Part {
-    pub const ALL: [Part; 8] = [Part::Shelf, Part::Binding, Part::Details, Part::Thumbs, Part::Metal, Part::Scroll, Part::Read, Part::Spin];
+    pub const ALL: [Part; 9] = [Part::Shelf, Part::Binding, Part::Details, Part::Thumbs, Part::Metal, Part::Scroll, Part::Read, Part::Spin, Part::Strip];
     /// The parts a book's design may need (`Design::needs`).
-    pub const DRAWN: [Part; 5] = [Part::Binding, Part::Details, Part::Thumbs, Part::Metal, Part::Scroll];
+    pub const DRAWN: [Part; 6] = [Part::Binding, Part::Details, Part::Thumbs, Part::Metal, Part::Scroll, Part::Strip];
 
     /// Its split point's name (the web build's `split_<name>` chunk).
     pub const fn name(self) -> &'static str {
@@ -53,6 +55,7 @@ impl Part {
             Part::Scroll => "scroll",
             Part::Read => "read",
             Part::Spin => "spin",
+            Part::Strip => "strip",
         }
     }
 
@@ -237,8 +240,6 @@ pub(crate) struct BindingKit {
     pub(crate) sewing: Extras,
     rounded: (Faces, Edges),
     grid: Grid,
-    /// An accordion's strip pulled out (`extras::frieze`): its page faces, all it draws then.
-    pub(crate) frieze: Faces,
 }
 
 #[wasm_split_helpers::wasm_split(binding, fallible)]
@@ -253,7 +254,6 @@ fn binding_part() -> Result<BindingKit, ChunkUnavailable> {
         sewing: crate::extras::sewing,
         rounded: (crate::extras::rounded_faces, crate::extras::rounded_edges),
         grid: crate::extras::grid,
-        frieze: crate::extras::frieze,
     })
 }
 
@@ -304,6 +304,19 @@ fn scroll_part() -> Result<ScrollKit, ChunkUnavailable> {
     Ok(ScrollKit { blocks: (crate::scroll::faces, crate::scroll::edges), extras: crate::scroll::rollers, point: crate::scroll::page_point })
 }
 
+/// The `strip` part: an accordion's strip pulled out (`crate::strip`), its handling and what it draws
+/// (all the book draws then).
+#[derive(Clone, Copy)]
+pub(crate) struct StripKit {
+    pub(crate) new: fn() -> Box<dyn crate::strip::Strip>,
+    pub(crate) frieze: Frieze,
+}
+
+#[wasm_split_helpers::wasm_split(strip, fallible)]
+fn strip_part() -> Result<StripKit, ChunkUnavailable> {
+    Ok(StripKit { new: crate::strip::new_strip, frieze: crate::strip::frieze })
+}
+
 #[wasm_split_helpers::wasm_split(read, fallible)]
 fn read_part() -> Result<&'static dyn crate::read::Reader, ChunkUnavailable> {
     Ok(&crate::read::READER)
@@ -318,6 +331,9 @@ pub(crate) type Turn = fn(glam::Vec3, f32) -> (glam::Mat4, glam::Mat4);
 /// sheet in the `scroll` part.
 pub(crate) type Faces = fn(&books3d_sim::Book, &crate::Design, &dyn Fn(f32) -> f32, &mut Vec<crate::mesh::Vertex>) -> u32;
 pub(crate) type Edges = fn(&books3d_sim::Book, &crate::Design, &mut Vec<crate::mesh::Vertex>);
+
+/// An accordion's strip pulled out: its whole mesh, returning `mesh::book_mesh`'s counts.
+pub(crate) type Frieze = fn(&books3d_sim::Book, &crate::Design, &dyn Fn(f32) -> f32, &mut Vec<crate::mesh::Vertex>) -> [u32; 5];
 
 /// The leaves' grid for a book of a stretch (`grid`).
 pub(crate) type Grid = fn(f32) -> Vec<[f32; 4]>;
@@ -338,6 +354,7 @@ static THUMBS: OnceLock<ThumbKit> = OnceLock::new();
 static METAL: OnceLock<Extras> = OnceLock::new();
 static SCROLL: OnceLock<ScrollKit> = OnceLock::new();
 static READ: OnceLock<&'static dyn crate::read::Reader> = OnceLock::new();
+static STRIP: OnceLock<StripKit> = OnceLock::new();
 
 /// Loads `part` (on the web, downloads its chunk the first time). Fails only when the download
 /// does; a later call tries again.
@@ -352,6 +369,7 @@ pub async fn load(part: Part) -> Result<(), LoadError> {
         Part::Scroll if SCROLL.get().is_none() => _ = SCROLL.set(scroll_part().await.map_err(err)?),
         Part::Read if READ.get().is_none() => _ = READ.set(read_part().await.map_err(err)?),
         Part::Spin if SPIN.get().is_none() => _ = SPIN.set(spin_part().await.map_err(err)?),
+        Part::Strip if STRIP.get().is_none() => _ = STRIP.set(strip_part().await.map_err(err)?),
         _ => {}
     }
     Ok(())
@@ -368,6 +386,7 @@ pub fn loaded(part: Part) -> bool {
         Part::Scroll => SCROLL.get().is_some(),
         Part::Read => READ.get().is_some(),
         Part::Spin => SPIN.get().is_some(),
+        Part::Strip => STRIP.get().is_some(),
     }
 }
 
@@ -464,6 +483,10 @@ pub(crate) fn details() -> Option<DetailsKit> {
 
 pub(crate) fn scroll() -> Option<ScrollKit> {
     SCROLL.get().copied()
+}
+
+pub(crate) fn strip() -> Option<StripKit> {
+    STRIP.get().copied()
 }
 
 pub(crate) fn reader() -> Option<&'static dyn crate::read::Reader> {

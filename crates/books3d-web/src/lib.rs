@@ -165,21 +165,24 @@ impl BookView {
         self.stage.go_to_tab(ch.min(63) as u8)
     }
 
-    /// Pulls an accordion's strip out flat (`true`, opening the book first if it is shut) or folds it
-    /// back in. Returns whether that changes anything.
-    pub fn unfold(&mut self, out: bool) -> bool {
-        self.stage.unfold(out)
-    }
-
-    /// Turns an accordion's strip, pulled out, over (or back). Returns whether it turns.
-    pub fn turn_over(&mut self) -> bool {
-        self.stage.turn_over()
-    }
-
-    /// An accordion's strip: how far it is pulled out and how far turned over (0 … 1 each), and
-    /// whether each is on its way out (1) or back (0).
-    pub fn strip(&self) -> Vec<f32> {
-        self.stage.strip().to_vec()
+    /// An accordion's strip, pulled out of its boards: `act` 1 pulls it out flat (`a` > 0.5, opening
+    /// the book first if it is shut) or folds it back in, 2 turns it over (or back) once it is out, 3
+    /// pans it by `a` panels across the screen and zooms it by `b`; 0 just asks. Returns its state as
+    /// bits: 1 it is out of its folds (pulled out any way), 2 it lies flat, 4 it is turned over any
+    /// way, 8 it is on its way out (else back in), 16 on its way over, 32 it did as asked, 64 the book
+    /// in hand is an accordion.
+    pub fn strip(&mut self, act: u32, a: f32, b: f32) -> u32 {
+        let did = match act {
+            1 => self.stage.unfold(a > 0.5),
+            2 => self.stage.turn_over(),
+            3 => self.stage.strip_view(a, b),
+            _ => false,
+        };
+        let [u, t, out, over] = self.stage.strip();
+        [u > 0.0, u >= 1.0, t > 0.0, out > 0.5, over > 0.5, did, self.stage.design().binding == books3d_engine::ACCORDION]
+            .iter()
+            .rev()
+            .fold(0, |bits, on| (bits << 1) | u32::from(*on))
     }
 
     /// The shelf's book in hand, and how many it holds.

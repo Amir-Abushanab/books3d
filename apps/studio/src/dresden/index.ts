@@ -2,8 +2,8 @@
  * The Dresden Codex as a famous book: the Maya screenfold of about 1200–1250, a strip of bark paper
  * coated in lime plaster and painted on both sides, folded into 39 leaves. Bound as an accordion
  * (`binding: "accordion"`), its face read by turning is the obverse in the strip's order, Förstemann's
- * pages 1–24 then 46–60, and pulled out and turned over, its reverse, 61–74 then 25–45; each page the
- * leaf as SLUB Dresden photographed it (Book Studio's public files, `public/dresden/`, fetched when it
+ * pages 1–24 then 46–60, and pulled out and turned over, its reverse, each page's back in its place,
+ * so that read from the far end it runs 61–74 then 25–45; each page the leaf as SLUB Dresden photographed it (Book Studio's public files, `public/dresden/`, fetched when it
  * is picked), between wooden boards (`cover.ts`).
  */
 
@@ -21,8 +21,8 @@ const STYLE = `
 
 /**
  * The reverse behind each obverse page, in the same order (Förstemann's numbering; `null` for the four
- * left unpainted, named by the page they back): the strip turned over reads 61–74 then 25–45, so the
- * backs of 1–17 are 45 down to 29, of 18–20 blank, of 21–24 28 down to 25, of 46–59 74 down to 61,
+ * left unpainted, named by the page they back): the strip turned over reads 61–74 then 25–45 from its
+ * far end, so the backs of 1–17 are 45 down to 29, of 18–20 blank, of 21–24 28 down to 25, of 46–59 74 down to 61,
  * and of 60 blank (the sheets 1/45, 2/44 and 6/40 as SLUB pairs them).
  */
 export const REVERSE: (number | null)[] = OBVERSE.map((n) => {

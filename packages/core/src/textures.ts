@@ -15,22 +15,30 @@
  * kept in memory and their pixels written into the texture instead (3 to 5 ms). The WebGL build
  * starts with the pixels (Firefox's copies are quick there too, but its pixels cost about the same);
  * on WebGPU two slow copies in a row switch to them.
+ *
+ * An accordion's strip pulled out flat shows many panels at once, smaller: the store is made again at
+ * half the width with four times the layers, and the panels in view are drawn nearest the view's
+ * middle first, several decoding at a time. The pages the reading store held go in first, at once,
+ * from copies of their half-size mip level kept as they were drawn (an accordion's only), so the
+ * spread it unfolds from never shows blank; folded back, the store is made again as usual once the
+ * pages at the spread are drawn, so they don't either.
  */
 
 import type { BookView } from "../wasm/pkg/books3d_web.js";
 import { drawnPages, type Content } from "./content.ts";
+import { STRIP_ACCORDION, STRIP_GOING, STRIP_OUT } from "./model.ts";
 import { pageHeight } from "./page.ts";
 import { drawLevels, giltLevels, levelCanvases, PageRaster, type Pixels } from "./raster.ts";
 
 /** Layers in the page store: the spread and its show-through, a turn either way, and the rest of what the engine draws. */
 const LAYERS = 12;
 /**
- * An accordion's strip pulled out flat shows every panel of a face at once, each small (the frieze is
- * zoomed out to the view's width): the store is made again for it, with a layer for every panel of
- * both faces (at most this many) at this width, and made again as usual when it folds back.
+ * An accordion's strip pulled out: its store's layers (at half the reading store's width, as much
+ * memory as it), the panels in view of both faces (the engine zooms out no further than this holds),
+ * and how many pages decode at once while it fills.
  */
-const FRIEZE_LAYERS = 128;
-const FRIEZE_WIDTH = 192;
+const FRIEZE_LAYERS = 48;
+const FRIEZE_DECODES = 6;
 /**
  * A page image's width bounds (pixels): WebGL 2 allows 2048, and 1024 already holds a little more
  * than a page's width on a 2× screen 800 CSS pixels high.
@@ -80,6 +88,12 @@ function around(s: number): number[] {
   return [2 * s - 2, 2 * s - 1, 2 * s - 3, 2 * s, 2 * s + 1, 2 * s - 4, 2 * s + 2, 2 * s - 5];
 }
 
+/** A page drawn: its image, and for a page that may lay gold, its gold drawn white. */
+interface Drawn {
+  image: HTMLImageElement | null;
+  light: HTMLImageElement | null;
+}
+
 export class PageTextures {
   private book = -1;
   private content: Content | null = null;
@@ -99,6 +113,12 @@ export class PageTextures {
   /** The pages the engine draws (with an accordion's reverse after them), and whether the store is a frieze's. */
   private pages: string[] | null = null;
   private frieze = false;
+  /** Pages decoding for the store's size (a frieze's, several at a time), and those drawn for the reading store a frieze folds back into. */
+  private decoding = new Map<number, Promise<Drawn>>();
+  private leaving: Promise<void> | null = null;
+  private ready: (Drawn & { n: number })[] | null = null;
+  /** An accordion's pages in the reading store, each at half its size (its first mip level), to start a frieze's store with. */
+  private halves = new Map<number, ImageBitmap>();
   private stamp = 0;
   private placed = new Map<number, number>();
   /** Pages with nothing to draw. */
@@ -137,6 +157,10 @@ export class PageTextures {
     // What the last book wanted: a page queue still drawing would otherwise go on asking a book with no pages for them.
     this.wanted = [];
     this.gen++;
+    this.decoding.clear();
+    this.leaving = null;
+    this.ready = null;
+    this.dropHalves();
     this.host.view.set_gilt(false);
   }
 
@@ -148,6 +172,7 @@ export class PageTextures {
     this.size = { width: 0, height: 0 };
     this.levels = [];
     this.gen++;
+    this.decoding.clear();
   }
 
   /** A page image's size for the canvas now: half as wide again as the open book's page on screen, in device pixels. */
@@ -159,9 +184,9 @@ export class PageTextures {
 
   /** Makes the store the first time pages are wanted (the book opens), and again, larger, when the canvas has grown a lot. */
   private ensureStore(): void {
-    const width = this.frieze ? FRIEZE_WIDTH : this.wantedWidth();
+    const width = this.frieze ? Math.max(MIN_WIDTH >> 1, this.wantedWidth() >> 1) : this.wantedWidth();
     if (this.size.width && (this.frieze || width <= this.size.width * 1.3)) return;
-    const layers = this.frieze ? Math.min(FRIEZE_LAYERS, this.pages?.length ?? LAYERS) : LAYERS;
+    const layers = this.frieze ? this.friezeLayers() : LAYERS;
     this.holds = Array.from({ length: layers }, () => 0);
     this.stamps = Array.from({ length: layers }, () => 0);
     // A top-bound book's page goes in turned a quarter round: the store's page is the reader's turned.
@@ -174,18 +199,147 @@ export class PageTextures {
     this.placed.clear();
     this.holds.fill(0);
     this.gen++;
+    this.decoding.clear();
+  }
+
+  /** A frieze's store's layers: as many as its pages of both faces, within `FRIEZE_LAYERS`, and at least the reading store's. */
+  private friezeLayers(): number {
+    return Math.max(LAYERS, Math.min(FRIEZE_LAYERS, this.pages?.length ?? 0));
+  }
+
+  /** Lets the halves go. */
+  private dropHalves(): void {
+    for (const b of this.halves.values()) b.close();
+    this.halves.clear();
+  }
+
+  /** An accordion's page `n`, just put in the store: a copy of its half-size level, for a frieze's store. */
+  private keepHalf(n: number): void {
+    const level = this.levels[1];
+    if (!level || typeof createImageBitmap !== "function" || !(this.host.view.strip(0, 0, 0) & STRIP_ACCORDION)) return;
+    const gen = this.gen;
+    createImageBitmap(level).then(
+      (b) => {
+        if (gen !== this.gen || this.frieze || this.placed.get(n) == null) return b.close();
+        this.halves.get(n)?.close();
+        this.halves.set(n, b);
+        // Only the pages the store holds.
+        for (const [k, v] of this.halves)
+          if (!this.placed.has(k)) {
+            v.close();
+            this.halves.delete(k);
+          }
+      },
+      () => {},
+    );
+  }
+
+  /**
+   * An accordion's strip pulls out: the store made again at half the width with a frieze's layers,
+   * the pages it held put back in first, at once, from their halves, so what showed shows on.
+   */
+  private enterFrieze(): void {
+    const halves = [...this.halves];
+    this.halves.clear();
+    this.release();
+    this.frieze = true;
+    this.leaving = null;
+    this.ready = null;
+    if (this.host.view.is_open()) this.ensureStore();
+    halves.forEach(([n, b], layer) => {
+      if (this.size.width && layer < this.holds.length) {
+        this.put(layer, b, null, false);
+        this.host.view.set_page_layer(this.book, n - 1, layer);
+        this.holds[layer] = n;
+        this.placed.set(n, layer);
+      }
+      b.close();
+    });
+  }
+
+  /**
+   * Folding back in: the pages at the spread it folds into are drawn for the reading store meanwhile
+   * (from `update`, once); once they are and it is in, the store is made again as usual with them.
+   */
+  private leaveFrieze(folded: boolean): void {
+    const pages = this.pages;
+    if (!this.leaving && pages && this.raster) {
+      const width = this.wantedWidth();
+      const height = pageHeight(width, this.content?.top && this.content.aspect ? 1 / this.content.aspect : this.content?.aspect);
+      const near = around(this.host.view.opened())
+        .slice(0, 4)
+        .filter((n) => n >= 1 && n <= pages.length && pages[n - 1]?.trim());
+      const gen = this.gen;
+      this.leaving = Promise.all(near.map(async (n) => ({ n, ...(await this.draw(n, width, height)) }))).then((r) => {
+        if (gen === this.gen) this.ready = r;
+        this.host.wake();
+      });
+    }
+    if (!folded || !this.ready) return;
+    const ready = this.ready;
+    this.frieze = false;
+    this.release();
+    this.ensureStore();
+    // The store is new: its first layers take the pages drawn for it, at once.
+    ready.forEach(({ n, image, light }, layer) => {
+      if (!image || layer >= this.holds.length) return;
+      this.put(layer, image, light);
+      this.host.view.set_page_layer(this.book, n - 1, layer);
+      this.holds[layer] = n;
+      this.placed.set(n, layer);
+      this.stamps[layer] = this.stamp;
+      if (!light) this.keepHalf(n);
+    });
+    this.host.wake();
+  }
+
+  /** Page `n` drawn `width` × `height` (and its gold white, if it may lay gold). */
+  private async draw(n: number, width: number, height: number): Promise<Drawn> {
+    const gilt = this.raster?.gilt(n);
+    const image = (await this.raster?.image(n, width, height, gilt ? "#000" : undefined)) ?? null;
+    const light = gilt && image ? ((await this.raster?.image(n, width, height, "#fff")) ?? null) : null;
+    return { image, light };
+  }
+
+  /** Page `n` drawn for the store's size, once (a frieze's decode several at a time). */
+  private decode(n: number): Promise<Drawn> {
+    let p = this.decoding.get(n);
+    if (!p) {
+      p = this.draw(n, this.size.width, this.size.height);
+      this.decoding.set(n, p);
+    }
+    return p;
+  }
+
+  /** Puts a page drawn into layer `layer`, every level at once (`turned`: a page as drawn, which a right-to-left book's mirrors and a top-bound book's turns). */
+  private put(layer: number, image: HTMLImageElement | ImageBitmap, light: HTMLImageElement | null, turned = true): void {
+    const mirror = turned && this.content?.dir === "rtl" && !this.content.top;
+    const levels = light && image instanceof HTMLImageElement ? this.gild(image, light, mirror) : null;
+    if (levels) {
+      levels.forEach((p, level) => this.writeLevel(layer, level, p));
+      this.host.view.set_gilt(true);
+      return;
+    }
+    drawLevels(image, this.levels, "#fff", 0, this.levels.length, mirror, turned && this.content?.top);
+    if (this.pixels) for (let level = 0; level < this.levels.length; level++) this.write(layer, level);
+    else this.copy(layer);
   }
 
   /** Works out which pages are wanted now (after the engine has moved) and starts drawing those missing. */
   update(): void {
     const pages = this.pages;
     if (this.destroyed || !pages || this.book < 0) return;
-    // An accordion's strip pulled out, or folded back: a store for what it shows.
-    const frieze = this.host.view.strip()[0] > 0;
-    if (frieze !== this.frieze) {
-      this.frieze = frieze;
-      this.release();
+    // An accordion's strip pulled out, or folding back: a store for what it shows.
+    const strip = this.host.view.strip(0, 0, 0);
+    const out = (strip & (STRIP_OUT | STRIP_GOING)) !== 0;
+    if (out && !this.frieze) this.enterFrieze();
+    else if (this.frieze && !(strip & STRIP_GOING)) this.leaveFrieze(!out);
+    else if (this.frieze && this.leaving) {
+      // Pulled out again before it was in.
+      this.leaving = null;
+      this.ready = null;
     }
+    const frieze = this.frieze;
     // A shut book shows none of its pages (the endpapers are drawn without them): nothing is drawn,
     // nor the store made, until it opens.
     if (!this.size.width && !this.host.view.is_open()) return;
@@ -243,11 +397,12 @@ export class PageTextures {
           this.placed.delete(old);
         }
         this.holds[layer] = n;
-        const { width, height } = this.size;
+        // A frieze's pages are small and many: the next few decode meanwhile.
+        if (this.frieze)
+          for (const p of this.wanted.filter((p) => p !== n && !this.placed.has(p) && !this.blank.has(p)).slice(0, FRIEZE_DECODES - 1)) void this.decode(p);
         // A page that may lay gold is drawn twice, its gold black and white, for where it lies.
-        const gilt = this.raster?.gilt(n);
-        const image = await this.raster?.image(n, width, height, gilt ? "#000" : undefined);
-        const light = gilt && image ? await this.raster?.image(n, width, height, "#fff") : null;
+        const { image, light } = await this.decode(n);
+        this.decoding.delete(n);
         if (this.destroyed || gen !== this.gen) continue;
         if (!image) {
           this.holds[layer] = 0;
@@ -256,6 +411,14 @@ export class PageTextures {
         }
         await afterFrame(this.host.busy());
         if (this.destroyed || gen !== this.gen) continue;
+        if (this.frieze) {
+          this.put(layer, image, light);
+          this.host.view.set_page_layer(this.book, n - 1, layer);
+          this.placed.set(n, layer);
+          this.stamps[layer] = this.stamp;
+          this.host.wake();
+          continue;
+        }
         // A right-to-left book is drawn mirrored: its pages go in mirrored, to read the right way round.
         const mirror = this.content?.dir === "rtl" && !this.content.top;
         const levels = light ? this.gild(image, light, mirror) : null;
@@ -277,6 +440,7 @@ export class PageTextures {
         this.host.view.set_page_layer(this.book, n - 1, layer);
         this.placed.set(n, layer);
         this.stamps[layer] = this.stamp;
+        if (!levels) this.keepHalf(n);
         this.host.wake();
       }
     } finally {

@@ -38,7 +38,7 @@ const REQUIRED = {
     ...["pkg", "pkg-webgl"].flatMap((p) => [
       new RegExp(`^wasm/${p}/books3d_web_bg\\.[0-9a-f]{12}\\.wasm$`),
       new RegExp(`^wasm/${p}/__wasm_split\\.[0-9a-f]{12}\\.js$`),
-      ...["shelf", "spin", "binding", "read"].map((part) => new RegExp(`^wasm/${p}/split_${part}\\.[0-9a-f]{12}\\.wasm$`)),
+      ...["shelf", "spin", "binding", "read", "strip"].map((part) => new RegExp(`^wasm/${p}/split_${part}\\.[0-9a-f]{12}\\.wasm$`)),
     ]),
   ],
 };

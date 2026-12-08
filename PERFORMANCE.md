@@ -285,14 +285,27 @@ just above it:
 | | `read` | 2,881 / 2,884 | 3,224 / 3,228 |
 | An accordion's strip pulled out flat | main module | 117,700 / 756,736 | 119,706 / 757,779 |
 | | `binding` | 9,327 / 9,333 | 10,620 / 10,631 |
+| The strip in a part of its own, zoomed and panned, unfolding from the book | main module | 119,706 / 757,779 | 118,820 / 757,308 |
+| | `binding` | 10,620 / 10,631 | 9,321 / 9,332 |
+| | `strip` (new) | | 6,475 / 6,479 |
 
-The main module's share of the strip (its state, the press that turns it over, the drag that pulls it
-out, the key that does, its pages for the store, read mode's zoom eased out) is some 1.2 KB gzipped
-in the WebGPU build, but gzip makes that number noisy here: the same code laid out by wasm-opt in
-another order measured 118,901 (with 155 more raw bytes), so the budget allows for the larger.
-The store made for a strip pulled out holds a layer for every panel of both faces at 192 pixels
-across: for the Dresden Codex's 80 panels, 192 × 427 with its mips, about 35 MB while it is out (the
-reading store's 12 layers at up to 1024 across are freed meanwhile).
+The strip's code is a part of its own, `strip`, downloaded with an accordion (`Design::needs`), so
+the other bindings' `binding` part is back to its size before the strip. The main module keeps the
+strip's hooks: its slot on the stage and one dispatch (`Stage::strip_act`, a single call for each of
+the press, move, lift, wheel and frame), its pages for the store, read mode's zoom eased out, its
+state (`Design::strip`) and the web view's one `strip` export (it replaced three). That is some 1.1 KB
+over the main module before the strip (117,700), gzip noise included: the same 1,700 raw bytes would
+be 118,450 at the old module's ratio. Copying the reading store's pages into the strip's store on the
+GPU (a mip level down) was tried first and cost the main module 900 raw bytes (wgpu's copy path and
+the encoder calls it outlines); the copies are kept in JavaScript instead, as half-size bitmaps of an
+accordion's pages.
+
+The store made for a strip pulled out is half the reading store's width with up to 48 layers (as
+much memory as the reading store's 12): for the Dresden Codex at DPR 2 and 800 CSS pixels high, 512 ×
+1149 with its mips, about 150 MB, the same as its reading store (which is freed meanwhile). It holds
+the panels in view of both faces, which is why the strip zooms out to some 22 panels of a face at
+most. An accordion's pages in the reading store are also kept as half-size bitmaps (up to 12, 2.4 MB
+each for the codex), which start the strip's store without a blank page.
 
 ## Very large books
 

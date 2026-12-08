@@ -324,9 +324,8 @@ pub(crate) fn boards(book: &Book, round: f32, slabs: bool, out: &mut Vec<Vertex>
 pub(crate) fn book_mesh(book: &Book, design: &crate::Design, layer: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> [u32; 5] {
     let start = out.len();
     // An accordion's strip pulled out is all there is to draw (its boards set aside).
-    if let (true, Some(k)) = (design.binding == crate::ACCORDION && design.strip[0] > 0.0, crate::parts::binding()) {
-        (k.frieze)(book, design, layer, out);
-        return [(out.len() - start) as u32, 0, 0, 0, 0];
+    if let (true, Some(k)) = (design.binding == crate::ACCORDION && design.strip[0] > 0.0, crate::parts::strip()) {
+        return (k.frieze)(book, design, layer, out);
     }
     // Rounded blocks (a board book's, or any book's with rounded corners or a thumb index) and a
     // scroll's sheet come from the parts that draw them.

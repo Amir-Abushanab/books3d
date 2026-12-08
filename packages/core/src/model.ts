@@ -417,19 +417,26 @@ export function designOpen(designs: Float32Array, offset: number): boolean {
 }
 
 /** The engine's parts that draw a design's binding and details (`books3d_engine::Part::DRAWN`). */
-export type DrawnPart = "binding" | "details" | "thumbs" | "metal" | "scroll";
+export type DrawnPart = "binding" | "details" | "thumbs" | "metal" | "scroll" | "strip";
 
-/**
- * The parts of the engine a design in `designArray`'s layout, starting at `offset`, needs
- * (`books3d_engine::Design::needs`): `binding` for a zine, another binding (but a paperback or a
- * scroll), limp covers or rounded corners; `details` for a paperback's spine, ribbons, headbands, a
- * jacket or a top binding; `thumbs` for a thumb index; `metal` for clasps or bosses; `scroll` for a scroll.
- */
+/** The engine's `strip()` state bits: an accordion's strip out of its folds, on its way out, whether it did as asked, and whether the book in hand is an accordion. */
+export const STRIP_OUT = 1;
+export const STRIP_GOING = 8;
+export const STRIP_DID = 32;
+export const STRIP_ACCORDION = 64;
+
 /** Whether the design at `offset` is an accordion, whose strip pulls out flat. */
 export function designStrip(designs: Float32Array, offset: number): boolean {
   return designs[offset + 24] === BINDINGS.accordion;
 }
 
+/**
+ * The parts of the engine a design in `designArray`'s layout, starting at `offset`, needs
+ * (`books3d_engine::Design::needs`): `binding` for a zine, another binding (but a paperback or a
+ * scroll), limp covers or rounded corners; `details` for a paperback's spine, ribbons, headbands, a
+ * jacket or a top binding; `thumbs` for a thumb index; `metal` for clasps or bosses; `scroll` for a
+ * scroll; `strip` for an accordion (its strip pulled out).
+ */
 export function designParts(designs: Float32Array, offset: number): DrawnPart[] {
   const at = (i: number) => designs[offset + i] ?? 0;
   const any = (from: number, to: number) => designs.subarray(offset + from, offset + to).some((x) => x > 0);
@@ -440,11 +447,16 @@ export function designParts(designs: Float32Array, offset: number): DrawnPart[] 
   if (at(THUMBS_AT) > 0) parts.push("thumbs");
   if (at(METAL_AT) + at(METAL_AT + 1) > 0) parts.push("metal");
   if (binding === BINDINGS.scroll) parts.push("scroll");
+  if (binding === BINDINGS.accordion) parts.push("strip");
   return parts;
 }
 
-/** `Design` in the engine's layout (`books3d_engine::Design::from_slice`), for a book that reads right to left if `rtl`. */
-export function designArray(d: Partial<Design>, rtl = false): Float32Array {
+/**
+ * `Design` in the engine's layout (`books3d_engine::Design::from_slice`), for a book that reads right
+ * to left if `rtl`, with `pages` pages (an accordion's strip has as many panels; 0: as many as its
+ * leaves hold).
+ */
+export function designArray(d: Partial<Design>, rtl = false, pages = 0): Float32Array {
   const full = { ...DEFAULT_DESIGN, ...d };
   const ribbons = (typeof full.ribbon === "string" ? [full.ribbon] : (full.ribbon ?? [])).slice(0, 3);
   const thumbs = (full.thumbIndex === true ? THUMB_LETTERS : full.thumbIndex || []).slice(0, THUMBS_MOST);
@@ -497,5 +509,7 @@ export function designArray(d: Partial<Design>, rtl = false): Float32Array {
     packed(full.metal) + 1,
     // The leaves' stock (the main module's: its rules and its pass).
     full.stock === "vellum" ? 1 : 0,
+    // An accordion's strip: its panels (its pages), where they don't fill its last leaf.
+    full.binding === "accordion" ? Math.max(0, Math.round(pages)) : 0,
   ]);
 }

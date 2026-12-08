@@ -48,7 +48,9 @@ function instructions(shelf: boolean, openable: boolean, thumbs = false, strip =
   const open = "Click or press Enter to open the book; drag it to turn it over.";
   const read = "Open, drag a page or press the arrow keys or Page Up and Page Down to turn; Home and End go to the first and last pages; Escape closes it.";
   const tabs = thumbs ? " A section's letter, or a click on its tab in the fore-edge, goes to it." : "";
-  const pull = strip ? " Turning on past the last page pulls the folded strip out flat; Enter or a click then turns it over, and Escape folds it back." : "";
+  const pull = strip
+    ? " Turning on past the last page pulls the folded strip out flat: drag it or press the arrow keys to move along it, use the wheel, a pinch or the plus and minus keys to zoom, press Enter or click to turn it over, and Escape to fold it back."
+    : "";
   return shelf ? `Left and right arrow keys step along the shelf. ${open} ${read}${tabs}${pull}` : `${open} ${read}${tabs}${pull}`;
 }
 

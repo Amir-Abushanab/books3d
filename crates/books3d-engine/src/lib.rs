@@ -14,6 +14,7 @@ mod mesh;
 mod parts;
 mod read;
 mod scroll;
+mod strip;
 mod textures;
 mod thumbs;
 
@@ -71,9 +72,9 @@ pub struct Design {
     /// host's.
     pub clasp_open: f32,
     /// An accordion's strip pulled out flat: how far (0 folded in its boards … 1 flat), how far it is
-    /// turned over (0 its obverse up … 1 its reverse), where each is going (0 or 1), and how wide it
-    /// lies flat, in the open spread's widths (fitted to the view). The stage's, not the host's.
-    pub strip: [f32; 5],
+    /// turned over (0 its obverse up … 1 its reverse), where each is going (0 or 1), its zoom (1: the
+    /// open book's size) and the place along it at the view's middle. The stage's, not the host's.
+    pub strip: [f32; 6],
 }
 
 /// `Design::details`: the page edges' finish (0 plain, 1 gilt, 2 sprayed, 3 deckled) and their colour
@@ -96,9 +97,10 @@ pub const DETAILS: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 /// metal fittings (the `metal` part's, drawn in the metal pass): clasps over the fore-edge (0 to 2),
 /// bosses (1: corner pieces and a boss on each board), and the metal's colour (packed as the
 /// ribbon's; 0: brass). Then the leaves' stock (1: vellum, stiffer, warm, translucent and cockled; its
-/// look the show-through pass's).
+/// look the show-through pass's). Then an accordion's panels: how many pages its strip has (0: every
+/// page its leaves hold), where they don't fill its last leaf (the `binding` part's).
 pub const MORE: [f32; MORE_LEN] = [0.0; MORE_LEN];
-pub const MORE_LEN: usize = 66;
+pub const MORE_LEN: usize = 67;
 
 /// `Design::binding`'s values.
 pub const CASE: u8 = 0;
@@ -150,14 +152,14 @@ impl Design {
             more: std::array::from_fn(|i| at(34 + i, MORE[i])),
             // A book that starts open has its clasps open.
             clasp_open: if at(19, 1.0) > 0.5 { 1.0 } else { 0.0 },
-            strip: [0.0, 0.0, 0.0, 0.0, 1.1],
+            strip: [0.0; 6],
         }
     }
 
     /// Whether it needs a part of the engine: `binding` for a zine, another binding (but a paperback's
     /// and a scroll's), limp covers or rounded corners; `details` for a paperback's spine, ribbons,
     /// headbands, a jacket or a top binding; `thumbs` for a thumb index; `metal` for clasps or bosses;
-    /// `scroll` for a scroll. (`Part::DRAWN` are those a design may need.)
+    /// `scroll` for a scroll; `strip` for an accordion. (`Part::DRAWN` are those a design may need.)
     pub fn needs(&self, part: Part) -> bool {
         match part {
             Part::Binding => self.zine || ![CASE, PAPERBACK, SCROLL].contains(&self.binding) || self.more[5..8].iter().any(|x| *x > 0.0),
@@ -169,6 +171,7 @@ impl Design {
             Part::Thumbs => self.more[9] > 0.0,
             Part::Metal => self.more[62] + self.more[63] > 0.0,
             Part::Scroll => self.binding == SCROLL,
+            Part::Strip => self.binding == ACCORDION,
             Part::Shelf | Part::Read | Part::Spin => false,
         }
     }
@@ -220,7 +223,7 @@ impl Default for Design {
             details: DETAILS,
             more: MORE,
             clasp_open: 0.0,
-            strip: [0.0, 0.0, 0.0, 0.0, 1.1],
+            strip: [0.0; 6],
         }
     }
 }
@@ -257,15 +260,6 @@ const CLOSED_NEAR: f32 = 28.0;
 /// A clasped book's clasps take this long to open (s), and the book in hand turns its fore-edge this
 /// much toward the reader as they do, so their swing round it shows (radians), until it opens.
 const CLASP_TIME: f32 = 1.0;
-/// An accordion's strip: how far a drag past its end pulls it out (of the canvas's width), and how
-/// long it takes to unfold flat and to turn over (s).
-const PULL: f32 = 0.12;
-/// The open spread's width on screen (fore-edge to fore-edge, its boards' overhang too) over the
-/// view's height, for a book of the reference's size: its width in the world (`MODEL_SCALE` ×
-/// `OPEN_ZOOM`) over what the view's height spans at its distance (`EYE` to `OPEN_POS`, `FOV_Y`).
-const SPREAD_SPAN: f32 = 1.14;
-const UNFOLD_TIME: f32 = 1.4;
-const TURN_TIME: f32 = 1.0;
 const CLASP_TURN: f32 = 0.8;
 /// The board's reach past the head and foot of the pages.
 pub(crate) const BOARD_SQUARE: f32 = 0.36;
@@ -443,15 +437,6 @@ enum Press {
         t: f64,
         leaf: usize,
     },
-    /// On an accordion's strip pulled out flat: a click turns it over.
-    Strip {
-        at: Vec2,
-        t: f64,
-    },
-    /// On the board past the strip's last panel: dragged on to the left, it pulls the strip out flat.
-    Pull {
-        at: Vec2,
-    },
     Row {
         at: Vec2,
         t: f64,
@@ -554,6 +539,8 @@ pub struct Stage {
     press: Option<Press>,
     /// The closed book in hand, turned in the hand (once its part of the engine is loaded).
     spin: Option<Box<dyn parts::Hand>>,
+    /// An accordion's strip pulled out of its boards, its handling (the `strip` part's).
+    strip: Option<Box<dyn strip::Strip>>,
     /// Reading on a phone: read mode's handling (while it is on), its view, one page at a time,
     /// panned and zoomed by touch; the fingers down, and whether one of them has been handed to the
     /// page as a drag.
@@ -664,6 +651,7 @@ impl Stage {
             spot_target: Vec3::new(0.0, 0.0, -50.0),
             press: None,
             spin: parts::hand().map(|new_hand| new_hand()),
+            strip: None,
             reader: None,
             read: None,
             touches: Vec::new(),
@@ -860,12 +848,9 @@ impl Stage {
                 }
             }
         };
-        // An accordion's strip out: every panel of each face that shows.
-        let [u, turned, ..] = self.design().strip;
-        if u > 0.0 {
-            let panels = 2 * (leaves.max(2) - 2) as u32;
-            let faces = [turned < 1.0, turned > 0.0];
-            return (0..2 * panels).filter(|p| faces[usize::from(*p >= panels)]).collect();
+        // An accordion's strip out: the panels in view (and next to it), nearest its middle first.
+        if self.design().strip[0] > 0.0 {
+            return self.strip.as_ref().map_or_else(Vec::new, |k| k.pages(self));
         }
         if book.leaves_shown() {
             book.live().iter().filter(|l| l.visible()).for_each(|l| add(l.leaf));
@@ -905,7 +890,7 @@ impl Stage {
         let slot = &mut self.slots[self.active];
         slot.book = book;
         // Its clasps stay as they are, and an accordion's strip (another binding's folds back in).
-        let strip = if design.binding == ACCORDION { slot.design.strip } else { Design::default().strip };
+        let strip = if design.binding == ACCORDION { slot.design.strip } else { [0.0; 6] };
         slot.design = Design { clasp_open: slot.design.clasp_open, strip, ..design };
         slot.mesh = None;
         self.fixed_dirty = true;
@@ -987,6 +972,10 @@ impl Stage {
     /// A wheel's travel over the shelf (CSS pixels): a sideways gesture moves the row along it. Returns
     /// whether the shelf took it.
     pub fn wheel(&mut self, dx: f32, dy: f32, t: f64) -> bool {
+        // An accordion's strip pulled out zooms (and pans) instead.
+        if self.strip_out() {
+            return self.strip_act(strip::Act::Wheel(dx, dy));
+        }
         if !self.can_browse() || dx.abs() < dy.abs() {
             return false;
         }
@@ -1319,33 +1308,22 @@ impl Stage {
     }
 
     /// An accordion's strip pulled out flat (`true`: opening the book first if it is shut), shown as a
-    /// frieze zoomed out to fit, or folded back between its boards (turned back over first). Returns
-    /// whether that changes anything.
+    /// frieze to zoom into and pan along, or folded back between its boards (turned back over first).
+    /// Returns whether that changes anything.
     pub fn unfold(&mut self, out: bool) -> bool {
-        let d = &self.slots[self.active].design;
-        if d.binding != ACCORDION || parts::binding().is_none() || self.row.is_some() || (d.strip[2] > 0.5) == out {
-            return false;
-        }
-        let d = &mut self.slots[self.active].design;
-        d.strip[2] = if out { 1.0 } else { 0.0 };
-        if !out {
-            d.strip[3] = 0.0;
-        } else if !self.is_open() {
-            self.set_open(true);
-        }
-        self.book_mut().set_hover(None);
-        true
+        self.strip_act(strip::Act::Unfold(out))
     }
 
     /// Turns an accordion's strip, pulled out flat, over (its other face up), or back. Returns whether
     /// it turns.
     pub fn turn_over(&mut self) -> bool {
-        let d = &mut self.slots[self.active].design;
-        if d.strip[2] < 0.5 {
-            return false;
-        }
-        d.strip[3] = 1.0 - d.strip[3];
-        true
+        self.strip_act(strip::Act::TurnOver)
+    }
+
+    /// Pans an accordion's strip, pulled out, by `panels` panels across the screen (to the right for
+    /// more than 0) and zooms it by `zoom` (more than 1: in). Returns whether it was out to move.
+    pub fn strip_view(&mut self, panels: f32, zoom: f32) -> bool {
+        self.strip_act(strip::Act::View(panels, zoom))
     }
 
     /// An accordion's strip: how far it is pulled out and how far turned over (0 … 1), and whether
@@ -1353,6 +1331,19 @@ impl Stage {
     pub fn strip(&self) -> [f32; 4] {
         let s = self.design().strip;
         [s[0], s[1], s[2], s[3]]
+    }
+
+    /// Asks the book in hand's strip (an accordion's, once the `strip` part is in; made the first
+    /// time) to act: whether it did (or took the input).
+    #[inline(never)]
+    fn strip_act(&mut self, act: strip::Act) -> bool {
+        if self.design().binding != ACCORDION || self.row.is_some() {
+            return false;
+        }
+        let Some(mut k) = self.strip.take().or_else(|| parts::strip().map(|b| (b.new)())) else { return false };
+        let r = k.act(self, act);
+        self.strip = Some(k);
+        r
     }
 
     /// Whether the book in hand's strip is out of its folds (pulled out, or on its way in or out).
@@ -1394,10 +1385,9 @@ impl Stage {
         let at = self.in_hand(raw);
         let (x, y) = (at.x, at.y);
         self.touch_press = touch;
-        // An accordion's strip pulled out flat takes every press, read mode's too (a click turns it over).
-        if self.strip_out() {
+        // An accordion's strip pulled out flat takes every press, read mode's too.
+        if self.strip_out() && self.strip_act(strip::Act::Down(at, t, id)) {
             self.pointer = Some(raw);
-            self.press = Some(Press::Strip { at, t });
             return true;
         }
         if let Some(r) = self.reader {
@@ -1436,15 +1426,11 @@ impl Stage {
             }
             return false;
         }
-        let hit = self.hit(at, false);
-        // An accordion open at its last panel: the board past it (which has nothing left to turn),
-        // pulled on to the left, pulls the strip out.
-        if let (Some(h), true) = (hit, self.design().binding == ACCORDION && parts::binding().is_some()) {
-            if h.edge.is_none() && !h.left && self.book().split() + 1 >= self.book().leaf_count() {
-                self.press = Some(Press::Pull { at });
-                return true;
-            }
+        // An accordion open at its last panel: the board past it pulls the strip out.
+        if self.strip_act(strip::Act::Down(at, t, id)) {
+            return true;
         }
+        let hit = self.hit(at, false);
         self.book_mut().pointer_down(x, y, hit, t * 1000.0)
     }
 
@@ -1468,6 +1454,9 @@ impl Stage {
             }
         }
         self.pointer = Some(raw);
+        if self.strip_act(strip::Act::Moved(at, t, id)) {
+            return;
+        }
         // Dragged off a tab: the press it would have been, from where it started.
         if let Some(Press::Tab { at: a, t: t0, .. }) = self.press {
             if (at - a).length() < books3d_sim::DRAG_SLOP {
@@ -1487,14 +1476,6 @@ impl Stage {
             }
         }
         match &mut self.press {
-            Some(Press::Strip { .. }) => return,
-            Some(Press::Pull { at: a }) => {
-                if a.x - at.x > PULL * self.css.x {
-                    self.press = None;
-                    self.unfold(true);
-                }
-                return;
-            }
             Some(Press::Book { at: a, max_move, .. }) => {
                 *max_move = max_move.max((at - *a).length());
                 if let Some(h) = &mut self.spin {
@@ -1511,9 +1492,6 @@ impl Stage {
                 return;
             }
             Some(Press::Tab { .. }) | None => {}
-        }
-        if self.strip_out() {
-            return;
         }
         if self.row.is_some() && !self.is_open() {
             // Over the shelf: the spine under the pointer comes forward; the books tilt after the mouse.
@@ -1554,20 +1532,15 @@ impl Stage {
     /// The pointer `id` lifted (`cancel`: it was lost).
     pub fn pointer_up_id(&mut self, t: f64, cancel: bool, id: u32) {
         self.touch_press = false;
+        if self.strip_act(strip::Act::Up(t, cancel, id)) {
+            return;
+        }
         if let Some(r) = self.reader {
             if r.up(self, t, cancel, id) {
                 return;
             }
         }
         match self.press.take() {
-            Some(Press::Strip { at: a, t: t0 }) => {
-                let moved = self.pointer.is_some_and(|p| (self.in_hand(p) - a).length() >= books3d_sim::DRAG_SLOP);
-                if !cancel && !moved && t - t0 < 0.5 {
-                    self.turn_over();
-                }
-                return;
-            }
-            Some(Press::Pull { .. }) => return,
             Some(Press::Tab { leaf, .. }) => {
                 if !cancel {
                     self.go_to(leaf);
@@ -1673,30 +1646,7 @@ impl Stage {
         self.book_mut().hold_open(lead < 1.0 || (clasped && clasp < 1.0));
         // An accordion's strip pulls out once the book is open, turns over once it is flat, and
         // folds back (turned back over first) before the book may shut.
-        let open_now = self.book().is_open() && self.book().cover_progress() >= 1.0;
-        // Flat, it spans 1.1 open spreads, or the view's width with a margin where that is narrower.
-        let d = &mut self.slots[self.active].design;
-        let wide = (0.92 * self.aspect / (SPREAD_SPAN * (d.size * d.size).min(1.0))).min(1.1);
-        d.strip[4] = wide;
-        let [u, turned, out, over, _] = d.strip;
-        let goal_u = match (out > 0.5, open_now, turned > 0.0) {
-            (true, true, _) => 1.0,
-            (true, false, _) | (false, _, true) => u,
-            (false, _, false) => 0.0,
-        };
-        let goal_t = if u >= 1.0 && out > 0.5 { over } else { 0.0 };
-        let toward = |x: f32, goal: f32, time: f32| {
-            if self.reduced_motion {
-                goal
-            } else if goal > x {
-                (x + dt / time).min(goal)
-            } else {
-                (x - dt / time).max(goal)
-            }
-        };
-        let stripping = u != goal_u || turned != goal_t;
-        d.strip[0] = toward(u, goal_u, UNFOLD_TIME);
-        d.strip[1] = toward(turned, goal_t, TURN_TIME);
+        let stripping = self.strip_act(strip::Act::Advance(dt));
         // A closed book on its own turns in the hand and its boards flap; opening, it lets go. On the
         // shelf it stays in the row.
         let shelf = self.row.is_some();
@@ -1835,7 +1785,9 @@ impl Stage {
         // The wall's shadow fades and softens as the book in hand comes forward off its plane.
         let dist = books3d_sim::smoothstep(2.0, 36.0, self.slots[self.active].model.w_axis.z - BOOK_Z);
         let wall_radius = p.radius * (1.0 + 1.69 * (1.0 + 2.25 * dist) * 0.06).max(0.25);
-        let wall_alpha = 0.855 * (1.0 - 0.5 * back / ROW_WALL_BACK) * (1.0 - 0.875 * dist) * (1.0 - 0.5 * self.book().cover_progress());
+        // (An accordion's strip pulled out, across the whole view, casts a lighter one.)
+        let wall_alpha =
+            0.855 * (1.0 - 0.5 * back / ROW_WALL_BACK) * (1.0 - 0.875 * dist) * (1.0 - 0.5 * self.book().cover_progress()) * (1.0 - 0.75 * d.strip[0]);
         gpu::Globals {
             view_proj: gpu::cols(self.draw_proj),
             light_view_proj: gpu::cols(light_proj * light_view),

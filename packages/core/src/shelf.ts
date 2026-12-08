@@ -77,7 +77,7 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
   const designs = books.map((b, i) => ({ ...contentDesign(contents[i], designOf(b)), open: false }));
   let params: Params = { ...DEFAULT_PARAMS, ...options.params };
   const all = new Float32Array(designs.length * designArray({}).length);
-  designs.forEach((d, i) => all.set(designArray(d, contents[i].dir === "rtl"), i * designArray({}).length));
+  designs.forEach((d, i) => all.set(designArray(d, contents[i].dir === "rtl", contents[i].pages?.length), i * designArray({}).length));
   const looks = designs.map(lookOf);
   const m = await mount(canvas, {
     designs: all,
