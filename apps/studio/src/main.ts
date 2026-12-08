@@ -1245,14 +1245,30 @@ if (!asShelf) {
   // constraint), and writes the snapped value back whenever it is refreshed: bound to the design
   // directly, a preset's 0.7 came back as 0.6956 (snapped from the default 0.4756) and showed as
   // modified. It is bound through a proxy that shows the shape to the step and made at a value on
-  // it, and that keeps the design's own value unless the knob is moved off it by a step.
+  // it, and that keeps the design's own value unless the knob is moved off it by a step. From a
+  // shape between steps (the default 0.6556, shown as 0.66), a step either way lands on the step
+  // next to it that way first: up to 0.66 (the shape it shows), down to 0.65.
+  // (The slider writes its own value again just after: that write is let go, and the knob shows the
+  // step it landed on.)
+  let landed: number | null = null;
   const shapeKnob = {
     get aspect() {
       return Math.round(design.aspect * 100) / 100;
     },
     set aspect(v: number) {
       const r = Math.round(v * 100) / 100;
-      if (r !== Math.round(design.aspect * 100) / 100) design.aspect = r;
+      const shown = Math.round(design.aspect * 100) / 100;
+      if (r === shown || r === landed) return;
+      landed = null;
+      const x = design.aspect * 100;
+      if (Math.abs(x - Math.round(x)) > 1e-6 && Math.abs(r - shown) < 0.015) {
+        design.aspect = (r > shown ? Math.ceil(x) : Math.floor(x)) / 100;
+        landed = r;
+        queueMicrotask(() => {
+          landed = null;
+          aspect.refresh();
+        });
+      } else design.aspect = r;
     },
   };
   const aspect = shape.addBinding(shapeKnob, "aspect", { label: "page shape", min: 0.4, max: 1.6, step: 0.01, format: (v: number) => v.toFixed(2) });
