@@ -126,6 +126,9 @@ async function embedImages(root: Element): Promise<void> {
   );
 }
 
+/** How long a page with pictures waits after its first draw, for WebKit to decode them (it takes about 50 ms). */
+const PICTURE_MS = 150;
+
 /** A book's pages as images: `ink` is the text colour. */
 export class PageRaster {
   readonly box: PageBox;
@@ -173,6 +176,13 @@ export class PageRaster {
     img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
     try {
       await img.decode();
+      // WebKit decodes a large picture inside a page image only once the page image is first drawn,
+      // after it says it is ready, and draws it blank till then: draw it once, small, and give it a
+      // moment.
+      if (root.querySelector("img")) {
+        document.createElement("canvas").getContext("2d")?.drawImage(img, 0, 0, 1, 1);
+        await new Promise((resolve) => setTimeout(resolve, PICTURE_MS));
+      }
       return img;
     } catch (e) {
       if (!this.warned) console.warn(`books3d: page ${n} could not be drawn`, e);

@@ -163,7 +163,7 @@ export function calendarPage(g: Geometry, m: number): string {
   const head = `<div style="display:flex;align-items:center;height:${(lead * 4).toFixed(1)}px">${kl}<span class="h-rub" style="margin-left:${(lead * 0.6).toFixed(1)}px;font-size:${(lead * 1.3).toFixed(1)}px">${MONTHS[m]}</span></div>`;
   const height = lead * (DAYS[m] + 4);
   const outer = x + width + 12;
-  const svg = `<svg class="h-svg" width="${g.w}" height="${g.h}">${bar(x - 9, top, 3.2, height)}${rinceaux([outer, top, g.w * 0.94 - outer, height], 40 + m, g.w * 0.085)}</svg>`;
+  const svg = `<svg class="h-svg" aria-hidden="true" width="${g.w}" height="${g.h}">${bar(x - 9, top, 3.2, height)}${rinceaux([outer, top, g.w * 0.94 - outer, height], 40 + m, g.w * 0.085)}</svg>`;
   return `${svg}<div class="h-cal" style="left:${x}px;top:${top}px;width:${width}px;font-size:${(lead * 0.78).toFixed(2)}px;line-height:${lead.toFixed(2)}px">${head}${rows}</div>`;
 }
 
@@ -195,7 +195,7 @@ const rubric = (text: string) => `<p class="h-rub">${esc(text)}</p>`;
 /** A section's opening: its rubric at the head of a page, a painted initial four lines high. */
 function opening(g: Geometry, heads: string[], text: string, colour: string, seed: number): string {
   const first = heads.map((h, i) => `<p class="h-rub h-head" ${i ? "" : `style="break-before: recto"`}>${esc(h)}</p>`).join("");
-  return `${first}<p class="h-open h-f">${painted(esc(text[0].toUpperCase()), g.lead * 3 - 2, colour, FAMILY, seed)}<span class="h-t">${esc(text.slice(1))}</span></p>`;
+  return `${first}<p class="h-open h-f">${painted(esc(text[0].toUpperCase()), g.lead * 3 - 2, colour, FAMILY, seed)}<span class="h-t"><span class="h-sr">${esc(text[0].toUpperCase())}</span>${esc(text.slice(1))}</span></p>`;
 }
 
 /** Splits a verse at its first `sep`, for a versicle and its response. */
@@ -255,5 +255,5 @@ export function textPage(g: Geometry, recto: boolean, cols: string[], seed: numb
     svg += bar(recto ? x + width + 6 : x - 9.2, y, 3.2, height);
   }
   const html = cols.map((c, i) => `<div class="h-col" style="left:${x + i * (g.col + g.gap)}px;top:${y}px">${c}</div>`).join("");
-  return `<svg class="h-svg" width="${g.w}" height="${g.h}">${svg}</svg>${html}`;
+  return `<svg class="h-svg" aria-hidden="true" width="${g.w}" height="${g.h}">${svg}</svg>${html}`;
 }

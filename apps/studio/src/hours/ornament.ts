@@ -177,7 +177,7 @@ export function painted(letter: string, size: number, colour: string, family: st
     leaves += ivy(cx * s, cy * s, a + (rand() - 0.5) * 0.3, s * 0.15, `fill:${rand() < 0.5 ? other : colour}`);
   }
   return (
-    `<svg class="h-init" width="${f(s)}" height="${f(s)}" viewBox="0 0 ${f(s)} ${f(s)}">` +
+    `<svg class="h-init" aria-hidden="true" width="${f(s)}" height="${f(s)}" viewBox="0 0 ${f(s)} ${f(s)}">` +
     `<rect x="0.5" y="0.5" width="${f(s - 1)}" height="${f(s - 1)}" style="fill:var(--gold)" stroke="${INK}" stroke-width="0.5"/>` +
     `<rect x="${f(s * 0.05)}" y="${f(s * 0.05)}" width="${f(s * 0.9)}" height="${f(s * 0.9)}" fill="none" stroke="${INK}" stroke-width="0.3"/>` +
     leaves +
@@ -195,6 +195,7 @@ export function ornamentCss(lead: number): string {
   background: radial-gradient(circle at 22% 24%, #fff 0 0.5px, transparent 0.9px) 0 0 / 4px 4px, linear-gradient(135deg, ${BLUE} 0 50%, ${ROSE} 50% 100%); }
 .h-ch.h-r { background: radial-gradient(circle at 22% 24%, #fff 0 0.5px, transparent 0.9px) 0 0 / 4px 4px, linear-gradient(135deg, ${ROSE} 0 50%, ${BLUE} 50% 100%); }
 .h-t { background: #fff; }
+.h-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .h-f::after { content: ""; float: left; width: 100%; margin-right: -100%; height: ${f(lead * 0.38)}px; margin-top: ${f(lead * 0.3)}px;
   background: radial-gradient(circle, var(--gold) 0 1.1px, transparent 1.4px) 2px 0 / 18px 100% repeat-x,
     repeating-linear-gradient(90deg, ${BLUE} 0 15px, var(--gold) 15px 18px, ${ROSE} 18px 33px, var(--gold) 33px 36px); }
