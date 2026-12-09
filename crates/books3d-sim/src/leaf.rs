@@ -83,6 +83,8 @@ pub struct LiveLeaf {
     pub(crate) hide_frames: u32,
     /// Inside a chunk turning over: the chunk draws it.
     pub(crate) chunked: bool,
+    /// A gathered chunk's top leaf, turning on it (`Some`), held by the press on the edge (`true`).
+    pub(crate) handoff: Option<bool>,
     curl: Curl,
     pub curl_uniforms: CurlUniforms,
     /// The posed chain in the page frame (stack offset included).
@@ -113,6 +115,7 @@ impl LiveLeaf {
             cursor_lift_offset: 0.0,
             hide_frames: 0,
             chunked: false,
+            handoff: None,
             curl: Curl::default(),
             curl_uniforms: CurlUniforms::default(),
             nodes: [Vec2::ZERO; NODES],
@@ -125,6 +128,11 @@ impl LiveLeaf {
         *self = Self::new(leaf, side);
         self.nodes = nodes;
         self.hide_frames = hide;
+    }
+
+    /// Whether it is a gathered chunk's top leaf, turning on the chunk.
+    pub fn is_handoff(&self) -> bool {
+        self.handoff.is_some()
     }
 
     /// Whether the leaf is drawn this frame.
@@ -211,6 +219,8 @@ impl LiveLeaf {
 
     /// The drag, hover and glide curl, and the uniforms the vertex shader takes.
     pub(crate) fn update_curl(&mut self, params: &Params, open: f32, dt: f32, fdt: f32, pointer_y: f32) {
+        // A gathered chunk's top leaf curls as one held while the press on the edge lasts.
+        let dragging = self.dragging || self.handoff == Some(true);
         let c = &mut self.curl;
         let open = clamp01(open);
         let full = params.curl_rad * open;
@@ -220,32 +230,33 @@ impl LiveLeaf {
         let side_snap = matches!(self.snap, Some(s) if s != FRAC_PI_2);
         let settled = (a < 0.05 || a > PI - 0.05) && w.abs() < 0.01;
         let was_glide = c.glide;
-        if self.dragging {
+        if dragging {
             c.was_dragged = true;
         } else if settled {
             c.was_dragged = false;
         }
         let hovered = self.hovered;
-        c.glide = open > 0.98 && !self.dragging && !hovered && side_snap && a > 0.15 && a < PI - 0.15 && w.abs() > 0.02;
-        if was_glide && !c.glide && !self.dragging && !hovered {
+        c.glide = open > 0.98 && !dragging && !hovered && side_snap && a > 0.15 && a < PI - 0.15 && w.abs() > 0.02;
+        if was_glide && !c.glide && !dragging && !hovered {
             c.curl = 0.0;
             c.angle = 0.0;
         }
-        let curl_target = if self.dragging || c.glide {
+        let curl_target = if dragging || c.glide {
             drag_a
         } else if hovered {
             hover_a
         } else {
             0.0
         };
-        if self.dragging {
+        if dragging {
             c.curl = ease_pf(c.curl, drag_a, 0.04, fdt);
         } else if hovered {
             c.curl = if c.curl > hover_a { hover_a } else { ease_pf(c.curl, hover_a, 0.06, fdt) };
         } else if c.glide {
             c.curl = ease_pf(c.curl, drag_a, 0.1, fdt);
         } else {
-            c.curl = ease_pf(c.curl, 0.0, 0.05, fdt);
+            // Let go of, a chunk's top leaf hands its curl on quickly.
+            c.curl = ease_pf(c.curl, 0.0, if self.handoff.is_some() { 0.18 } else { 0.05 }, fdt);
             if c.curl.abs() < 0.01 {
                 c.curl = 0.0;
             }
@@ -267,7 +278,7 @@ impl LiveLeaf {
         } else {
             (self.grab_v - 0.5) * 2.0 * tilt_max
         };
-        c.angle = ease_pf(c.angle, target, if self.dragging { 0.15 } else { 0.3 }, fdt);
+        c.angle = ease_pf(c.angle, target, if dragging { 0.15 } else { 0.3 }, fdt);
         if (c.angle - target).abs() < 1e-4 {
             c.angle = target;
         }

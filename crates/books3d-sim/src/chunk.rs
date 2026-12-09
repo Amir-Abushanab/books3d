@@ -3,6 +3,7 @@
 //! chunk; so does a bunch gathered at the fore-edge with the mouse and flicked over.
 
 use crate::curve::{clamp01, smoothstep};
+use crate::CurlUniforms;
 use std::f32::consts::PI;
 
 /// How the chunk is moving.
@@ -33,11 +34,18 @@ pub struct Chunk {
     pub gesture: bool,
     pub start_ms: f64,
     pub duration_ms: f32,
+    /// A gathered chunk's top leaf stays live and turns on it with its own curl (see `handoff`): the
+    /// roll the chunk takes on from it, and how high up the page it was held (0 at the foot).
+    pub curl: CurlUniforms,
+    pub grab_v: f32,
 }
 
 /// The lift at the spine at full lift: a jump's chunk, and a gathered one.
 const LIFT_TURN: f32 = 7.0 * PI / 180.0;
 const LIFT_GESTURE: f32 = 16.0 * PI / 180.0;
+/// A gathered chunk's twist at full lift: the corner nearer the hand rises this much more than the
+/// other.
+const TWIST: f32 = 26.0 * PI / 180.0;
 
 /// A jump of `count` leaves takes 700 ms, a little more the more there are, at most 1.1 s.
 pub fn duration_ms(count: usize) -> f32 {
@@ -66,6 +74,8 @@ impl Chunk {
             gesture,
             start_ms: now,
             duration_ms: duration_ms(hi - lo),
+            curl: CurlUniforms::default(),
+            grab_v: 0.5,
         }
     }
 
@@ -115,6 +125,29 @@ impl Chunk {
         let k = smoothstep(0.03, 0.9, self.angle() / PI);
         let amp = if self.gesture { LIFT_GESTURE } else { LIFT_TURN };
         (1.0 - 2.0 * k) * amp * self.lift * open2
+    }
+
+    /// A gathered chunk's leaf toward the reader (its first going forward, its last going back): it
+    /// stays live, drawn over the chunk, and the chunk curls with it.
+    pub fn handoff(&self) -> Option<usize> {
+        self.gesture.then(|| if self.forward { self.lo } else { self.hi - 1 })
+    }
+
+    /// The twist across the page's height (radians at the end nearer where it was held, none at the
+    /// other end), lifting away from whichever side it lies on: a gathered chunk's only.
+    pub fn twist(&self, open2: f32) -> f32 {
+        let k = smoothstep(0.03, 0.9, self.angle() / PI);
+        if self.gesture {
+            (1.0 - 2.0 * k) * TWIST * self.lift * open2
+        } else {
+            0.0
+        }
+    }
+
+    /// How far along the twist a height `v` (0 at the foot, 1 at the head) is: from the end away from
+    /// the hand (0) to the end nearer it (1).
+    pub fn twist_at(&self, v: f32) -> f32 {
+        clamp01(if self.grab_v >= 0.5 { v } else { 1.0 - v })
     }
 
     /// One frame of `dt` seconds at `now` ms. Returns true on the frame it lands.

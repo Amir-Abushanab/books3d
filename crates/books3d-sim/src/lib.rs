@@ -944,14 +944,12 @@ impl Book {
         self.apply_request();
         self.step_chunk(dt);
         self.place_window(false);
-        if let Some(c) = &self.chunk {
-            for l in &mut self.leaves {
-                l.chunked = c.contains(l.leaf);
-            }
-        } else {
-            for l in &mut self.leaves {
-                l.chunked = false;
-            }
+        // The chunk draws the leaves in it, but for a gathered chunk's top leaf, which turns on it.
+        let pressed = matches!(self.grip, Grip::Edge { .. });
+        let (lo, hi, handoff) = self.chunk.as_ref().map_or((0, 0, None), |c| (c.lo, c.hi, c.handoff()));
+        for l in &mut self.leaves {
+            l.handoff = (handoff == Some(l.leaf)).then_some(pressed);
+            l.chunked = (lo..hi).contains(&l.leaf) && l.handoff.is_none();
         }
         // Frames longer than 1/60 s run the controller in 60 Hz substeps, so a slow display turns
         // pages at the reference pace (the rules are written per 60 Hz frame).
@@ -959,10 +957,14 @@ impl Book {
         for _ in 0..substeps as usize {
             self.control(fdt / substeps);
         }
+        let chunk_angle = self.chunk.as_ref().map(Chunk::angle);
         for l in &mut self.leaves {
             l.render_angle = ease_pf(l.render_angle, l.angle, 0.85, fdt);
             if self.instant && !l.dragging {
                 l.render_angle = l.angle;
+            }
+            if let (Some(_), Some(a)) = (l.handoff, chunk_angle) {
+                (l.angle, l.render_angle, l.omega) = (a, a, 0.0);
             }
         }
         // Closed (and not turning a chunk): every leaf sits on its target.
@@ -1015,6 +1017,11 @@ impl Book {
                 l.curl_uniforms.amount *= cover_curl;
             }
             l.curl_uniforms.amount *= stock_curl;
+            // A gathered chunk takes on its top leaf's curl, which goes as they come down over.
+            if let Some(c) = self.chunk.as_mut().filter(|_| l.handoff.is_some()) {
+                l.curl_uniforms.amount *= 1.0 - smoothstep(0.6, 0.95, c.progress);
+                (c.curl, c.grab_v) = (l.curl_uniforms, l.grab_v);
+            }
         }
         self.update_cursor_lift(raw.min(0.25));
         self.pose();
@@ -1145,7 +1152,9 @@ impl Book {
         let flyers = self
             .leaves
             .iter()
-            .filter(|l| !l.dragging && l.brake_start.is_none() && matches!(l.snap, Some(s) if s != FRAC_PI_2 && (l.angle - s).abs() > 0.15))
+            .filter(|l| {
+                !l.dragging && l.handoff.is_none() && l.brake_start.is_none() && matches!(l.snap, Some(s) if s != FRAC_PI_2 && (l.angle - s).abs() > 0.15)
+            })
             .count();
         let mut turns = 0i32;
         let mut landed: Option<f32> = None;
@@ -1194,7 +1203,9 @@ impl Book {
                     l.snap = Some(0.0);
                 }
             }
-            if l.dragging {
+            if l.handoff.is_some() {
+                // A gathered chunk's top leaf turns on the chunk.
+            } else if l.dragging {
                 // 4. Follow the pointer: 60% of the gap per 60 Hz frame.
                 let prev = l.angle;
                 l.angle += (l.drag_target - l.angle) * (1.0 - 0.4f32.powf(fdt));
@@ -1496,6 +1507,10 @@ impl Book {
             c.tip = l.drag_flop * smoothstep(0.08, 0.3, pa.min(1.0 - pa)) * p.tip_flop;
             c.tip_u0 = p.tip_flop_from.clamp(0.0, 0.98);
             c.tip_pow = p.tip_flop_falloff.max(0.05);
+            // A gathered chunk's top leaf lifts at the spine with it.
+            if let Some(ch) = self.chunk.as_ref().filter(|_| l.handoff.is_some()) {
+                c.lift = ch.spine_lift(open2);
+            }
             let offset = (split - l.leaf as f32) * n + l.cursor_lift_offset;
             integrate(|u| c.theta(u), PAGE_WIDTH, offset, &mut l.nodes);
             for v in &mut l.nodes {

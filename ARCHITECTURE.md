@@ -82,7 +82,7 @@ Dragging the closed book turns it in the hand (`spin.rs`). It carries on with th
 
 ### Chunks
 
-A jump of more than three leaves turns as one chunk: a block of leaves posed with the same curve as a single leaf, lifted at the spine. Meanwhile the reading position slides through it and the live leaves inside it are hidden. Hovering a block's fore-edge gathers the leaves up to the one under the pointer; a flick or click sends them over.
+A jump of more than three leaves turns as one chunk: a block of leaves posed with the same curve as a single leaf, lifted at the spine. Meanwhile the reading position slides through it and the live leaves inside it are hidden. Hovering a block's fore-edge gathers the leaves up to the one under the pointer; a flick or click sends them over. A gathered chunk's top leaf stays live and turns on it, curling as a held leaf while the press lasts; the chunk takes on that curl (rolled on the CPU as the leaf shader rolls a leaf, over 12 rows up the page) and twists about the spine, the corner nearer the hand rising up to 26° more while it is lifted.
 
 ### Shelf
 

@@ -290,6 +290,8 @@ just above it:
 | | `strip` (new) | | 6,475 / 6,479 |
 | Vellum's leaves cockled in their shape, by their own vertex entry points and pipelines | main module | 118,770 / 757,740 | 119,242 / 757,912 |
 | A yapp's corners closed: lips mitred, turned in over a rounded corner | `binding` | 9,327 / 9,330 | 9,697 / 9,708 |
+| Turns set off at once, the live window running on past leaves in the air (the riffle's pace, the release curl and the hold-back reverted first) | main module | 119,242 / 757,912 | 118,776 / 758,215 |
+| A gathered chunk's top leaf turns on it, and the chunk curls with it and twists | main module | 118,776 / 758,215 | 120,336 / 760,017 |
 
 The strip's code is a part of its own, `strip`, downloaded with an accordion (`Design::needs`), so
 the other bindings' `binding` part is back to its size before the strip. The main module keeps the

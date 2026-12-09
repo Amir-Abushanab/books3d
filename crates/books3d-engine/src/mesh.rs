@@ -4,7 +4,7 @@
 
 use crate::gpu::{Draw, Pipe};
 use crate::{BOARD_SQUARE, SPINE_BULGE};
-use books3d_sim::{Book, LiveLeaf, BLOCK_NODES, BOARD, NODES, PAGE_HEIGHT, PAGE_WIDTH};
+use books3d_sim::{Book, CurlUniforms, LiveLeaf, BLOCK_NODES, BOARD, PAGE_HEIGHT, PAGE_WIDTH};
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 use std::f32::consts::PI;
@@ -43,11 +43,17 @@ fn tangent(nodes: &[Vec2], k: usize) -> Vec2 {
 /// page frame), where the vertex shader puts it (`deform` in book.wgsl): rolled by the curl beyond
 /// its pivot line, laid along its chain (a cubic Hermite through the nodes), off neither face.
 pub(crate) fn on_leaf(l: &LiveLeaf, x: f32, y: f32) -> Vec3 {
+    rolled(&l.nodes, &l.curl_uniforms, x, y)
+}
+
+/// A point on a page lying along the curve through `n` (nodes evenly spread across it), rolled by the
+/// curl `c`, as `on_leaf`.
+#[inline(never)]
+fn rolled(n: &[Vec2], c: &CurlUniforms, x: f32, y: f32) -> Vec3 {
     let (w, h) = (PAGE_WIDTH, PAGE_HEIGHT);
-    let seg = w / (NODES - 1) as f32;
-    let n = &l.nodes;
-    let tangent = |i: usize| (n[(i + 1).min(NODES - 1)] - n[i.saturating_sub(1)]).normalize_or(Vec2::X);
-    let c = l.curl_uniforms;
+    let nodes = n.len();
+    let seg = w / (nodes - 1) as f32;
+    let tangent = |i: usize| (n[(i + 1).min(nodes - 1)] - n[i.saturating_sub(1)]).normalize_or(Vec2::X);
     let dir = Vec2::new(c.angle.cos(), c.angle.sin());
     // The curl: the page rolled about the pivot line, beyond it.
     let xi = (Vec2::new(x, y) - Vec2::new(c.pivot_u * w, (c.pivot_v - 0.5) * h)).dot(dir);
@@ -69,8 +75,8 @@ pub(crate) fn on_leaf(l: &LiveLeaf, x: f32, y: f32) -> Vec3 {
     // The chain under the rolled point.
     let x_land = x + along * dir.x;
     let uc = (x_land / w).clamp(0.0, 1.0);
-    let k = uc * (NODES - 1) as f32;
-    let i0 = (k as usize).min(NODES - 2);
+    let k = uc * (nodes - 1) as f32;
+    let i0 = (k as usize).min(nodes - 2);
     let t = k - i0 as f32;
     let (m0, m1) = (tangent(i0) * seg, tangent(i0 + 1) * seg);
     let (t2, t3) = (t * t, t * t * t);
@@ -113,6 +119,35 @@ pub(crate) fn pack_layers(shown: f32, under: f32) -> f32 {
     (shown + 1.0) + 4096.0 * (under + 1.0)
 }
 
+/// Rows up a gathered chunk's page height: it rolls and twists there, unlike a block.
+const CHUNK_ROWS: usize = 12;
+
+/// A gathered chunk's three layers (as `Block::layers`) as points over the page, `CHUNK_ROWS` + 1 rows
+/// of `BLOCK_NODES` from the foot: each rolled by the curl its top leaf (turning over it) hands it, as
+/// that leaf is, then twisted about the spine, rising toward the end of its height nearer where it was
+/// held. None for a jump's chunk, or with none.
+#[inline(never)]
+fn chunk_grid(book: &Book) -> Option<[Vec<Vec3>; 3]> {
+    let c = book.chunk().filter(|c| c.gesture)?;
+    let open = book.page_progress();
+    let twist = c.twist(open * open);
+    let b = book.block(2);
+    let spine = b.layers[1][0];
+    Some(std::array::from_fn(|layer| {
+        let mut g = Vec::with_capacity((CHUNK_ROWS + 1) * BLOCK_NODES);
+        for r in 0..=CHUNK_ROWS {
+            let v = r as f32 / CHUNK_ROWS as f32;
+            let (sin, cos) = (twist * c.twist_at(v)).sin_cos();
+            for k in 0..BLOCK_NODES {
+                let p = rolled(&b.layers[layer], &c.curl, PAGE_WIDTH * k as f32 / (BLOCK_NODES - 1) as f32, (v - 0.5) * PAGE_HEIGHT);
+                let d = Vec2::new(p.x, p.z) - spine;
+                g.push(Vec3::new(spine.x + d.x * cos - d.y * sin, p.y, spine.y + d.x * sin + d.y * cos));
+            }
+        }
+        g
+    }))
+}
+
 /// The page faces of both blocks and of a chunk turning over, for the page shader: the face toward
 /// the reader (or, closed, toward the other half) and the one underneath, with their layers in the
 /// page store (`layer_of` a page id). The chunk is drawn in front of the stacks it leaves (a
@@ -122,6 +157,7 @@ pub(crate) fn block_faces(book: &Book, _: &crate::Design, layer_of: &dyn Fn(f32)
     let h = PAGE_HEIGHT;
     let leaves = book.leaf_count();
     let zine = book.paper_covers();
+    let grid = chunk_grid(book);
     let mut chunk = 0;
     for side in 0..3 {
         let units = if side == 2 { CHUNK_UNITS } else { BLOCK_UNITS };
@@ -140,6 +176,24 @@ pub(crate) fn block_faces(book: &Book, _: &crate::Design, layer_of: &dyn Fn(f32)
             let bleed = if shown < 0.0 { 0.0 } else { 1.0 };
             let page = [shown, under, if back { 1.0 } else { 0.0 }, pack_layers(layer_of(shown), layer_of(under))];
             let s = if back { -1.0 } else { 1.0 };
+            if let Some(g) = grid.as_ref().filter(|_| side == 2) {
+                // Normals across the grid, between the neighbours either side.
+                let at = |k: usize, r: usize| g[layer][r * BLOCK_NODES + k];
+                let v = |k: usize, r: usize| {
+                    let across = at((k + 1).min(BLOCK_NODES - 1), r) - at(k.saturating_sub(1), r);
+                    let up = at(k, (r + 1).min(CHUNK_ROWS)) - at(k, r.saturating_sub(1));
+                    let uv = Vec2::new(k as f32 / (BLOCK_NODES - 1) as f32, r as f32 / CHUNK_ROWS as f32);
+                    let mut v = vtx(at(k, r), 0.0, across.cross(up).normalize_or(Vec3::Z) * s, bleed, uv, page);
+                    v.a2[3] = units;
+                    v
+                };
+                for r in 0..CHUNK_ROWS {
+                    for k in 0..BLOCK_NODES - 1 {
+                        quad(out, v(k, r), v(k + 1, r), v(k, r + 1), v(k + 1, r + 1));
+                    }
+                }
+                continue;
+            }
             let v = |k: usize, up: bool| {
                 let n = left_normal(tangent(prof, k)) * s;
                 let y = if up { 0.5 * h } else { -0.5 * h };
@@ -171,12 +225,19 @@ pub(crate) const CHUNK_UNITS: f32 = -160.0;
 pub(crate) fn block_edges(book: &Book, _: &crate::Design, out: &mut Vec<Vertex>) {
     let (w, h) = (PAGE_WIDTH, PAGE_HEIGHT);
     let leaves = book.leaf_count() as f32;
+    let grid = chunk_grid(book);
     for side in 0..3 {
         let b = book.block(side);
         if b.hi <= b.lo {
             continue;
         }
         let left = side == 0;
+        // A point of the block: layer, node across and row up (`rows` of them; a gathered chunk's
+        // rolled and twisted).
+        let g = grid.as_ref().filter(|_| side == 2);
+        let rows = if g.is_some() { CHUNK_ROWS } else { 1 };
+        let p =
+            |layer: usize, k: usize, r: usize| g.map_or_else(|| at(b.layers[layer][k], (r as f32 / rows as f32 - 0.5) * h), |g| g[layer][r * BLOCK_NODES + k]);
         let f = 0.125 + 0.875 * ((b.hi - b.lo) as f32 / leaves).clamp(0.0, 1.0);
         let tex_x = |layer: usize| {
             let s = layer as f32 * 0.5;
@@ -196,11 +257,11 @@ pub(crate) fn block_edges(book: &Book, _: &crate::Design, out: &mut Vec<Vertex>)
         // How shut the block's board is (1 shut … 0 open past 0.12 rad): it shades the edges beside it.
         let occ = if side < 2 { 1.0 - books3d_sim::smoothstep01(book.board_angles()[side] / 0.12) } else { 0.0 };
         // Head and foot: the cross-section between the layers.
-        for (y, ny) in [(0.5 * h, 1.0), (-0.5 * h, -1.0)] {
+        for (y, ny, r) in [(0.5 * h, 1.0, rows), (-0.5 * h, -1.0, 0)] {
             let n = Vec3::new(0.0, ny, 0.0);
             let v = |layer: usize, k: usize| {
                 let u = k as f32 / (BLOCK_NODES - 1) as f32;
-                vtx(at(b.layers[layer][k], y), 0.0, n, occ, Vec2::new(tex_x(layer), u), ao(layer, k, y, true))
+                vtx(p(layer, k, r), 0.0, n, occ, Vec2::new(tex_x(layer), u), ao(layer, k, y, true))
             };
             for layer in 0..2 {
                 for k in 0..BLOCK_NODES - 1 {
@@ -212,12 +273,14 @@ pub(crate) fn block_edges(book: &Book, _: &crate::Design, out: &mut Vec<Vertex>)
         for (k, outward) in [(BLOCK_NODES - 1, 1.0), (0, -1.0)] {
             let t = tangent(&b.layers[1], k) * outward;
             let n = Vec3::new(t.x, 0.0, t.y);
-            let v = |layer: usize, up: bool| {
-                let y = if up { 0.5 * h } else { -0.5 * h };
-                vtx(at(b.layers[layer][k], y), 0.0, n, occ, Vec2::new(tex_x(layer), if up { 1.0 } else { 0.0 }), ao(layer, k, y, false))
+            let v = |layer: usize, r: usize| {
+                let up = r as f32 / rows as f32;
+                vtx(p(layer, k, r), 0.0, n, occ, Vec2::new(tex_x(layer), up), ao(layer, k, (up - 0.5) * h, false))
             };
             for layer in 0..2 {
-                quad(out, v(layer, false), v(layer + 1, false), v(layer, true), v(layer + 1, true));
+                for r in 0..rows {
+                    quad(out, v(layer, r), v(layer + 1, r), v(layer, r + 1), v(layer + 1, r + 1));
+                }
             }
         }
     }

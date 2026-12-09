@@ -1859,6 +1859,10 @@ impl Stage {
             if l.angle > 0.0 && l.angle < PI {
                 d -= if c == 0.0 { 24.0 } else { 6.0 } * l.angle.cos().abs();
             }
+            // A gathered chunk's top leaf, turning on it, in front of it.
+            if l.is_handoff() {
+                d = d.min(-220.0);
+            }
             let paper = book.paper_covers();
             let front = mesh::page_id(l.leaf, leaves, true, paper);
             let back = mesh::page_id(l.leaf, leaves, false, paper);

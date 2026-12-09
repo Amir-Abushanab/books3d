@@ -916,6 +916,47 @@ fn a_flick_or_a_click_on_the_gathered_edge_turns_it_over() {
     }
 }
 
+#[test]
+fn a_gathered_chunks_top_leaf_turns_on_it_and_the_chunk_curls_and_twists_with_it() {
+    // Gathered at the edge, the bunch's top leaf stays live (the rest are the chunk's), lies at the
+    // chunk's angle and lifts with it; pressed, it curls as a held leaf does and the chunk takes on its
+    // curl; the chunk twists across its height while lifted, the corner nearer the hand rising more;
+    // let go, the leaf's curl goes quickly, and it lands with the chunk.
+    let mut r = Run::new(120, 10, 60.0);
+    hover_edge(&mut r, Some(19));
+    r.frames(20);
+    let c = r.book.chunk().expect("gathered");
+    assert_eq!(c.handoff(), Some(10));
+    let open2 = r.book.page_progress().powi(2);
+    assert!(c.twist(open2) > 0.3, "{}", c.twist(open2));
+    let top = r.leaf(10);
+    assert!(top.visible() && top.is_handoff());
+    assert!(r.book.live().iter().filter(|l| (11..20).contains(&l.leaf)).all(|l| !l.visible()));
+    let hit = Hit { left: false, u: 0.98, v: 0.3, edge: Some(19) };
+    assert!(r.book.pointer_down(1000.0, 400.0, Some(hit), r.now));
+    r.frames(20);
+    let (leaf, chunk) = (r.leaf(10).curl_uniforms, r.book.chunk().expect("held").curl);
+    assert!(leaf.amount > 3.0, "{leaf:?}");
+    assert_eq!(leaf, chunk);
+    for k in 1..=3 {
+        r.book.pointer_move(1000.0 - 20.0 * k as f32, 400.0, hit, 1200.0, r.now + 16.0 * f64::from(k));
+    }
+    r.frame();
+    r.book.pointer_up(r.now, false);
+    let mut prev = r.leaf(10).curl_uniforms.amount;
+    for _ in 0..10 {
+        r.frame();
+        let (l, c) = (r.leaf(10), r.book.chunk().expect("turning"));
+        assert!((l.angle - c.angle()).abs() < 1e-6 && l.visible());
+        // Facing the reader (short of 80°), its roll only goes.
+        assert!(l.angle > 1.4 || l.curl_uniforms.amount <= prev + 1e-4, "the top leaf's curl grew after letting go");
+        prev = l.curl_uniforms.amount;
+    }
+    r.settle(5.0);
+    assert_eq!(r.book.split(), 20);
+    assert!(r.book.chunk().is_none() && r.book.live().iter().all(|l| !l.is_handoff()));
+}
+
 /// A shelf of `n` books of a few widths, `sel` face-out, seen as a 1280 × 800 view sees its row.
 fn shelf(n: usize, sel: usize) -> Row {
     let widths = (0..n).map(|i| [2.2, 1.7, 2.9, 2.5][i % 4]).collect();
