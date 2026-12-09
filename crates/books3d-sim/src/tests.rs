@@ -1572,28 +1572,52 @@ fn rustle(hz: f32, presses: &[(f64, bool)]) -> Vec<Vec<(usize, f32, bool)>> {
 }
 
 #[test]
-fn rustling_through_the_pages_never_jerks_a_leaf_in_the_air() {
-    // Turns asked for while others are in the air fly them together at the riffle's pace. A leaf
-    // eases to that pace and keeps it until it lands: it used to jump to it in one frame when another
-    // leaf set off, and drop back to a lone leaf's when the others landed (or a click braked it).
+fn a_riffle_flies_at_its_pace_while_others_fly_and_a_lone_leaf_springs() {
+    // While more than one leaf flies, each moves at the riffle's pace, 0.18 rad a 60 Hz frame, from
+    // the frame the next sets off; as soon as only one is left in the air it is back on its spring,
+    // which drops its speed at once.
     for hz in [60.0, 144.0] {
-        for (gap, click) in [(100.0, false), (250.0, false), (400.0, false), (200.0, true)] {
-            let presses: Vec<_> = (0..8).map(|i| (f64::from(i) * gap, click)).collect();
-            let frames = rustle(hz, &presses);
+        for gap in [100.0, 250.0] {
+            let mut r = Run::new(60, 20, hz);
+            let t0 = r.now;
+            let (mut next, mut paced, mut dropped) = (0, 0, false);
             let per = 60.0 / hz;
-            let mut worst = 0.0f32;
-            for k in 2..frames.len() {
-                for &(leaf, a, _) in &frames[k] {
-                    let at = |f: &Vec<(usize, f32, bool)>| f.iter().find(|l| l.0 == leaf).map(|l| l.1);
-                    let (Some(b), Some(c)) = (at(&frames[k - 1]), at(&frames[k - 2])) else { continue };
-                    let mid = |x: f32| x > 0.3 && x < PI - 0.3;
-                    if mid(a) && mid(b) && mid(c) {
-                        // Radians per 60 Hz frame, per 60 Hz frame.
-                        worst = worst.max(((a - b) - (b - c)).abs() / (per * per));
+            while r.now - t0 < 3000.0 {
+                let turned = next < 6 && r.now - t0 >= f64::from(next) * gap;
+                if turned {
+                    r.book.flip(1);
+                    next += 1;
+                }
+                let flying = |b: &Book| {
+                    b.live()
+                        .iter()
+                        .filter(|l| !l.dragging && l.brake_start.is_none() && matches!(l.snap, Some(s) if s != FRAC_PI_2 && (l.angle - s).abs() > 0.15))
+                        .count()
+                };
+                let flyers = flying(&r.book);
+                let before: Vec<_> = r.book.live().iter().map(|l| (l.leaf, l.angle, l.omega, l.snap)).collect();
+                r.frame();
+                if turned {
+                    continue;
+                }
+                for &(leaf, a, w, snap) in &before {
+                    let Some(snap) = snap.filter(|&s| s != FRAC_PI_2) else { continue };
+                    let Some(l) = r.book.live().iter().find(|l| l.leaf == leaf) else { continue };
+                    let step = (l.angle - a).abs();
+                    if (snap - a).abs() <= RIFFLE_SPEED * per + 1e-4 || (snap - a).abs() < 0.15 {
+                        continue;
+                    }
+                    if flyers > 1 {
+                        assert!((step - RIFFLE_SPEED * per).abs() < 1e-4, "{hz} Hz, {gap} ms: leaf {leaf} moved {step} at {a} with {flyers} in the air");
+                        paced += 1;
+                    } else if flyers == 1 && (w.abs() - RIFFLE_SPEED).abs() < 1e-6 {
+                        // The frame after the last other leaf landed: off the riffle's pace at once.
+                        assert!(RIFFLE_SPEED - step / per > 0.005, "{hz} Hz, {gap} ms: leaf {leaf} kept the pace alone ({step})");
+                        dropped = true;
                     }
                 }
             }
-            assert!(worst < 0.04, "{hz} Hz, a {} every {gap} ms: a leaf's speed jumped {worst} rad/frame", if click { "click" } else { "turn" });
+            assert!(paced > 10 && dropped, "{hz} Hz, {gap} ms: {paced} frames at the pace, dropped {dropped}");
         }
     }
 }

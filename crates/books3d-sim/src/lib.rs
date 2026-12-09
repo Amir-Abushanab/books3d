@@ -87,11 +87,9 @@ const LAND_GATHER: f32 = 0.0006;
 /// A leaf counts as landed (for a host's sound) as it comes within this of its stack: where its shape
 /// has all but stopped changing.
 const LAND_CUE: f32 = 0.3;
-/// Several leaves in the air at once (a riffle) fly at this pace, radians per 60 Hz frame, each
-/// easing to it at `RIFFLE_EASE` of the difference a frame: a leaf already on its way speeds up to
-/// it, and keeps it until it lands, instead of jumping to it and back.
+/// Several leaves in the air at once (a riffle) fly at this pace, radians per 60 Hz frame, for as
+/// long as more than one flies; a lone leaf is back on its spring.
 const RIFFLE_SPEED: f32 = 0.18;
-const RIFFLE_EASE: f32 = 0.2;
 
 /// How a book is bound (a zine is set apart, by `Book::set_zine`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -1243,18 +1241,16 @@ impl Book {
                         if self.instant && b.is_none() {
                             l.angle = snap;
                             l.omega = 0.0;
-                        } else if snap != FRAC_PI_2 && (l.riffling || (flyers > 1 && b.is_none())) {
-                            // The riffle: the leaf's speed eases to the riffle's pace (it never jumps
-                            // there, nor back to a lone leaf's when the others have landed); a press
-                            // eases it to a stop over the brake's 400 ms.
-                            l.riffling = true;
-                            l.omega = ease_pf(l.omega, s * RIFFLE_SPEED * torque, RIFFLE_EASE, fdt);
-                            let step = l.omega * fdt;
-                            if step * s >= d {
+                        } else if flyers > 1 && b.is_none() {
+                            // The riffle: while more than one leaf flies, each moves at the riffle's
+                            // pace toward its side.
+                            let step = RIFFLE_SPEED * fdt;
+                            if d <= step {
                                 l.angle = snap;
                                 l.omega = 0.0;
                             } else {
-                                l.angle += step;
+                                l.angle += s * step;
+                                l.omega = RIFFLE_SPEED * s;
                             }
                         } else {
                             let accel = 0.008 * s * d.min(FRAC_PI_2).sin() * fdt * torque;
@@ -1283,9 +1279,6 @@ impl Book {
                         let after = (snap - l.angle).abs();
                         if snap != FRAC_PI_2 && d >= LAND_CUE && after < LAND_CUE {
                             landed = Some(landed.unwrap_or(0.0).max((d - after) / fdt.max(1e-4) * 60.0));
-                        }
-                        if l.angle == snap && l.omega == 0.0 {
-                            l.riffling = false;
                         }
                         if d < 0.005 && l.omega.abs() < 5e-4 {
                             l.angle = snap;
@@ -1643,7 +1636,6 @@ impl Book {
         let snap_before = l.snap;
         l.snap = None;
         l.dragging = true;
-        l.riffling = false;
         l.trail_origin = if l.angle > FRAC_PI_2 { PI } else { 0.0 };
         l.grab_u = hit.u;
         l.grab_v = hit.v;
@@ -1729,7 +1721,7 @@ impl Book {
                     if let Some(i) = self.pick(hit.left, false) {
                         for (j, l) in self.leaves.iter_mut().enumerate() {
                             if j != i && l.brake_start.is_some() {
-                                l.unbrake(false);
+                                l.unbrake();
                             }
                         }
                         self.lock(i, hit, x0, y0);
@@ -1772,10 +1764,9 @@ impl Book {
             }
             Grip::Brake { t0, left, max_move, .. } => {
                 let click = !cancel && max_move < 5.0 && t - t0 < 400.0;
-                let turns = click && !self.zine_cover(left);
                 for l in &mut self.leaves {
                     if l.brake_start.is_some() {
-                        l.unbrake(turns);
+                        l.unbrake();
                     }
                 }
                 if click {
@@ -1846,7 +1837,7 @@ impl Book {
         if let Some(i) = self.pick(left, true) {
             for (j, l) in self.leaves.iter_mut().enumerate() {
                 if j != i && l.brake_start.is_some() {
-                    l.unbrake(false);
+                    l.unbrake();
                 }
             }
             let l = &self.leaves[i];
