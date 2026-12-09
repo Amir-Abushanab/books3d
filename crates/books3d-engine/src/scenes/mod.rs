@@ -7,6 +7,7 @@
 
 pub(crate) mod bin;
 pub(crate) mod boxes;
+pub(crate) mod spiral;
 pub(crate) mod stack;
 
 use crate::parts::{RowSpec, Shelf};

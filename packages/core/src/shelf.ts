@@ -13,7 +13,7 @@ export interface ShelfOptions {
   books: ShelfBook[];
   /** The one in hand at the start (default 0). */
   selected?: number;
-  /** How the books are laid out (see `ShelfScene`): `row` (the default), `stack` or `crate`. An unknown one is the row; to change it, destroy the shelf and create it again. */
+  /** How the books are laid out (see `ShelfScene`): `row` (the default), `stack`, `crate` or `spiral`. An unknown one is the row; to change it, destroy the shelf and create it again. */
   scene?: ShelfScene;
   params?: Partial<Params>;
   /** Which build to run. `auto` (the default) takes WebGPU when the browser has a usable adapter. */

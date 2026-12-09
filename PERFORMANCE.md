@@ -300,6 +300,9 @@ just above it:
 | | `stack` (the scenery now in the shared chunk) | 6,696 / 6,747 | 3,172 / 3,176 |
 | | `bin` (new) | | 3,013 / 3,016 |
 | | shared: the scenes' scenery and adapter (`bin`, `stack`) (new) | | 4,181 / 4,225 |
+| The spiral bookcase: the books wound up round a column, turned to the front | main module | 121,352 / 759,849 | 121,377 / 760,142 |
+| | `spiral` (new) | | 2,114 / 2,102 |
+| | shared: the scenes' scenery and adapter (`bin`, `spiral`, `stack`) | 4,181 / 4,225 | 4,210 / 4,249 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split

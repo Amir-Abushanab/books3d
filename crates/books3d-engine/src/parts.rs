@@ -16,7 +16,8 @@
 //! - `scroll`: a scroll's sheet and rollers (`crate::scroll`);
 //! - `read`: read mode, for phones (`books3d_sim::ReadView` and the stage's touch handling);
 //! - `spin`: the closed book turned in the hand, its boards flapping (`books3d_sim::Spin`);
-//! - `stack`, `bin`: the shelf's scenes (`crate::scenes`): a stack and a crate. Their split points are reached only from
+//! - `stack`, `bin`, `spiral`: the shelf's scenes (`crate::scenes`): a stack, a crate and a spiral
+//!   bookcase. Their split points are reached only from
 //!   the `shelf` part's code (`ShelfKit::load`), so their loaders are in that part, not the main
 //!   module.
 //!
@@ -42,13 +43,26 @@ pub enum Part {
     Strip,
     Stack,
     Bin,
+    Spiral,
 }
 
 impl Part {
-    pub const ALL: [Part; 11] =
-        [Part::Shelf, Part::Binding, Part::Details, Part::Thumbs, Part::Metal, Part::Scroll, Part::Read, Part::Spin, Part::Strip, Part::Stack, Part::Bin];
+    pub const ALL: [Part; 12] = [
+        Part::Shelf,
+        Part::Binding,
+        Part::Details,
+        Part::Thumbs,
+        Part::Metal,
+        Part::Scroll,
+        Part::Read,
+        Part::Spin,
+        Part::Strip,
+        Part::Stack,
+        Part::Bin,
+        Part::Spiral,
+    ];
     /// The shelf's scenes, in `BookView.create`'s order after the row.
-    pub const SCENES: [Part; 2] = [Part::Stack, Part::Bin];
+    pub const SCENES: [Part; 3] = [Part::Stack, Part::Bin, Part::Spiral];
     /// The parts a book's design may need (`Design::needs`).
     pub const DRAWN: [Part; 6] = [Part::Binding, Part::Details, Part::Thumbs, Part::Metal, Part::Scroll, Part::Strip];
 
@@ -66,6 +80,7 @@ impl Part {
             Part::Strip => "strip",
             Part::Stack => "stack",
             Part::Bin => "bin",
+            Part::Spiral => "spiral",
         }
     }
 
@@ -292,7 +307,7 @@ pub(crate) struct ShelfKit {
     loaded: fn(Part) -> bool,
 }
 
-static SCENES: [OnceLock<NewScene>; 2] = [OnceLock::new(), OnceLock::new()];
+static SCENES: [OnceLock<NewScene>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
 
 fn scene(part: Part) -> Option<&'static OnceLock<NewScene>> {
     Part::SCENES.iter().position(|p| *p == part).map(|i| &SCENES[i])
@@ -314,7 +329,8 @@ fn load_scene(part: Part) -> std::pin::Pin<Box<dyn std::future::Future<Output = 
         }
         let new = match part {
             Part::Stack => stack_part().await,
-            _ => bin_part().await,
+            Part::Bin => bin_part().await,
+            _ => spiral_part().await,
         };
         new.map(|f| _ = cell.set(f)).is_ok()
     })
@@ -337,6 +353,11 @@ fn stack_part() -> Result<NewScene, ChunkUnavailable> {
 #[wasm_split_helpers::wasm_split(bin, fallible)]
 fn bin_part() -> Result<NewScene, ChunkUnavailable> {
     Ok(crate::scenes::bin::new)
+}
+
+#[wasm_split_helpers::wasm_split(spiral, fallible)]
+fn spiral_part() -> Result<NewScene, ChunkUnavailable> {
+    Ok(crate::scenes::spiral::new)
 }
 
 /// The `binding` part: a zine's rules, the other bindings', and what they draw.
@@ -483,7 +504,7 @@ pub async fn load(part: Part) -> Result<(), LoadError> {
         Part::Spin if SPIN.get().is_none() => _ = SPIN.set(spin_part().await.map_err(err)?),
         Part::Strip if STRIP.get().is_none() => _ = STRIP.set(strip_part().await.map_err(err)?),
         // A scene's part, loaded by the `shelf` part (loaded first).
-        Part::Stack | Part::Bin => {
+        Part::Stack | Part::Bin | Part::Spiral => {
             if let Some(k) = SHELF.get() {
                 if !(k.load)(part).await {
                     return Err(LoadError { part });
@@ -507,7 +528,7 @@ pub fn loaded(part: Part) -> bool {
         Part::Read => READ.get().is_some(),
         Part::Spin => SPIN.get().is_some(),
         Part::Strip => STRIP.get().is_some(),
-        Part::Stack | Part::Bin => SHELF.get().is_some_and(|k| (k.loaded)(part)),
+        Part::Stack | Part::Bin | Part::Spiral => SHELF.get().is_some_and(|k| (k.loaded)(part)),
     }
 }
 

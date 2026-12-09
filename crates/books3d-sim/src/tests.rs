@@ -2602,3 +2602,32 @@ fn a_crate_flips_the_books_before_the_one_in_hand_forward_and_a_pull_lets_go_fal
     bin.place(&lead, 0.0, &mut out);
     assert_eq!(out[4], scenes::stance(&lead[4]));
 }
+
+#[test]
+fn a_spiral_bookcase_winds_its_books_up_round_the_column_and_hides_none_it_lets_be_picked() {
+    use scenes::{spiral, spiral::Spiral, Dims};
+    let dims: Vec<Dims> = (0..30).map(|i| Dims { width: [2.2, 1.7, 2.9][i % 3], face: 15.0, height: 20.0, depth: 13.0 }).collect();
+    let mut row = Row::new(dims.iter().map(|d| d.width).collect(), 10).with_ends(false);
+    row.view(16.75 * 1.6, 0.11, 800.0 / 33.5);
+    let spiral = Spiral::new(dims);
+    let shelved = placed(&row);
+    let mut out = Vec::new();
+    spiral.place(&shelved, 0.11, &mut out);
+    // The book in hand at the front, face-out; round to the right the books climb, to the left they sink.
+    assert!((out[10].at.x - 0.11).abs() < 1e-4 && out[10].turn == 1.0);
+    assert!(out[11].at.y > out[10].at.y && out[9].at.y < out[10].at.y);
+    // Each spine stands on the circle, facing out.
+    for (b, p) in shelved.iter().zip(&out).filter(|(b, _)| b.turn == 0.0) {
+        let theta = Spiral::angle(b.x - 0.11);
+        let spine = p.at + p.frame * glam::Vec3::Z * 6.5 - spiral::axis(0.11);
+        assert!((Vec2::new(spine.x, spine.z).length() - spiral::RADIUS).abs() < 1e-3);
+        assert!((spine.x.atan2(spine.z) - theta).abs() < 1e-3 || theta.abs() > 3.0);
+        assert_eq!(p.pick, theta.cos() > -0.2);
+    }
+    assert!(out.iter().any(|p| !p.pick));
+    // Come forward to open, it is exactly where the row would put it.
+    let mut lead = shelved.clone();
+    lead[10].lead = 1.0;
+    spiral.place(&lead, 0.11, &mut out);
+    assert_eq!(out[10], scenes::stance(&lead[10]));
+}

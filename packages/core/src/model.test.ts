@@ -164,6 +164,7 @@ describe("model", () => {
     expect(sceneOf(undefined)).toBe("row");
     expect(upright("stack")).toBe(true);
     expect(upright("crate")).toBe(true);
+    expect(upright("spiral")).toBe(false);
     expect(partsFor({ designs: new Float32Array(designArray({ open: false })), contents: [{}], scene: "crate" }, false)).toEqual(["shelf", "bin"]);
     expect(upright("row")).toBe(false);
     const books = { designs: new Float32Array([...designArray({ open: false }), ...designArray({ open: false, binding: "paperback" })]), contents: [{}, {}] };
