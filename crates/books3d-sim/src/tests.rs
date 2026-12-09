@@ -1447,9 +1447,11 @@ fn a_turned_book_comes_to_rest() {
 }
 
 #[test]
-fn letting_go_of_a_page_keeps_its_curl() {
-    // A page dragged most of the way up and let go, the pointer still over the book (a mouse): the
-    // hand hands its curl, twist and span over to the flight, so nothing on the page jumps.
+fn a_page_let_go_of_flies_with_the_flights_curl() {
+    // A page dragged most of the way up and let go, the pointer still over the book (a mouse): held, it
+    // rolls with the twist of where it is held (V 0.3: −12.6°) and a span widened by how far in from the
+    // fore-edge (U 0.7); flying, it rolls as one held at its fore-edge (the plain span) with its fold
+    // tilted by the pointer's height, at least 30° (the pointer a tenth below the middle: −30°).
     let mut b = Book::new(18, 4, 1.0, Params::default());
     let mut t = 0.0;
     let frame = |b: &mut Book, t: &mut f64| {
@@ -1476,15 +1478,21 @@ fn letting_go_of_a_page_keeps_its_curl() {
     let curl = |b: &Book| b.live().iter().find(|l| l.leaf == leaf).expect("live").curl_uniforms;
     let held = curl(&b);
     assert!(held.amount > 5.0, "{held:?}");
+    let p = Params::default();
+    assert!((held.angle - (-0.4 * p.fold_tilt_deg.to_radians())).abs() < 0.01, "{held:?}");
+    assert!((held.span - p.span * 1.36).abs() < 0.01, "{held:?}");
     b.pointer_up(t, false);
-    let mut prev = held;
-    for i in 0..8 {
+    let mut flight = None;
+    for _ in 0..40 {
         frame(&mut b, &mut t);
         let c = curl(&b);
-        let jump = ((c.amount - prev.amount).abs(), (c.angle - prev.angle).abs(), (c.span - prev.span).abs());
-        assert!(jump.0 < 0.5 && jump.1 < 0.05 && jump.2 < 0.5, "frame {i} after letting go: {prev:?} -> {c:?}");
-        prev = c;
+        if c.span == p.span {
+            flight = Some(c);
+        }
     }
+    let flight = flight.expect("the leaf flies");
+    assert!((flight.angle + 30f32.to_radians()).abs() < 0.01, "{flight:?}");
+    assert!(flight.amount > 0.5, "{flight:?}");
     // And it turns over and comes to rest once the pointer has left.
     b.set_hover(None);
     for _ in 0..200 {

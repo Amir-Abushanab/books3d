@@ -72,7 +72,7 @@ A press takes the top leaf of that side. Dragging maps the pointer's travel to a
 
 ### Curl
 
-While a page is held, hovered or flying, the vertex shader rolls it about a line near the fore-edge, lifting only away from the stack and tilted with where it is held. On release, the hand's roll blends into the flight's. The whole book also leans toward the page under the cursor, the leaves and blocks curling back against the lean so the fore-edges stay put and the gutter rolls.
+While a page is held, hovered or flying, the vertex shader rolls it about a line near the fore-edge, lifting only away from the stack and tilted with where it is held. Let go, it flies on rolling as a page held at its fore-edge does, its fold tilted with the pointer's height, by 30° at least. The whole book also leans toward the page under the cursor, the leaves and blocks curling back against the lean so the fore-edges stay put and the gutter rolls.
 
 ### Boards, opening and the closed book
 
