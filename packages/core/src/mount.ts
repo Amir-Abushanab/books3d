@@ -55,13 +55,13 @@ async function hasWebGPU(): Promise<boolean> {
 
 /**
  * The engine's lazily loaded parts (crates/books3d-engine/src/parts.rs): each is a wasm chunk that
- * downloads the first time a book needs it. `shelf`: a row of books; `stack`, `bin` (a crate) and `spiral`: a shelf's scenes;
+ * downloads the first time a book needs it. `shelf`: a row of books; `stack`, `bin` (a crate), `spiral` and `babel`: a shelf's scenes;
  * `spin`: the closed book turned in the hand, its boards
  * flapping; `read`: read mode on a phone; and those a design's binding and details draw with
  * (`designParts`): `binding` (a zine's rules, and what other bindings draw), `details` (a paperback's
  * spine, ribbons, headbands, a jacket, a top binding), `thumbs`, `metal` and `scroll`.
  */
-type Part = "shelf" | "stack" | "bin" | "spiral" | "spin" | "read" | DrawnPart;
+type Part = "shelf" | "stack" | "bin" | "spiral" | "babel" | "spin" | "read" | DrawnPart;
 
 /** What the page uses of a build (both builds have the same). */
 interface Engine {

@@ -43,6 +43,7 @@ describe("labels and announcements", () => {
     expect(instructions("crate", true)).toMatch(/^The arrow keys flip through the crate; drag down to flip forward, or pull the book in hand up/);
     expect(instructions("spiral", true)).toMatch(/^Left and right arrow keys turn the bookcase round to the next book\. Click/);
     expect(label(at(0, false, 2), { ...shelf, scene: "spiral" })).toBe("Spiral bookcase of 8 books. In hand: Built to Last, 3 of 8, closed.");
+    expect(label(at(0, false, 2), { ...shelf, scene: "babel" })).toBe("Library shelf of 8 books. In hand: Built to Last, 3 of 8, closed.");
     expect(instructions(null, true)).toMatch(/^Click or press Enter to open the book/);
     expect(instructions("stack", false)).toBe(
       "The arrow keys step up through the stack, pile by pile; drag up or down to move through it; drag a book to turn it over.",

@@ -9,6 +9,7 @@
 use crate::shelf::{Shelved, ROW_Y};
 use glam::{Mat4, Quat, Vec3};
 
+pub mod babel;
 pub mod bin;
 pub mod spiral;
 pub mod stack;

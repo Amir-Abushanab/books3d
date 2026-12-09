@@ -424,13 +424,13 @@ export type DrawnPart = "binding" | "details" | "thumbs" | "metal" | "scroll" | 
 /**
  * How a shelf lays out its books: `row`, standing spine-out in one row (the default); `stack`, lying
  * in piles on a table; `crate`, standing face-forward in a crate, flipped through as records are; `spiral`, round a spiral bookcase that turns to bring each to the
- * front.
+ * front; `babel`, on the eye-level shelf of a hexagonal gallery of the Library of Babel.
  */
-export type ShelfScene = "row" | "stack" | "crate" | "spiral";
+export type ShelfScene = "row" | "stack" | "crate" | "spiral" | "babel";
 
 /** The scenes in the engine's order (`BookView.create`'s `scene` is 1 + the index), and their parts. */
-export const SCENES: readonly ShelfScene[] = ["row", "stack", "crate", "spiral"];
-export const SCENE_PARTS = { row: null, stack: "stack", crate: "bin", spiral: "spiral" } as const;
+export const SCENES: readonly ShelfScene[] = ["row", "stack", "crate", "spiral", "babel"];
+export const SCENE_PARTS = { row: null, stack: "stack", crate: "bin", spiral: "spiral", babel: "babel" } as const;
 
 /** A scene asked for, as the shelf takes it: an unknown one is the row. */
 export const sceneOf = (s: unknown): ShelfScene => (SCENES.includes(s as ShelfScene) ? (s as ShelfScene) : "row");

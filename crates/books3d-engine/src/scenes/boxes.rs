@@ -4,9 +4,14 @@
 
 use glam::Vec3;
 
-/// The box kinds (`scenery.wgsl`): wood, and a round one (its sides' normals turn round its y).
+/// The box kinds (`scenery.wgsl`): wood, plain, stone, a round one (its sides' normals turn round its
+/// y), a lamp, and a row of books' spines.
 pub(crate) const WOOD: f32 = 0.0;
+pub(crate) const PLAIN: f32 = 1.0;
+pub(crate) const STONE: f32 = 2.0;
 pub(crate) const ROUND: f32 = 3.0;
+pub(crate) const LAMP: f32 = 4.0;
+pub(crate) const SPINES: f32 = 5.0;
 
 /// One box: its middle and kind, and its three half-axes, each with a channel of its colour (sRGB).
 pub(crate) type Box3 = [[f32; 4]; 4];

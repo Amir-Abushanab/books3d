@@ -2631,3 +2631,23 @@ fn a_spiral_bookcase_winds_its_books_up_round_the_column_and_hides_none_it_lets_
     spiral.place(&lead, 0.11, &mut out);
     assert_eq!(out[10], scenes::stance(&lead[10]));
 }
+
+#[test]
+fn the_library_of_babels_camera_stands_back_and_comes_back_to_the_stages_own() {
+    use scenes::babel::Babel;
+    let eye = glam::Vec3::new(0.11, -1.32, 54.0);
+    let target = glam::Vec3::new(0.11, -1.32, -36.13);
+    // Browsing, the camera stands back from the wall with a wider view; as the book comes forward to
+    // open it eases back, and at 1 it is the stage's own exactly.
+    let (view, at) = Babel::camera(eye, target, 0.11, 0.0);
+    assert!(view != glam::Mat4::IDENTITY && at.z < eye.z && at.y > -1.16);
+    let mut last = at;
+    for k in 1..=20 {
+        let (_, e) = Babel::camera(eye, target, 0.11, k as f32 / 20.0);
+        assert!(e.distance(last) < 10.0, "{k}");
+        last = e;
+    }
+    assert_eq!(Babel::camera(eye, target, 0.11, 1.0), (glam::Mat4::IDENTITY, eye));
+    // A wall long enough for every book, 32 to a shelf at least.
+    assert!(Babel::new(40.0).side >= 100.0 && Babel::new(300.0).side > 300.0);
+}

@@ -152,7 +152,7 @@ const pageOut = $<HTMLOutputElement>("page");
 // `?read` forces the phone's read mode (otherwise it is on for a coarse pointer on a narrow screen).
 const readMode = query.has("read") ? true : "auto";
 const reading = readMode === true || (matchMedia("(pointer: coarse)").matches && innerWidth < 700);
-// `?shelf` shows a shelf of sample books instead of the one being designed; `?shelf=stack` (or `crate`, `spiral`)
+// `?shelf` shows a shelf of sample books instead of the one being designed; `?shelf=stack` (or `crate`, `spiral`, `babel`)
 // in one of its scenes.
 const asShelf = query.has("shelf");
 let shelfScene: ShelfScene = SCENES.includes(query.get("shelf") as ShelfScene) ? (query.get("shelf") as ShelfScene) : "row";

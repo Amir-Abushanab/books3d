@@ -5,6 +5,7 @@
 //! its axes swapped; each frame it places the books its own way (`books3d_sim::scenes`), and draws its
 //! scenery after them.
 
+pub(crate) mod babel;
 pub(crate) mod bin;
 pub(crate) mod boxes;
 pub(crate) mod spiral;

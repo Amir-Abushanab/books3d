@@ -57,7 +57,7 @@ fn load_error(e: LoadError) -> JsValue {
 }
 
 /// Loads a lazily loaded part of the engine (`shelf`, `binding`, `details`, `thumbs`, `metal`, `scroll`,
-/// `read`, `spin`, `strip`, or a shelf's scene once `shelf` is: `stack`, `bin`, `spiral`): its
+/// `read`, `spin`, `strip`, or a shelf's scene once `shelf` is: `stack`, `bin`, `spiral`, `babel`): its
 /// wasm chunk downloads the first time. Rejects with an error named
 /// `Books3dLoadError` when it couldn't be downloaded (a later call tries again).
 #[wasm_bindgen]
@@ -71,7 +71,7 @@ impl BookView {
     /// Starts the GPU on `canvas` (sized by the page, in device pixels) with a feel
     /// (`Params::from_slice` layout) and either one design (`Design::from_slice` layout, `scene` 0) or,
     /// for a shelf, several one after another with `selected` in hand, in a row (`scene` 1) or one of
-    /// its scenes (2 a stack, 3 a crate, 4 a spiral bookcase). Loads the parts
+    /// its scenes (2 a stack, 3 a crate, 4 a spiral bookcase, 5 the Library of Babel). Loads the parts
     /// of the engine they need (`load_part`), rejecting with a `Books3dLoadError` when one couldn't be
     /// downloaded.
     pub async fn create(canvas: web_sys::HtmlCanvasElement, design: &[f32], params: &[f32], scene: u32, selected: u32) -> Result<BookView, JsValue> {

@@ -303,6 +303,10 @@ just above it:
 | The spiral bookcase: the books wound up round a column, turned to the front | main module | 121,352 / 759,849 | 121,377 / 760,142 |
 | | `spiral` (new) | | 2,114 / 2,102 |
 | | shared: the scenes' scenery and adapter (`bin`, `spiral`, `stack`) | 4,181 / 4,225 | 4,210 / 4,249 |
+| The Library of Babel: a hexagonal gallery round the row, its camera standing back | main module | 121,377 / 760,142 | 121,431 / 760,329 |
+| | `shelf` | 6,888 / 6,902 | 6,938 / 6,946 |
+| | `babel` (new) | | 4,144 / 4,141 |
+| | shared: the scenes' scenery (now with rows of spines and a far fog) and adapter (`babel`, `bin`, `spiral`, `stack`) | 4,210 / 4,249 | 4,587 / 4,614 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split
@@ -322,7 +326,14 @@ module. A scene's scenery has its own shader module and pipeline, made by the pa
 draws, so the books' shader is untouched; the shader's text travels with the part that uses it. Once
 two scenes draw scenery, the box scenery (its code, its shader's text) and what the scenes share is a
 chunk of its own, downloaded with whichever scene comes first; the main module took 134 B with the
-crate (its part's loader's import, and the async loaders' code laid out again).
+crate (its part's loader's import, and the async loaders' code laid out again). Babel first cost the main module 606 B: its field of view taken with a tangent at run time pulled in
+the float functions' large-argument reduction (1,081 raw bytes, shared with the main module's sine
+and cosine), and its placing repeated the row's (a `Vec` extend both parts then shared). Its zoom is a
+constant scale now, and the row's own placing stands; the main module took 54 B with it.
+
+Frame times while the shelf steps (1280 × 800, DPR 2, Chromium, a 120 Hz screen, arrow keys every 250
+ms), median and p95: the row 8.3 (9.4) ms on WebGPU and 16.6 (41.6) ms on WebGL; the Library of Babel
+on WebGL 8.4 (24.9) ms, its books smaller on screen than the row's and its room a few hundred boxes.
 
 The strip's code is a part of its own, `strip`, downloaded with an accordion (`Design::needs`), so
 the other bindings' `binding` part is back to its size before the strip. The main module keeps the

@@ -4,7 +4,9 @@
 // first, so `Globals` here must match book.wgsl's (a test checks it).
 //
 // Each box: its middle (w: its kind) and its three half-axes (w: its colour, sRGB). Kinds: 0 wood (the
-// grain along x), 1 plain, 2 stone, 3 round (a column: its sides' normals turn round y), 4 a lamp.
+// grain along x), 1 plain, 2 stone, 3 round (a column: its sides' normals turn round y), 4 a lamp, 5 a
+// row of books' spines on a shelf (along x, their tops up y, facing +z; the colour seeds them). Far
+// off, everything fades into the dark (a library's depths; nearer than that, nothing changes).
 
 const PI: f32 = 3.14159265;
 
@@ -170,6 +172,24 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
     } else if (kind > 1.5 && kind < 2.5) {
         let s = noise(q.xz * 0.9 + q.y * 0.3) * 0.6 + noise(q.xy * 3.1 + q.z) * 0.4;
         albedo *= 0.86 + 0.22 * s;
+    } else if (kind > 4.5) {
+        // Spines: a book every 2.8 or so, its height, colour and a gilt band from its index.
+        let k = floor(q.x / 2.8 + 100.0);
+        let seed = dot(in.look.rgb, vec3<f32>(17.0, 31.0, 7.0));
+        let h = hash(vec2<f32>(k, seed));
+        let top = 0.55 + 0.4 * hash(vec2<f32>(seed, k));
+        let u = fract(q.x / 2.8 + 100.0);
+        if (q.y > (top * 2.0 - 1.0) * 10.0 || u < 0.04 || u > 0.96) {
+            discard;
+        }
+        var leather = array<vec3<f32>, 6>(vec3<f32>(0.42, 0.16, 0.12), vec3<f32>(0.30, 0.22, 0.14), vec3<f32>(0.18, 0.26, 0.20), vec3<f32>(0.20, 0.22, 0.32), vec3<f32>(0.52, 0.40, 0.24), vec3<f32>(0.26, 0.14, 0.18));
+        let pick = leather[u32(h * 5.999)];
+        let band = abs(q.y - (top * 2.0 - 1.0) * 10.0 + 2.5);
+        albedo = pick * pick * (0.6 + 0.5 * hash(vec2<f32>(k, 3.0))) * (0.75 + 0.5 * sin(u * PI));
+        if (band < 0.25) {
+            albedo = vec3<f32>(0.55, 0.42, 0.18);
+            gloss = 0.3;
+        }
     } else if (kind > 3.5) {
         return vec4<f32>(standard_out(albedo * 3.0), 1.0);
     }
@@ -182,5 +202,6 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
     let sl = normalize(g.spot_pos.xyz - in.world);
     let cone = smoothstep(g.spot_dir.w, g.spot_color.w, dot(sl, g.spot_dir.xyz));
     c += light(n, v, sl, g.spot_color.rgb * cone, albedo, gloss);
-    return vec4<f32>(standard_out(c), 1.0);
+    let fog = 1.0 - exp(-max(distance(g.eye.xyz, in.world) - 160.0, 0.0) / 220.0);
+    return vec4<f32>(standard_out(mix(c, vec3<f32>(0.035, 0.027, 0.02), fog)), 1.0);
 }

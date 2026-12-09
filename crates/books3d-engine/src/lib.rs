@@ -233,6 +233,8 @@ impl Default for Design {
 const FOV_Y: f32 = 18.0 * PI / 180.0;
 const EYE: Vec3 = Vec3::new(0.11, -1.32, 54.0);
 const PIVOT: Vec3 = Vec3::new(0.11, -1.32, -36.13);
+/// The camera as a scene that moves it starts from: eye, target, vertical field of view.
+pub(crate) const CAMERA: (Vec3, Vec3, f32) = (EYE, PIVOT, FOV_Y);
 /// The book's vertical centre bias and the plane it sits on.
 const CENTRE_Y: f32 = -1.481_904;
 const BOOK_Z: f32 = -36.0;
