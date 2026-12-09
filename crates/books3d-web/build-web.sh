@@ -20,7 +20,7 @@ cd "$(dirname "$0")"
 WASM=../../target/wasm32-unknown-unknown/web/books3d_web.wasm
 OUT=../../packages/core/wasm
 BUDGET_pkg=${BUDGET_pkg:-119300}
-BUDGET_pkg_webgl=${BUDGET_pkg_webgl:-758000}
+BUDGET_pkg_webgl=${BUDGET_pkg_webgl:-758400}
 # Each chunk's budget, the same in both builds (a shared chunk_<n> takes BUDGET_chunk).
 BUDGET_split_shelf=${BUDGET_split_shelf:-5600}
 BUDGET_split_spin=${BUDGET_split_spin:-2600}

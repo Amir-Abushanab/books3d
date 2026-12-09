@@ -49,6 +49,9 @@ pub use zine::{Rules as ZineRules, Zine, ZINE};
 pub const WINDOW: usize = 6;
 /// The most leaves a zine has.
 pub const ZINE_MAX: usize = 32;
+/// The most leaves live at once: past the window, a leaf still in the air stays live until it lands
+/// (turns quicker than leaves land run the window ahead of them), up to this many.
+const LIVE_MAX: usize = ZINE_MAX;
 /// Turned leaves kept live behind the reading position.
 const LOOK_BEHIND: usize = 2;
 /// A page's size in scene units.
@@ -225,8 +228,6 @@ pub struct Book {
     /// The reading index: leaves lying on the left.
     split: usize,
     requested: Option<usize>,
-    /// The turn asked for waits for a leaf still in the air (see `apply_request`).
-    held_back: bool,
     direction: i32,
     leaves: Vec<LiveLeaf>,
     page_changed: bool,
@@ -315,7 +316,6 @@ impl Book {
             thickness: thickness.max(0.05),
             split,
             requested: None,
-            held_back: false,
             direction: 1,
             leaves: Vec::new(),
             page_changed: false,
@@ -664,11 +664,6 @@ impl Book {
     fn request_turn(&mut self, dir: i32) -> bool {
         // A turn asked for while opening turns from where it shows (the endpapers).
         self.opening_to = None;
-        // While a turn waits for a leaf in the air, more turns the same way don't pile up behind it: a
-        // held key riffles as fast as the leaves clear the window, and stops when it is let go.
-        if self.held_back && self.requested.is_some_and(|r| (r > self.split) == (dir > 0)) {
-            return true;
-        }
         let from = self.requested.unwrap_or(self.split) as i64;
         let to = (from + i64::from(dir)).clamp(0, self.leaf_count as i64 - 1) as usize;
         if to as i64 == from {
@@ -793,15 +788,7 @@ impl Book {
         }
         let Some(to) = self.requested.take() else { return };
         let from = self.split;
-        self.held_back = false;
         if to == from {
-            return;
-        }
-        // Turning now would take a leaf still in the air out of the window (it would vanish into its
-        // block mid-turn): the turn waits for it to land.
-        if to.abs_diff(from) <= 3 && self.drops_flying(to) {
-            self.requested = Some(to);
-            self.held_back = true;
             return;
         }
         if to.abs_diff(from) > 3 && self.open >= 0.94 {
@@ -833,58 +820,57 @@ impl Book {
         }
     }
 
-    /// Whether moving the reading index to `to` would take a leaf still in the air out of the window.
-    fn drops_flying(&self, to: usize) -> bool {
-        let w = self.leaves.len();
-        let forward = to > self.split;
-        self.leaves.iter().any(|l| {
-            let out = if forward { to.saturating_sub(l.leaf) > w - 1 } else { l.leaf.saturating_sub(to) > w - 1 };
-            out && !l.rests_on(if forward { PI } else { 0.0 })
-        })
-    }
-
-    /// Slides the window of live leaves toward the reading position, recycling a leaf from one end to
-    /// the other once it has settled (or fallen too far behind).
+    /// Slides the window of live leaves to the reading position at once. A leaf that leaves it goes
+    /// once it rests on its side (at once, `force`d); one still in the air stays live, the window
+    /// running on past it with leaves of its own, until it lands (up to `LIVE_MAX` leaves, past which
+    /// the farthest goes).
     fn place_window(&mut self, force: bool) {
-        let w = self.leaves.len();
         let first = self.window_first();
-        let reading = self.reading_target();
-        for _ in 0..self.leaf_count {
-            let cur = self.leaves[0].leaf;
-            if cur == first {
-                break;
-            }
-            if first > cur {
-                let l = &self.leaves[0];
-                let settled = l.rests_on(PI);
-                let behind = self.split.saturating_sub(l.leaf) > w - 1;
-                if !(force || settled || behind) {
-                    break;
-                }
-                let next = self.leaves[w - 1].leaf + 1;
-                let mut l = self.leaves.remove(0);
-                l.reset(next, 0.0, 3);
-                self.pose_leaf(&mut l, -reading);
-                self.leaves.push(l);
+        let last = first + self.window() - 1;
+        while self.leaves.first().is_some_and(|l| l.leaf < first && (force || l.rests_on(PI))) {
+            self.leaves.remove(0);
+        }
+        while self.leaves.last().is_some_and(|l| l.leaf > last && (force || l.rests_on(0.0))) {
+            self.leaves.pop();
+        }
+        if self.leaves.is_empty() {
+            self.leaves.push(self.fresh(first));
+        }
+        while let Some(next) = self.leaves.last().map(|l| l.leaf + 1).filter(|&n| n <= last) {
+            let l = self.fresh(next);
+            self.leaves.push(l);
+        }
+        while let Some(prev) = self.leaves[0].leaf.checked_sub(1).filter(|&p| p >= first) {
+            let l = self.fresh(prev);
+            self.leaves.insert(0, l);
+        }
+        while self.leaves.len() > LIVE_MAX {
+            if self.leaves[0].leaf < first {
+                self.leaves.remove(0);
             } else {
-                let l = &self.leaves[w - 1];
-                let settled = l.rests_on(0.0);
-                let ahead = l.leaf.saturating_sub(self.split) > w - 1;
-                if !(force || settled || ahead) {
-                    break;
-                }
-                let prev = cur - 1;
-                let mut l = self.leaves.pop().expect("window is never empty");
-                l.reset(prev, PI, 3);
-                self.pose_leaf(&mut l, 1.0 - reading);
-                self.leaves.insert(0, l);
+                self.leaves.pop();
             }
         }
+        // The per-leaf arrays follow the window's size (a leaf beyond it lies on its stack, unfolded).
+        let n = self.leaves.len();
+        let drop = self.drop_scale.last().copied().unwrap_or(0.0);
+        self.drop_scale.resize(n, drop);
+        self.tip_fold.resize(n, 0.0);
         if let Grip::Drag { leaf, .. } = self.grip {
             if self.slot(leaf).is_none() {
                 self.grip = Grip::Idle;
             }
         }
+    }
+
+    /// Leaf `leaf` made live, lying flat on its side (hidden its first 3 frames).
+    fn fresh(&self, leaf: usize) -> LiveLeaf {
+        let left = leaf < self.split;
+        let mut l = LiveLeaf::new(leaf, if left { PI } else { 0.0 });
+        l.hide_frames = 3;
+        let reading = self.reading_target();
+        self.pose_leaf(&mut l, if left { 1.0 - reading } else { -reading });
+        l
     }
 
     /// Poses a freshly recycled leaf flat on its side with curl amplitude `live_curl`.

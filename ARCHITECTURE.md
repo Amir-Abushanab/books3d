@@ -64,7 +64,7 @@ Every rule in the physics is written per 60 Hz frame and applied through `60·dt
 
 ### Leaves
 
-There is no cloth solver. Six leaves around the reading position are live; the rest of the book is two blocks, one either side. Each live leaf has one number, its angle at the spine (0 lying right, π lying left), driven by a damped spring toward the side it belongs on. The spring is heavily damped near the end, and the leaf keeps a minimum speed over the last degrees so it lands exactly and the book can sleep. When several leaves are in the air they move at a shared steady pace. A leaf never passes the one above it, and a turn that would push a flying leaf out of the window waits for it to land.
+There is no cloth solver. Six leaves around the reading position are live; the rest of the book is two blocks, one either side. Each live leaf has one number, its angle at the spine (0 lying right, π lying left), driven by a damped spring toward the side it belongs on. The spring is heavily damped near the end, and the leaf keeps a minimum speed over the last degrees so it lands exactly and the book can sleep. When several leaves are in the air they move at a shared steady pace. A leaf never passes the one above it. A turn sets off at once and the window moves with it; a leaf still in the air that it leaves behind stays live until it lands.
 
 Each frame a leaf's shape across the page is an analytic curve of its tangent angle, θ(u), integrated into 33 points at equal arclength. Every leaf keeps its length and neighbours nest without crossing. The blocks and the boards under them come from the same curve.
 

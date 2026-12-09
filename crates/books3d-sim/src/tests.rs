@@ -1551,34 +1551,6 @@ fn a_turn_lands_once_for_the_sound() {
     assert_eq!(b.landings().0, after);
 }
 
-/// Runs `presses` (ms after the start: a turn forward, or a click on the right page held 70 ms) at
-/// `hz`, and returns each frame's live leaves as (leaf, angle, resting on its side).
-fn rustle(hz: f32, presses: &[(f64, bool)]) -> Vec<Vec<(usize, f32, bool)>> {
-    let mut r = Run::new(60, 20, hz);
-    let t0 = r.now;
-    let right = Hit { left: false, u: 0.8, v: 0.5, edge: None };
-    let mut ups = Vec::new();
-    let mut next = 0;
-    let mut frames = Vec::new();
-    while r.now - t0 < 4000.0 {
-        while next < presses.len() && t0 + presses[next].0 <= r.now {
-            if presses[next].1 {
-                r.book.pointer_down(900.0, 480.0, Some(right), r.now);
-                ups.push(r.now + 70.0);
-            } else {
-                r.book.flip(1);
-            }
-            next += 1;
-        }
-        if ups.first().is_some_and(|&t| t <= r.now) {
-            r.book.pointer_up(ups.remove(0), false);
-        }
-        r.frame();
-        frames.push(r.book.live().iter().map(|l| (l.leaf, l.angle, l.rests_on(PI) || l.rests_on(0.0))).collect());
-    }
-    frames
-}
-
 #[test]
 fn a_riffle_flies_at_its_pace_while_others_fly_and_a_lone_leaf_springs() {
     // While more than one leaf flies, each moves at the riffle's pace, 0.18 rad a 60 Hz frame, from
@@ -1631,23 +1603,35 @@ fn a_riffle_flies_at_its_pace_while_others_fly_and_a_lone_leaf_springs() {
 }
 
 #[test]
-fn a_held_key_never_drops_a_leaf_in_the_air() {
-    // A turn every 33 ms (a held arrow key) is quicker than the leaves clear the window: a turn that
-    // would take a leaf still in the air out of the window waits for it to land, where it used to
-    // vanish into the stack mid-turn.
+fn a_held_key_turns_at_once_and_never_drops_a_leaf_in_the_air() {
+    // A turn every 33 ms (a held arrow key) is quicker than the leaves land: each turn sets off the
+    // frame it is asked for, and the window of live leaves runs on with the reading position, keeping
+    // every leaf still in the air live until it lands (where one used to vanish into the stack
+    // mid-turn), then goes back to its six.
     for hz in [60.0, 144.0] {
-        let presses: Vec<_> = (0..30).map(|i| (f64::from(i) * 33.0, false)).collect();
-        let frames = rustle(hz, &presses);
-        for k in 1..frames.len() {
-            for &(leaf, a, rests) in &frames[k - 1] {
-                let gone = !frames[k].iter().any(|l| l.0 == leaf);
-                assert!(!gone || rests, "{hz} Hz, frame {k}: leaf {leaf} left the window at {a}");
+        let mut r = Run::new(60, 20, hz);
+        let t0 = r.now;
+        let (mut next, mut most) = (0u32, 0);
+        let mut prev: Vec<(usize, f32, bool)> = Vec::new();
+        while r.now - t0 < 4000.0 {
+            if next < 30 && r.now - t0 >= f64::from(next) * 33.0 {
+                r.book.flip(1);
+                next += 1;
             }
+            r.frame();
+            assert_eq!(r.book.split(), 20 + next as usize, "{hz} Hz: the turn waited");
+            let live: Vec<_> = r.book.live().iter().map(|l| (l.leaf, l.angle, l.rests_on(PI) || l.rests_on(0.0))).collect();
+            for &(leaf, a, rests) in &prev {
+                let gone = !live.iter().any(|l| l.0 == leaf);
+                assert!(!gone || rests, "{hz} Hz: leaf {leaf} left the window at {a}");
+            }
+            most = most.max(live.len());
+            prev = live;
         }
-        let last = frames.last().expect("frames");
-        assert!(last.iter().all(|l| l.2), "everything lands");
-        let turned = last.iter().filter(|l| l.1 > FRAC_PI_2).map(|l| l.0 + 1).max().expect("a turned leaf");
-        assert!(turned >= 30, "the held key turned only {} leaves", turned - 20);
+        assert!(prev.iter().all(|l| l.2), "everything lands");
+        assert!(most > WINDOW && most <= LIVE_MAX, "{hz} Hz: {most} live at most");
+        let live: Vec<_> = r.book.live().iter().map(|l| l.leaf).collect();
+        assert_eq!(live, (48..54).collect::<Vec<_>>());
     }
 }
 
