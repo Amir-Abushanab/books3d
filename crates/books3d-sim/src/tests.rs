@@ -2455,3 +2455,58 @@ fn the_rows_golden_trace_is_unchanged() {
         assert_eq!(got, want, "{hz} Hz: {got:#018x}");
     }
 }
+
+#[test]
+fn a_row_on_its_own_track_steps_along_it_and_without_ends_centres_every_book() {
+    // Slots of a scene's own (piles: a wide gap every third book), no ends holding the row.
+    let slots: Vec<f32> = (0..9).map(|i| i as f32 * 3.0 + (i / 3) as f32 * 6.0).collect();
+    let mut row = Row::new(vec![2.0; 9], 0).with_slots(slots.clone()).with_ends(false).with_lead_s(1.0);
+    row.view(16.75 * 1.6, 0.11, 800.0 / 33.5);
+    let mut now = 1000.0;
+    for (i, slot) in slots.iter().enumerate().skip(1) {
+        row.step(1, false);
+        row_for(&mut row, &mut now, 2.0);
+        assert_eq!(row.selected, i);
+        // The selected book stands in the middle, at either end too.
+        assert!((placed(&row)[i].x - 0.11).abs() < 1e-3, "{i}");
+        assert!((row.offset + slot - 0.11).abs() < 1e-3);
+    }
+    // The lead takes its own time: half way at 0.5 s of 1 s.
+    row.free(true);
+    row_for(&mut row, &mut now, 0.5);
+    assert!((row.lead() - 0.5).abs() < 0.02, "{}", row.lead());
+    row_for(&mut row, &mut now, 0.6);
+    assert_eq!(row.lead(), 1.0);
+    let p = placed(&row)[8];
+    assert_eq!((p.lead, p.share, p.pop), (1.0, 1.0, 0.0));
+}
+
+#[test]
+fn the_scenes_critical_spring_lands_without_overshoot_at_any_frame_rate() {
+    for hz in [30.0f32, 60.0, 144.0] {
+        let (mut x, mut v) = (1.0f32, 0.0f32);
+        let mut frames = 0;
+        while scenes::critical(&mut x, &mut v, 0.0, 14.0, 1.0 / hz) {
+            assert!(x >= 0.0, "{hz}: {x}");
+            frames += 1;
+            assert!(frames < 10 * hz as usize);
+        }
+        assert_eq!((x, v), (0.0, 0.0));
+        // About the same time at each rate.
+        let t = frames as f32 / hz;
+        assert!((0.6..1.4).contains(&t), "{hz}: {t}");
+    }
+}
+
+#[test]
+fn a_scene_carries_a_book_exactly_into_the_rows_stance() {
+    let b = Shelved { x: 0.11, z: ROW_Z + FACE_Z + LEAD, turn: 1.0, lead: 1.0, pop: 0.0, share: 1.0 };
+    let own = scenes::Placed { at: glam::Vec3::new(9.0, 4.0, -60.0), frame: glam::Quat::from_rotation_z(1.2), turn: 0.0, pick: true };
+    let s = scenes::stance(&b);
+    assert_eq!(s.at, glam::Vec3::new(0.11, ROW_Y, ROW_Z + FACE_Z + LEAD));
+    assert_eq!(scenes::carry(own, s, 1.0), s);
+    assert_eq!(scenes::carry(own, s, 0.0), own);
+    let half = scenes::carry(own, s, 0.5);
+    assert!(half.at.distance(own.at.lerp(s.at, 0.5)) < 1e-5 && (half.turn - 0.5).abs() < 1e-6);
+    assert!((-1.0..=1.0).contains(&scenes::jitter(7, 3)) && scenes::jitter(7, 3) != scenes::jitter(8, 3));
+}

@@ -18,8 +18,10 @@ pub const GAP: f32 = 0.9375;
 pub const FACE_WIDTH: f32 = 15.129;
 /// The row's plane, how far the face-out book stands in front of it and the others behind it.
 pub const ROW_Z: f32 = -51.75;
-const FACE_Z: f32 = 8.0;
-const BACK_Z: f32 = 2.0;
+pub const FACE_Z: f32 = 8.0;
+pub const BACK_Z: f32 = 2.0;
+/// The seat the books stand on: their middles this high (world).
+pub const ROW_Y: f32 = -1.16;
 /// A hovered spine comes this far toward the camera, eased at 10/s.
 pub const POP: f32 = 3.78;
 const POP_RATE: f32 = 10.0;
@@ -45,7 +47,7 @@ const TILT_RATE: f32 = 4.0;
 /// Opening, the selected book first comes forward out of the row (z −43.75 to −39.5) over 0.65 s,
 /// eased in and out; shut, it stays forward 1.88 s before it steps back (a book that never got as far
 /// as opening, or that is no longer selected, steps back at once).
-const LEAD: f32 = 4.25;
+pub const LEAD: f32 = 4.25;
 const LEAD_S: f32 = 0.65;
 const LEAD_HOLD_S: f32 = 1.88;
 
@@ -92,11 +94,17 @@ fn ease_in_out_quad(t: f32) -> f32 {
 
 /// One book's place in the row: its middle across (x) and in depth (z, world), and how far it has
 /// turned face-out (0 spine to the camera … 1 front board to the camera, a share of the quarter turn).
+/// A scene that poses the books its own way reads the rest: how far the book has come forward to
+/// open (eased, 0 … 1), how far a hovered spine has come out (0 … 1), and its raw share of the
+/// face-out turn (`turn` is this eased).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Shelved {
     pub x: f32,
     pub z: f32,
     pub turn: f32,
+    pub lead: f32,
+    pub pop: f32,
+    pub share: f32,
 }
 
 /// After a release or a click: from where the row was, at the speed it had, to the target, at rest.
@@ -174,6 +182,10 @@ pub struct Row {
     /// selected one shut (s).
     leads: Vec<f32>,
     shut: f32,
+    /// Seconds the selected book takes to come forward to open (`with_lead_s`).
+    lead_s: f32,
+    /// Whether the row's ends hold it inside the view (`with_ends`).
+    ends: bool,
     /// The view at the row's plane: half its width and its middle (world), and CSS pixels a world unit.
     half: f32,
     centre: f32,
@@ -222,6 +234,8 @@ impl Row {
             recentre: false,
             leads: vec![0.0; count],
             shut: 0.0,
+            lead_s: LEAD_S,
+            ends: true,
             half: 0.0,
             centre: 0.0,
             px: 1.0,
@@ -233,6 +247,28 @@ impl Row {
         if faces.len() == self.count {
             self.faces = faces;
         }
+        self
+    }
+
+    /// The books' places along the track, where they aren't packed by their widths (world units, one
+    /// for each book, increasing): a scene that lays its books out otherwise steps along these.
+    pub fn with_slots(mut self, slots: Vec<f32>) -> Self {
+        if slots.len() == self.count {
+            self.offset = -slots.get(self.selected).copied().unwrap_or(0.0);
+            self.slot_x = slots;
+        }
+        self
+    }
+
+    /// Without its ends holding it (`false`): the selected book always heads for the middle of the view.
+    pub fn with_ends(mut self, ends: bool) -> Self {
+        self.ends = ends;
+        self
+    }
+
+    /// The selected book comes forward to open over this many seconds (0.65 by default).
+    pub fn with_lead_s(mut self, s: f32) -> Self {
+        self.lead_s = s.max(1e-3);
         self
     }
 
@@ -297,7 +333,7 @@ impl Row {
         }
         let to = self.selected;
         let m = self.centre - self.slot_x[to] + pull;
-        if self.half <= 0.0 || self.free {
+        if self.half <= 0.0 || self.free || !self.ends {
             return (m, false);
         }
         let part = 0.5 * (self.face(to) - self.widths[to]).max(0.0);
@@ -689,7 +725,7 @@ impl Row {
         for (i, l) in self.leads.iter_mut().enumerate() {
             let up = self.free && i == self.selected;
             if up || i != self.selected || self.shut >= LEAD_HOLD_S {
-                *l = clamp01(*l + if up { dt } else { -dt } / LEAD_S);
+                *l = clamp01(*l + if up { dt } else { -dt } / self.lead_s);
             }
             leading |= *l > 0.0 && !up || *l < 1.0 && up;
         }
@@ -778,10 +814,14 @@ impl Row {
             let shift = before - (total - before - own);
             before += own;
             let y = self.yaws[i];
+            let lead = ease_in_out_quad(self.leads[i]);
             out.push(Shelved {
                 x: self.slot_x[i] + shift + self.offset,
-                z: ROW_Z + FACE_Z * y - BACK_Z * (1.0 - y) + POP * self.pops[i] + LEAD * ease_in_out_quad(self.leads[i]),
+                z: ROW_Z + FACE_Z * y - BACK_Z * (1.0 - y) + POP * self.pops[i] + LEAD * lead,
                 turn: y.powf(1.6),
+                lead,
+                pop: self.pops[i],
+                share: y,
             });
         }
     }
