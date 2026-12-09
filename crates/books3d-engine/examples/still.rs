@@ -1,7 +1,7 @@
 //! Renders the open book to a PNG without a window:
 //!
 //! ```sh
-//! cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|opening|closing|peek|spin|shelf] [seconds] [dark] [page=N] [at=X,Y] [zine] [rtl]
+//! cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|opening|closing|peek|spin|shelf|shelf-open] [seconds] [dark] [page=N] [at=X,Y] [zine] [rtl]
 //! ```
 //!
 //! `rest`: the pointer resting over the right page. `drag`: the pointer pressed on the right page and
@@ -10,7 +10,8 @@
 //! far into it. `jump`: forty leaves turning over together, that far in. `closed`: the closed book; `peek`: with the pointer over it. `opening`, `closing`:
 //! that far into opening the closed book, or closing the open one. `spin`: the closed book flung
 //! sideways, that long after letting go. `shelf`: 21 books, the middle one face-out; with `seconds`, that long
-//! after stepping to the next. `rtl`: a right-to-left book (on the shelf, every other one, the one in
+//! after stepping to the next. `shelf-open`: that shelf with its face-out book opened, `seconds` after
+//! (3 s by default). `rtl`: a right-to-left book (on the shelf, every other one, the one in
 //! hand among them), drawn mirrored. 1200 × 800, composited over the
 //! page background.
 
@@ -58,7 +59,8 @@ fn main() {
         pollster::block_on(books3d_engine::load(part)).expect("part");
     }
     // `shelf`: twenty-one books in a row, the middle one face-out; `seconds` after a step along it.
-    let mut stage = if mode == "shelf" {
+    let shelf = mode.starts_with("shelf");
+    let mut stage = if shelf {
         let hex = |h: u32| [((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0];
         let covers = [0x2b_3352, 0x6b_2d2a, 0x2f_4a3a, 0xc9_a96e, 0x1d_1d22, 0x8a_5a3c, 0x3d_5a7a, 0xd8_d2c4, 0x5a_2f4f];
         let designs = (0..21)
@@ -109,6 +111,10 @@ fn main() {
         "closing" => {
             stage.set_open(false);
             run(&mut stage, &mut t, at);
+        }
+        "shelf-open" => {
+            stage.set_open(true);
+            run(&mut stage, &mut t, args.get(3).and_then(|a| a.parse().ok()).unwrap_or(3.0));
         }
         "shelf" => {
             if at > 0.0 {

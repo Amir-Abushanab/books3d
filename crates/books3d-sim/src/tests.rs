@@ -2375,3 +2375,83 @@ fn vellum_bends_less_as_it_turns_and_curls_less_than_paper() {
     b.set_stock([1.0, 1.0]);
     assert_eq!(b.live()[3].nodes, before);
 }
+
+/// A fixed script of input through a row (keys, a sideways wheel, a mouse drag and fling, a click, the
+/// hint, a hover and the pointer's tilt, opening and shutting), hashing every frame's places, tilt,
+/// selection and lead bit for bit (FNV-1a).
+fn row_trace(hz: f32) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |v: u32| {
+        for b in v.to_le_bytes() {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    let mut row = shelf(21, 10);
+    let mut now = 1000.0;
+    let dt = 1.0 / hz;
+    let mut out = Vec::new();
+    let frames = |row: &mut Row, now: &mut f64, s: f32, mix: &mut dyn FnMut(u32), out: &mut Vec<Shelved>| {
+        for _ in 0..(s * hz).round() as usize {
+            *now += 1000.0 / f64::from(hz);
+            mix(u32::from(row.update(dt, *now)));
+            row.layout(out);
+            for b in out.iter() {
+                mix(b.x.to_bits());
+                mix(b.z.to_bits());
+                mix(b.turn.to_bits());
+            }
+            let (yaw, pitch) = row.tilt();
+            mix(yaw.to_bits());
+            mix(pitch.to_bits());
+            mix(row.selected as u32);
+            mix(row.lead().to_bits());
+            mix(row.offset.to_bits());
+        }
+    };
+    frames(&mut row, &mut now, 0.2, &mut mix, &mut out);
+    row.hint();
+    frames(&mut row, &mut now, 1.3, &mut mix, &mut out);
+    for dir in [1, 1, 1, -1, 1] {
+        row.step(dir, false);
+        frames(&mut row, &mut now, 0.1, &mut mix, &mut out);
+    }
+    frames(&mut row, &mut now, 1.0, &mut mix, &mut out);
+    for k in 0..40 {
+        now += 12.0;
+        row.wheel(if k < 30 { 14.0 } else { 14.0 * 0.85f32.powi(k - 29) }, now);
+        frames(&mut row, &mut now, 0.0 + 1.0 / hz, &mut mix, &mut out);
+    }
+    frames(&mut row, &mut now, 1.0, &mut mix, &mut out);
+    row.press(600.0, 400.0, now, false);
+    for k in 0..12 {
+        now += 10.0;
+        row.drag(600.0 - 22.0 * k as f32, 400.0 + k as f32, now);
+        frames(&mut row, &mut now, 1.0 / hz, &mut mix, &mut out);
+    }
+    row.release(now);
+    frames(&mut row, &mut now, 1.2, &mut mix, &mut out);
+    row.select(3, now);
+    frames(&mut row, &mut now, 0.5, &mut mix, &mut out);
+    row.hover(Some(5));
+    row.pointer(0.4, -0.3);
+    frames(&mut row, &mut now, 0.6, &mut mix, &mut out);
+    row.hover(None);
+    row.free(true);
+    frames(&mut row, &mut now, 1.0, &mut mix, &mut out);
+    row.free(false);
+    frames(&mut row, &mut now, 3.0, &mut mix, &mut out);
+    row.free(true);
+    frames(&mut row, &mut now, 0.3, &mut mix, &mut out);
+    row.free(false);
+    frames(&mut row, &mut now, 3.0, &mut mix, &mut out);
+    h
+}
+
+#[test]
+fn the_rows_golden_trace_is_unchanged() {
+    // Recorded from the row before the shelf's scenes were added (8883d80).
+    for (hz, want) in [(30.0, 0xfb06_87b0_77d5_8f46u64), (60.0, 0x9100_651b_ada5_95d1), (144.0, 0x32b2_48e4_b507_51c7)] {
+        let got = row_trace(hz);
+        assert_eq!(got, want, "{hz} Hz: {got:#018x}");
+    }
+}
