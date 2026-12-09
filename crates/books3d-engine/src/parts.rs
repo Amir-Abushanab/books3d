@@ -15,14 +15,17 @@
 //! - `metal`: clasps and bosses (`crate::hardware`);
 //! - `scroll`: a scroll's sheet and rollers (`crate::scroll`);
 //! - `read`: read mode, for phones (`books3d_sim::ReadView` and the stage's touch handling);
-//! - `spin`: the closed book turned in the hand, its boards flapping (`books3d_sim::Spin`).
+//! - `spin`: the closed book turned in the hand, its boards flapping (`books3d_sim::Spin`);
+//! - `stack`: the shelf's scenes (`crate::scenes`): a stack. Their split points are reached only from
+//!   the `shelf` part's code (`ShelfKit::load`), so their loaders are in that part, not the main
+//!   module.
 //!
 //! A book loads only the parts its design draws (`Design::needs`). A part's code is reached only
 //! through what its split point returns (a constructor, a trait object or a kit of functions), so
 //! nothing in the main module calls into it directly; code that two parts share (the rounded blocks,
 //! the `binding` and `thumbs` parts') is a chunk of its own that downloads with whichever comes first.
 
-use books3d_sim::{Bound, Row, Shelved, Spin, Zine};
+use books3d_sim::{scenes, Bound, Row, Spin, Zine};
 use std::sync::OnceLock;
 
 /// A lazily loaded part of the engine.
@@ -37,10 +40,14 @@ pub enum Part {
     Read,
     Spin,
     Strip,
+    Stack,
 }
 
 impl Part {
-    pub const ALL: [Part; 9] = [Part::Shelf, Part::Binding, Part::Details, Part::Thumbs, Part::Metal, Part::Scroll, Part::Read, Part::Spin, Part::Strip];
+    pub const ALL: [Part; 10] =
+        [Part::Shelf, Part::Binding, Part::Details, Part::Thumbs, Part::Metal, Part::Scroll, Part::Read, Part::Spin, Part::Strip, Part::Stack];
+    /// The shelf's scenes, in `BookView.create`'s order after the row.
+    pub const SCENES: [Part; 1] = [Part::Stack];
     /// The parts a book's design may need (`Design::needs`).
     pub const DRAWN: [Part; 6] = [Part::Binding, Part::Details, Part::Thumbs, Part::Metal, Part::Scroll, Part::Strip];
 
@@ -56,6 +63,7 @@ impl Part {
             Part::Read => "read",
             Part::Spin => "spin",
             Part::Strip => "strip",
+            Part::Stack => "stack",
         }
     }
 
@@ -88,34 +96,61 @@ impl std::fmt::Display for LoadError {
     }
 }
 
-/// The shelf's row as the stage drives it: `books3d_sim::Row` behind a trait object, so that its
-/// code (the row's layout, its motion and its input) is the `shelf` part.
+/// The shelf as the stage drives it: `books3d_sim::Row` behind a trait object, so that its code (the
+/// row's layout, its motion and its input) is the `shelf` part; a scene (a part of its own) wraps a
+/// row behind the same trait and places the books, and may draw scenery, its own way.
 pub(crate) trait Shelf {
     fn selected(&self) -> usize;
-    fn view(&mut self, half: f32, centre: f32, px: f32);
+    /// The view where the row stands: half its width and height, its middle across, and CSS pixels a
+    /// world unit there.
+    fn view(&mut self, half: f32, high: f32, centre: f32, px: f32);
     fn step(&mut self, dir: i32, repeat: bool) -> bool;
     fn select(&mut self, i: usize, now: f64) -> bool;
-    fn wheel(&mut self, dx: f32, now: f64) -> bool;
-    fn press(&mut self, x: f32, y: f32, now: f64, touch: bool);
+    /// A wheel's travel; returns whether the shelf took it.
+    fn wheel(&mut self, dx: f32, dy: f32, now: f64) -> bool;
+    /// A press, `focus` when it is on the book in hand.
+    fn press(&mut self, x: f32, y: f32, now: f64, touch: bool, focus: bool);
     fn drag(&mut self, x: f32, y: f32, now: f64);
     fn dragged(&self) -> bool;
     fn release(&mut self, now: f64);
     fn hint(&mut self);
     fn hover(&mut self, i: Option<usize>);
     fn pointer(&mut self, x: f32, y: f32);
-    fn tilt(&self) -> (f32, f32);
     /// One frame; `free` while the selected book is open (the row's ends don't hold it).
     fn update(&mut self, dt: f32, now: f64, free: bool) -> bool;
-    fn layout(&self, out: &mut Vec<Shelved>);
+    /// The books' places this frame, their tilt, and the scene's camera and wall.
+    fn stage(&mut self, f: &mut scenes::Frame);
     /// How far the selected book has come forward to open (1: its boards may swing).
     fn lead(&self) -> f32;
+    /// A book's pose where the scene put it (`b`): its middle and rotation, lowered by `drop` in its
+    /// frame and set back by `recess` while it stands spine-out, turned face-out as far as it is and
+    /// tilted after the pointer. The stage draws a right-to-left (`rtl`) book mirrored in x through
+    /// its middle; in a frame other than the row's it should be mirrored in that frame's own plane,
+    /// so it is posed in the frame's mirror image instead (a book only comes into hand in the row's
+    /// frame, where the mirror slides to the eye's plane).
+    fn pose(&self, b: &scenes::Placed, f: &scenes::Frame, drop: f32, recess: f32, rtl: bool) -> (glam::Vec3, glam::Quat) {
+        let rot = glam::Quat::from_rotation_y(0.5 * std::f32::consts::PI * (1.0 - b.turn));
+        let frame = if rtl && b.frame.w < 1.0 { glam::Quat::from_xyzw(b.frame.x, -b.frame.y, -b.frame.z, b.frame.w) } else { b.frame };
+        (b.at + b.frame * glam::Vec3::new(0.0, -drop, -recess * (1.0 - b.turn)), frame * f.tilt * rot)
+    }
+    /// Draws its scenery in the book pass, after the books, making its pipelines the first time (for
+    /// a target of `format`, the pass's first bind group, bound, of `layout`).
+    fn draw(
+        &mut self,
+        _device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        _format: wgpu::TextureFormat,
+        _layout: &wgpu::BindGroupLayout,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) {
+    }
 }
 
 impl Shelf for Row {
     fn selected(&self) -> usize {
         self.selected
     }
-    fn view(&mut self, half: f32, centre: f32, px: f32) {
+    fn view(&mut self, half: f32, _high: f32, centre: f32, px: f32) {
         Row::view(self, half, centre, px);
     }
     fn step(&mut self, dir: i32, repeat: bool) -> bool {
@@ -124,10 +159,11 @@ impl Shelf for Row {
     fn select(&mut self, i: usize, now: f64) -> bool {
         Row::select(self, i, now)
     }
-    fn wheel(&mut self, dx: f32, now: f64) -> bool {
-        Row::wheel(self, dx, now)
+    fn wheel(&mut self, dx: f32, dy: f32, now: f64) -> bool {
+        // A sideways gesture moves the row; an upright one scrolls the page.
+        dx.abs() >= dy.abs() && Row::wheel(self, dx, now)
     }
-    fn press(&mut self, x: f32, y: f32, now: f64, touch: bool) {
+    fn press(&mut self, x: f32, y: f32, now: f64, touch: bool, _focus: bool) {
         Row::press(self, x, y, now, touch);
     }
     fn drag(&mut self, x: f32, y: f32, now: f64) {
@@ -148,15 +184,16 @@ impl Shelf for Row {
     fn pointer(&mut self, x: f32, y: f32) {
         Row::pointer(self, x, y);
     }
-    fn tilt(&self) -> (f32, f32) {
-        Row::tilt(self)
-    }
     fn update(&mut self, dt: f32, now: f64, free: bool) -> bool {
         self.free(free);
         Row::update(self, dt, now)
     }
-    fn layout(&self, out: &mut Vec<Shelved>) {
-        Row::layout(self, out);
+    fn stage(&mut self, f: &mut scenes::Frame) {
+        Row::layout(self, &mut f.shelved);
+        f.placed.clear();
+        f.placed.extend(f.shelved.iter().map(scenes::stance));
+        let (yaw, pitch) = Row::tilt(self);
+        f.tilt = glam::Quat::from_rotation_y(yaw) * glam::Quat::from_rotation_x(pitch);
     }
     fn lead(&self) -> f32 {
         Row::lead(self)
@@ -215,16 +252,81 @@ fn new_hand() -> Box<dyn Hand> {
     Box::<Spin>::default()
 }
 
-/// A shelf's row: books this wide (world units), taking this much room face-out, `selected` face-out.
-pub(crate) type NewRow = fn(Vec<f32>, Vec<f32>, usize) -> Box<dyn Shelf>;
+/// A shelf's row: books this wide (world units), taking this much room face-out, `selected` face-out;
+/// a scene's may lay them along places of its own (`slots`), have no ends holding it, and take its
+/// own time to bring a book forward to open (`books3d_sim::Row`'s builders).
+pub(crate) struct RowSpec {
+    pub(crate) widths: Vec<f32>,
+    pub(crate) faces: Vec<f32>,
+    pub(crate) slots: Option<Vec<f32>>,
+    pub(crate) ends: bool,
+    pub(crate) lead_s: f32,
+    pub(crate) selected: usize,
+}
 
-fn new_row(widths: Vec<f32>, faces: Vec<f32>, selected: usize) -> Box<dyn Shelf> {
-    Box::new(Row::new(widths, selected).with_faces(faces))
+pub(crate) type NewRow = fn(RowSpec) -> Box<dyn Shelf>;
+
+fn new_row(s: RowSpec) -> Box<dyn Shelf> {
+    let row = Row::new(s.widths, s.selected).with_faces(s.faces).with_ends(s.ends).with_lead_s(s.lead_s);
+    Box::new(match s.slots {
+        Some(slots) => row.with_slots(slots),
+        None => row,
+    })
+}
+
+/// A scene's part: a shelf of these books (`selected` in hand), its row made by the `shelf` part's
+/// `NewRow`.
+type NewScene = fn(NewRow, Vec<scenes::Dims>, usize) -> Box<dyn Shelf>;
+
+/// A shelf of a scene (`Part::Shelf`: the row) of books this wide, taking this much room face-out, of
+/// this size, `selected` in hand.
+pub(crate) type NewShelf = fn(Part, Vec<f32>, Vec<f32>, Vec<scenes::Dims>, usize) -> Box<dyn Shelf>;
+
+/// The `shelf` part: a shelf of a scene (`Part::Shelf`: the row), and its scenes' parts' loading.
+#[derive(Clone, Copy)]
+pub(crate) struct ShelfKit {
+    pub(crate) new: NewShelf,
+    load: fn(Part) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool>>>,
+    loaded: fn(Part) -> bool,
+}
+
+static SCENES: [OnceLock<NewScene>; 1] = [OnceLock::new()];
+
+fn scene(part: Part) -> Option<&'static OnceLock<NewScene>> {
+    Part::SCENES.iter().position(|p| *p == part).map(|i| &SCENES[i])
+}
+
+fn new_shelf(part: Part, widths: Vec<f32>, faces: Vec<f32>, dims: Vec<scenes::Dims>, selected: usize) -> Box<dyn Shelf> {
+    match scene(part).and_then(|s| s.get()) {
+        Some(new) => new(new_row, dims, selected),
+        None => new_row(RowSpec { widths, faces, slots: None, ends: true, lead_s: 0.65, selected }),
+    }
+}
+
+/// Loads a scene's part (from here, so its loader is in the `shelf` part): whether it could be.
+fn load_scene(part: Part) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool>>> {
+    Box::pin(async move {
+        let Some(cell) = scene(part) else { return true };
+        if cell.get().is_some() {
+            return true;
+        }
+        let new = stack_part().await;
+        new.map(|f| _ = cell.set(f)).is_ok()
+    })
+}
+
+fn scene_loaded(part: Part) -> bool {
+    scene(part).is_some_and(|s| s.get().is_some())
 }
 
 #[wasm_split_helpers::wasm_split(shelf, fallible)]
-fn shelf_part() -> Result<NewRow, ChunkUnavailable> {
-    Ok(new_row)
+fn shelf_part() -> Result<ShelfKit, ChunkUnavailable> {
+    Ok(ShelfKit { new: new_shelf, load: load_scene, loaded: scene_loaded })
+}
+
+#[wasm_split_helpers::wasm_split(stack, fallible)]
+fn stack_part() -> Result<NewScene, ChunkUnavailable> {
+    Ok(crate::scenes::stack::new)
 }
 
 /// The `binding` part: a zine's rules, the other bindings', and what they draw.
@@ -346,7 +448,7 @@ fn spin_part() -> Result<NewHand, ChunkUnavailable> {
     Ok(new_hand)
 }
 
-static SHELF: OnceLock<NewRow> = OnceLock::new();
+static SHELF: OnceLock<ShelfKit> = OnceLock::new();
 static SPIN: OnceLock<NewHand> = OnceLock::new();
 static BINDING: OnceLock<BindingKit> = OnceLock::new();
 static DETAILS: OnceLock<DetailsKit> = OnceLock::new();
@@ -370,6 +472,14 @@ pub async fn load(part: Part) -> Result<(), LoadError> {
         Part::Read if READ.get().is_none() => _ = READ.set(read_part().await.map_err(err)?),
         Part::Spin if SPIN.get().is_none() => _ = SPIN.set(spin_part().await.map_err(err)?),
         Part::Strip if STRIP.get().is_none() => _ = STRIP.set(strip_part().await.map_err(err)?),
+        // A scene's part, loaded by the `shelf` part (loaded first).
+        Part::Stack => {
+            if let Some(k) = SHELF.get() {
+                if !(k.load)(part).await {
+                    return Err(LoadError { part });
+                }
+            }
+        }
         _ => {}
     }
     Ok(())
@@ -387,10 +497,11 @@ pub fn loaded(part: Part) -> bool {
         Part::Read => READ.get().is_some(),
         Part::Spin => SPIN.get().is_some(),
         Part::Strip => STRIP.get().is_some(),
+        Part::Stack => SHELF.get().is_some_and(|k| (k.loaded)(part)),
     }
 }
 
-pub(crate) fn shelf() -> Option<NewRow> {
+pub(crate) fn shelf() -> Option<ShelfKit> {
     SHELF.get().copied()
 }
 

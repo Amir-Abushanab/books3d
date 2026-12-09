@@ -57,7 +57,8 @@ fn load_error(e: LoadError) -> JsValue {
 }
 
 /// Loads a lazily loaded part of the engine (`shelf`, `binding`, `details`, `thumbs`, `metal`, `scroll`,
-/// `read`, `spin`): its wasm chunk downloads the first time. Rejects with an error named
+/// `read`, `spin`, `strip`, or a shelf's scene once `shelf` is: `stack`): its
+/// wasm chunk downloads the first time. Rejects with an error named
 /// `Books3dLoadError` when it couldn't be downloaded (a later call tries again).
 #[wasm_bindgen]
 pub async fn load_part(name: String) -> Result<(), JsValue> {
@@ -68,10 +69,12 @@ pub async fn load_part(name: String) -> Result<(), JsValue> {
 #[wasm_bindgen]
 impl BookView {
     /// Starts the GPU on `canvas` (sized by the page, in device pixels) with a feel
-    /// (`Params::from_slice` layout) and either one design (`Design::from_slice` layout) or, for a
-    /// shelf, several one after another with `selected` in hand. Loads the parts of the engine they
-    /// need (`load_part`), rejecting with a `Books3dLoadError` when one couldn't be downloaded.
-    pub async fn create(canvas: web_sys::HtmlCanvasElement, design: &[f32], params: &[f32], shelf: bool, selected: u32) -> Result<BookView, JsValue> {
+    /// (`Params::from_slice` layout) and either one design (`Design::from_slice` layout, `scene` 0) or,
+    /// for a shelf, several one after another with `selected` in hand, in a row (`scene` 1) or one of
+    /// its scenes (2 a stack). Loads the parts
+    /// of the engine they need (`load_part`), rejecting with a `Books3dLoadError` when one couldn't be
+    /// downloaded.
+    pub async fn create(canvas: web_sys::HtmlCanvasElement, design: &[f32], params: &[f32], scene: u32, selected: u32) -> Result<BookView, JsValue> {
         console_error_panic_hook::set_once();
         let (width, height) = (canvas.width().max(1), canvas.height().max(1));
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -107,9 +110,10 @@ impl BookView {
         };
         surface.configure(&device, &config);
         let params = Params::from_slice(params);
-        let stage = if shelf {
+        let stage = if scene > 0 {
             let designs = design.chunks(Design::FIELDS).map(Design::from_slice).collect();
-            Stage::new_shelf(&device, &queue, format, designs, params, selected as usize).await
+            let scene = (scene as usize).checked_sub(2).and_then(|i| Part::SCENES.get(i)).copied().unwrap_or(Part::Shelf);
+            Stage::new_shelf(&device, &queue, format, designs, params, selected as usize, scene).await
         } else {
             Stage::new(&device, &queue, format, Design::from_slice(design), params).await
         }

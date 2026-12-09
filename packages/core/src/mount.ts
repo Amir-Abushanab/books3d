@@ -1,7 +1,19 @@
 import type { BookView } from "../wasm/pkg/books3d_web.js";
 import { Announcer, focusRing, label, Mirror, type Books, type ReadState } from "./a11y.ts";
 import type { Content } from "./content.ts";
-import { designOpen, designParts, designStrip, STRIP_DID, STRIP_GOING, STRIP_OUT, type DrawnPart } from "./model.ts";
+import {
+  designOpen,
+  designParts,
+  designStrip,
+  SCENE_PARTS,
+  SCENES,
+  STRIP_DID,
+  STRIP_GOING,
+  STRIP_OUT,
+  upright,
+  type DrawnPart,
+  type ShelfScene,
+} from "./model.ts";
 import type { Sound } from "./sound.ts";
 import type { TextLayer } from "./text-layer.ts";
 import { CoverStore, type CoverLook } from "./covers.ts";
@@ -43,16 +55,18 @@ async function hasWebGPU(): Promise<boolean> {
 
 /**
  * The engine's lazily loaded parts (crates/books3d-engine/src/parts.rs): each is a wasm chunk that
- * downloads the first time a book needs it. `shelf`: a row of books; `spin`: the closed book turned in
- * the hand, its boards flapping; `read`: read mode on a phone; and those a design's binding and details
- * draw with (`designParts`): `binding` (a zine's rules, and what other bindings draw), `details` (a
- * paperback's spine, ribbons, headbands, a jacket, a top binding), `thumbs`, `metal` and `scroll`.
+ * downloads the first time a book needs it. `shelf`: a row of books; `stack`: a shelf's scene;
+ * `spin`: the closed book turned in the hand, its boards
+ * flapping; `read`: read mode on a phone; and those a design's binding and details draw with
+ * (`designParts`): `binding` (a zine's rules, and what other bindings draw), `details` (a paperback's
+ * spine, ribbons, headbands, a jacket, a top binding), `thumbs`, `metal` and `scroll`.
  */
-type Part = "shelf" | "spin" | "read" | DrawnPart;
+type Part = "shelf" | "stack" | "spin" | "read" | DrawnPart;
 
 /** What the page uses of a build (both builds have the same). */
 interface Engine {
-  BookView: { create(canvas: HTMLCanvasElement, designs: Float32Array, params: Float32Array, shelf: boolean, selected: number): Promise<BookView> };
+  /** `scene`: 0 for a single book, else 1 + the shelf's scene's index in `SCENES`. */
+  BookView: { create(canvas: HTMLCanvasElement, designs: Float32Array, params: Float32Array, scene: number, selected: number): Promise<BookView> };
   default(): Promise<unknown>;
   load_part(part: Part): Promise<void>;
   preload(parts: Part[]): void;
@@ -92,13 +106,16 @@ async function retried<T>(f: () => Promise<T>): Promise<T> {
 }
 
 /** The parts a book (or a shelf) of these designs needs from the start. */
-function partsFor(o: MountOptions, readMode: boolean): Part[] {
+export function partsFor(o: Pick<MountOptions, "designs" | "scene"> & { contents: readonly unknown[] }, readMode: boolean): Part[] {
   const fields = o.designs.length / Math.max(1, o.contents.length);
-  // A shelf's books stay in the row (no spin in the hand); a closed book on its own turns in the hand.
-  const parts = new Set<Part>(o.shelf ? ["shelf"] : []);
+  // A shelf's books stay in the row (no spin in the hand), and its scene has a part of its own; a
+  // closed book on its own turns in the hand.
+  const parts = new Set<Part>(o.scene ? ["shelf"] : []);
+  const scene = o.scene && SCENE_PARTS[o.scene];
+  if (scene) parts.add(scene);
   for (let i = 0; i < o.designs.length; i += fields) {
     for (const p of designParts(o.designs, i)) parts.add(p);
-    if (!o.shelf && !designOpen(o.designs, i)) parts.add("spin");
+    if (!o.scene && !designOpen(o.designs, i)) parts.add("spin");
   }
   if (readMode) parts.add("read");
   return [...parts];
@@ -118,7 +135,8 @@ export interface MountOptions {
   contents: Content[];
   looks: Look[];
   params: Float32Array;
-  shelf: boolean;
+  /** A shelf's scene, or none for a single book. */
+  scene?: ShelfScene;
   selected: number;
   backend?: Backend | "auto";
   maxDpr?: number;
@@ -167,6 +185,7 @@ export interface Mounted {
  */
 export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promise<Mounted> {
   let canvas = canvasIn;
+  const shelf = o.scene !== undefined;
   const maxDpr = o.maxDpr ?? 2;
   let backend: Backend = o.backend && o.backend !== "auto" ? o.backend : (await hasWebGPU()) ? "webgpu" : "webgl";
   let css = { width: 1, height: 1 };
@@ -186,7 +205,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   // The parts this book needs download with the main module; creating the view waits for them.
   const create = async () => {
     const mod = await load(backend, parts);
-    return { mod, view: await mod.BookView.create(canvas, o.designs, o.params, o.shelf, o.selected) };
+    return { mod, view: await mod.BookView.create(canvas, o.designs, o.params, o.scene ? 1 + SCENES.indexOf(o.scene) : 0, o.selected) };
   };
   let engine: Engine;
   let view: BookView;
@@ -239,6 +258,9 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
 
   let page = view.opened();
   let isOpen = view.is_open();
+  // Closed, a swipe across the shelf's track moves it and one the other way scrolls the page (a
+  // stack's and a crate's track runs up the screen); open, the book takes every gesture.
+  const touchAction = () => (isOpen ? "none" : upright(o.scene) ? "pan-x" : "pan-y");
   let selected = view.selected();
   let frame = 0;
   // Whether the last frame moved anything (the row, a leaf, the book in the hand).
@@ -297,7 +319,9 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
         return canvas;
       },
     },
-    o.shelf,
+    shelf,
+    // A scene other than the row shows its books by its own layout: every book of a stack.
+    o.scene === "stack" ? contents.length : undefined,
   );
   // The open book's page images and the text over them (to select and find, at rest) load apart
   // from the closed book: with it when it starts open, else in idle time after the first frame or at
@@ -335,12 +359,19 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   // Accessibility: the label, description, live region and the open spread's text beside the canvas.
   const fields = o.designs.length / Math.max(1, contents.length);
   const books: Books = {
-    shelf: o.shelf ? contents.length : 0,
+    shelf: shelf ? contents.length : 0,
+    scene: o.scene,
     name: (i) => contents[i]?.title ?? "",
     leaves: (i) => (i === selected ? view.leaves() : Math.round(o.designs[i * fields] ?? 0)),
   };
   const state = (): ReadState => ({ selected, open: isOpen, split: page });
-  const mirror = new Mirror(canvas, o.shelf, openable, designParts(o.designs, selected * fields).includes("thumbs"), designStrip(o.designs, selected * fields));
+  const mirror = new Mirror(
+    canvas,
+    o.scene ?? null,
+    openable,
+    designParts(o.designs, selected * fields).includes("thumbs"),
+    designStrip(o.designs, selected * fields),
+  );
   const announcer = new Announcer(state());
   let speaker: ReturnType<typeof setTimeout> | undefined;
   // The label and the page text follow the book once it settles, with the announcement, so a chunk
@@ -385,11 +416,10 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     if (open !== isOpen) {
       isOpen = open;
       // Closing: a closed book on its own will turn in the hand; its part loads while the boards swing shut.
-      if (!open && !o.shelf) want("spin");
+      if (!open && !shelf) want("spin");
       if (open) void loadInside();
       changed();
-      // Closed, a vertical swipe still scrolls the page; open, the book takes every gesture.
-      canvas.style.touchAction = open ? "none" : "pan-y";
+      canvas.style.touchAction = touchAction();
       // An open book's boards face away: its moving cover holds still.
       covers.refresh();
       o.onOpen?.(open);
@@ -517,7 +547,9 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       o.onClick?.();
       view.set_open(true);
     } else if (isOpen && e.key === "Escape") view.set_open(false);
-    else if (!isOpen && o.shelf && (e.key === "ArrowRight" || e.key === "ArrowLeft")) used = view.step(e.key === "ArrowRight" ? 1 : -1, e.repeat);
+    else if (!isOpen && shelf && (e.key === "ArrowRight" || e.key === "ArrowLeft")) used = view.step(e.key === "ArrowRight" ? 1 : -1, e.repeat);
+    // A stack or a crate steps up and down too (down to the next book, as a drag down brings it).
+    else if (!isOpen && upright(o.scene) && (e.key === "ArrowDown" || e.key === "ArrowUp")) used = view.step(e.key === "ArrowDown" ? 1 : -1, e.repeat);
     else if (isOpen && (e.key === "Home" || e.key === "End")) view.go_to(e.key === "Home" ? 0 : view.leaves() - 1);
     else if (isOpen && contents[selected]?.top && (e.key === "ArrowUp" || e.key === "ArrowDown")) used = view.flip(e.key === "ArrowUp" ? 1 : -1);
     else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
@@ -528,7 +560,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     } else if (e.key === "PageDown" || e.key === "PageUp")
       used = view.flip(e.key === "PageDown" ? 1 : -1) || (isOpen && !e.repeat && pullable(e.key === "PageDown") && (view.strip(1, 1, 0) & STRIP_DID) !== 0);
     // A letter or digit: the thumb index's section whose tab carries it (as labels pack them).
-    else if ((isOpen || !o.shelf) && openable && !e.altKey && !e.ctrlKey && !e.metaKey && /^[a-z0-9]$/i.test(e.key)) {
+    else if ((isOpen || !shelf) && openable && !e.altKey && !e.ctrlKey && !e.metaKey && /^[a-z0-9]$/i.test(e.key)) {
       const c = e.key.toUpperCase().charCodeAt(0);
       used = view.go_to_tab(c >= 65 ? c - 64 : c - 48 + 27);
     } else used = false;
@@ -543,7 +575,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   canvas.setAttribute("role", "img");
   canvas.dataset.books3d = "";
   focusRing();
-  canvas.style.touchAction = isOpen ? "none" : "pan-y";
+  canvas.style.touchAction = touchAction();
   canvas.addEventListener("pointerdown", onDown);
   canvas.addEventListener("pointermove", onMove);
   canvas.addEventListener("pointerup", onUp);

@@ -2510,3 +2510,50 @@ fn a_scene_carries_a_book_exactly_into_the_rows_stance() {
     assert!(half.at.distance(own.at.lerp(s.at, 0.5)) < 1e-5 && (half.turn - 0.5).abs() < 1e-6);
     assert!((-1.0..=1.0).contains(&scenes::jitter(7, 3)) && scenes::jitter(7, 3) != scenes::jitter(8, 3));
 }
+
+#[test]
+fn a_stack_balances_its_piles_and_the_books_above_settle_into_a_gap_one_after_another() {
+    use scenes::{stack::Stack, Dims};
+    let dims: Vec<Dims> = (0..17).map(|i| Dims { width: [2.2, 1.7, 2.9][i % 3], face: 15.0, height: 20.0, depth: 13.0 }).collect();
+    let mut stack = Stack::new(dims.clone());
+    // 17 books: piles of 6, 6 and 5, the track a little longer between piles than within one.
+    let slots = stack.slots();
+    let steps: Vec<f32> = slots.windows(2).map(|w| w[1] - w[0]).collect();
+    let long: Vec<usize> = steps.iter().enumerate().filter(|(_, s)| **s > 5.0).map(|(i, _)| i).collect();
+    assert_eq!(long, [5, 11]);
+    stack.view(30.0);
+    // Book 2 out of the first pile: the three above it settle by its width, the nearest first.
+    let mut shelved = vec![Shelved::default(); 17];
+    shelved[2].share = 1.0;
+    let mut out = Vec::new();
+    stack.place(&shelved, 0.0, &mut out);
+    let rest: Vec<f32> = out.iter().map(|p| p.at.y).collect();
+    let mut halfway = [0usize; 3];
+    for hz in [30.0f32, 60.0, 144.0] {
+        let mut s = Stack::new(dims.clone());
+        s.view(30.0);
+        let mut frames = 0;
+        let mut low = [f32::MAX; 3];
+        while s.update(&shelved, 1.0 / hz) {
+            frames += 1;
+            s.place(&shelved, 0.0, &mut out);
+            for k in 0..3 {
+                let y = out[3 + k].at.y;
+                low[k] = low[k].min(y);
+                if hz == 60.0 && halfway[k] == 0 && rest[3 + k] - y > 0.5 * dims[2].width {
+                    halfway[k] = frames;
+                }
+            }
+            assert!(frames < 600);
+        }
+        s.place(&shelved, 0.0, &mut out);
+        for k in 0..3 {
+            // Down by the gap exactly, and never past it.
+            assert!((rest[3 + k] - out[3 + k].at.y - dims[2].width).abs() < 1e-3, "{hz}: {k}");
+            assert!(low[k] >= out[3 + k].at.y - 1e-4, "{hz}: {k} overshot");
+        }
+        // The books below and in the other piles stay put.
+        assert!((out[1].at.y - rest[1]).abs() < 1e-6 && (out[8].at.y - rest[8]).abs() < 1e-6);
+    }
+    assert!(halfway[0] < halfway[1] && halfway[1] < halfway[2], "{halfway:?}");
+}

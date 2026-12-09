@@ -1,7 +1,7 @@
 import { contentDesign, snapshotOf, type SnapshotOptions } from "./book.ts";
 import { resolveContent, type BookContent } from "./content.ts";
 import type { Cover } from "./covers.ts";
-import { DEFAULT_PARAMS, designArray, paramsArray, type Design, type Params } from "./model.ts";
+import { DEFAULT_PARAMS, designArray, paramsArray, sceneOf, type Design, type Params, type ShelfScene } from "./model.ts";
 import { lookOf, mount, type Backend } from "./mount.ts";
 
 /** A book on the shelf: its look, and its content (`title`, `author`, `pages`). */
@@ -13,6 +13,8 @@ export interface ShelfOptions {
   books: ShelfBook[];
   /** The one in hand at the start (default 0). */
   selected?: number;
+  /** How the books are laid out (see `ShelfScene`): `row` (the default) or `stack`. An unknown one is the row; to change it, destroy the shelf and create it again. */
+  scene?: ShelfScene;
   params?: Partial<Params>;
   /** Which build to run. `auto` (the default) takes WebGPU when the browser has a usable adapter. */
   backend?: Backend | "auto";
@@ -39,6 +41,8 @@ export interface Shelf {
   /** The book in hand, and how many there are. */
   readonly selected: number;
   readonly count: number;
+  /** How its books are laid out. */
+  readonly scene: ShelfScene;
   /** The book in hand: whether it is open, and its page. */
   readonly isOpen: boolean;
   readonly page: number;
@@ -69,9 +73,10 @@ export interface Shelf {
 
 /**
  * Puts a shelf of books on `canvas`: a row of spines across the view with the selected book turned
- * face-out in its place. Drag the row (it moves under the mouse or finger), use a sideways wheel or
- * trackpad gesture, the arrow keys or `next()` / `prev()`; click a spine to take that book, and click
- * the face-out book to open it.
+ * face-out in its place, or another of its scenes (`scene`). Drag the row (it moves under the mouse or
+ * finger), use a sideways wheel or trackpad gesture, the arrow keys or `next()` / `prev()`; click a
+ * spine to take that book, and click the face-out book to open it. A stack runs up the screen: drag,
+ * wheel and step it up and down.
  */
 export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptions): Promise<Shelf> {
   const books: ShelfBook[] = options.books.length ? options.books : [{}];
@@ -81,12 +86,13 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
   const all = new Float32Array(designs.length * designArray({}).length);
   designs.forEach((d, i) => all.set(designArray(d, contents[i].dir === "rtl", contents[i].pages?.length), i * designArray({}).length));
   const looks = designs.map(lookOf);
+  const scene = sceneOf(options.scene);
   const m = await mount(canvas, {
     designs: all,
     contents,
     looks,
     params: paramsArray(params),
-    shelf: true,
+    scene,
     selected: options.selected ?? 0,
     backend: options.backend,
     maxDpr: options.maxDpr,
@@ -112,6 +118,7 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
       return m.selected;
     },
     count: designs.length,
+    scene,
     get isOpen() {
       return m.isOpen;
     },

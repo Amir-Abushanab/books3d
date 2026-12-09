@@ -7,7 +7,9 @@
 //! Pure maths, no GPU: the engine's scene parts draw what these return.
 
 use crate::shelf::{Shelved, ROW_Y};
-use glam::{Quat, Vec3};
+use glam::{Mat4, Quat, Vec3};
+
+pub mod stack;
 
 /// One book's size on the shelf (world units): its spine's width, the room it takes face-out, its
 /// height and its depth (from the spine to the fore-edge).
@@ -31,21 +33,24 @@ pub struct Placed {
 }
 
 /// What a scene gives the stage each frame: the books' places, their tilt toward the pointer, the
-/// camera (eye, target, vertical field of view; none: the stage's own), whether the wall behind is
+/// camera (a move of the stage's view, in its view space: identity keeps it; a field of view other
+/// than the stage's is folded in as a scale across and up) and its eye, whether the wall behind is
 /// drawn, and whether the book in hand was pulled out to open (the stage opens it, once).
 #[derive(Clone, Debug)]
 pub struct Frame {
     pub shelved: Vec<Shelved>,
     pub placed: Vec<Placed>,
     pub tilt: Quat,
-    pub camera: Option<(Vec3, Vec3, f32)>,
+    pub view: Mat4,
+    pub eye: Vec3,
     pub wall: bool,
     pub open: bool,
 }
 
-impl Default for Frame {
-    fn default() -> Self {
-        Self { shelved: Vec::new(), placed: Vec::new(), tilt: Quat::IDENTITY, camera: None, wall: true, open: false }
+impl Frame {
+    /// The stage's own view, from `eye`.
+    pub fn new(eye: Vec3) -> Self {
+        Self { shelved: Vec::new(), placed: Vec::new(), tilt: Quat::IDENTITY, view: Mat4::IDENTITY, eye, wall: true, open: false }
     }
 }
 

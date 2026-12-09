@@ -292,6 +292,26 @@ just above it:
 | A yapp's corners closed: lips mitred, turned in over a rounded corner | `binding` | 9,327 / 9,330 | 9,697 / 9,708 |
 | Turns set off at once, the live window running on past leaves in the air (the riffle's pace, the release curl and the hold-back reverted first) | main module | 119,242 / 757,912 | 118,776 / 758,215 |
 | A gathered chunk's top leaf turns on it, and the chunk curls with it and twists | main module | 118,776 / 758,215 | 120,336 / 760,017 |
+| The shelf's scenes' hooks and the first scene, the stack | main module | 120,336 / 760,017 | 121,218 / 759,599 |
+| | `shelf` | 5,513 / 5,519 | 6,921 / 6,923 |
+| | `stack` (new) | | 6,696 / 6,747 |
+
+The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
+`shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split
+puts its loader there. Measured first, with empty parts: a part loaded from the main module costs it
+about 150 B gzipped each (four scenes, 600 B); loaded from the `shelf` part, about 340 B once (the
+main module awaits the `shelf` part's boxed future, and the split loaders' async machinery is then
+shared with a part) and nothing more for each further scene. The main module's 882 B (WebGPU) are:
+the scene's hooks, about 240 B (a scene places each book, and the pose is made in the part, which also
+took the row's own pose out of the main module; a move of the camera as a matrix in view space, so the
+row's default view stays a constant; the wall drawn or not; the scenery drawn after the books in one
+call; a book taken out by a scene's own gesture opened), the scenes' loading, about 340 B, the books'
+sizes and the scene handed to the part, about 100 B, and about 200 B of wgpu's entry points (making a
+shader module, a pipeline, a buffer) that a part now calls too, so the main module keeps them out of
+line where it had them inlined. The WebGL main module came out 418 B smaller. The row's `shelf` part
+grew 1.4 KB: the scenes' loaders, the row's builders, and the row's pose moved there from the main
+module. A scene's scenery has its own shader module and pipeline, made by the part the first time it
+draws, so the books' shader is untouched; the shader's text travels with the part that uses it.
 
 The strip's code is a part of its own, `strip`, downloaded with an accordion (`Design::needs`), so
 the other bindings' `binding` part is back to its size before the strip. The main module keeps the

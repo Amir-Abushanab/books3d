@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { announcement, Announcer, label, type Books, type ReadState } from "./a11y.ts";
+import { announcement, Announcer, instructions, label, type Books, type ReadState } from "./a11y.ts";
 import { leavesFor, pageCount, spread, spreadText, textHtml } from "./content.ts";
 
 // A book of 122 leaves holds 240 pages.
@@ -35,6 +35,15 @@ describe("labels and announcements", () => {
     expect(label(at(1, false), book)).toBe("Built to Last, book. Closed.");
     expect(label(at(7), { ...book, name: () => "" })).toBe("Book. Open at pages 12–13 of 240.");
     expect(label(at(0, false, 2), shelf)).toBe("Bookshelf of 8 books. In hand: Built to Last, 3 of 8, closed.");
+    expect(label(at(0, false, 2), { ...shelf, scene: "stack" })).toBe("Stack of 8 books. In hand: Built to Last, 3 of 8, closed.");
+  });
+  it("says how each scene steps through its books", () => {
+    expect(instructions("row", true)).toMatch(/^Left and right arrow keys step along the shelf\. Click or press Enter/);
+    expect(instructions("stack", true)).toMatch(/^The arrow keys step up through the stack, pile by pile; drag up or down/);
+    expect(instructions(null, true)).toMatch(/^Click or press Enter to open the book/);
+    expect(instructions("stack", false)).toBe(
+      "The arrow keys step up through the stack, pile by pile; drag up or down to move through it; drag a book to turn it over.",
+    );
   });
   it("announces the pages, opening and closing, and the book picked from a shelf", () => {
     expect(announcement(at(6), at(7), book)).toBe("Pages 12–13 of 240");

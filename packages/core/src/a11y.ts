@@ -6,6 +6,7 @@
  */
 
 import { spread, spreadText, type Content } from "./content.ts";
+import type { ShelfScene } from "./model.ts";
 
 /** What the book on the canvas is showing. */
 export interface ReadState {
@@ -18,8 +19,9 @@ export interface ReadState {
 
 /** What the announcements and labels need to know about the books. */
 export interface Books {
-  /** Books on the shelf, or 0 for a single book. */
+  /** Books on the shelf, or 0 for a single book; and the shelf's scene. */
   shelf: number;
+  scene?: ShelfScene;
   /** A book's title ("" when it has none). */
   name(i: number): string;
   leaves(i: number): number;
@@ -32,7 +34,7 @@ export function label(s: ReadState, b: Books): string {
   const name = b.name(s.selected);
   const book = name ? `${name}, book` : "Book";
   if (s.open) return `${book}. Open at ${spreadText(s.split, b.leaves(s.selected))}.`;
-  if (b.shelf > 0) return `Bookshelf of ${b.shelf} books. In hand: ${which(s.selected, b)}, closed.`;
+  if (b.shelf > 0) return `${SHELF_NAMES[b.scene ?? "row"]} of ${b.shelf} books. In hand: ${which(s.selected, b)}, closed.`;
   return `${book}. Closed.`;
 }
 
@@ -42,16 +44,25 @@ function which(i: number, b: Books): string {
   return name ? `${name}, ${i + 1} of ${b.shelf}` : `Book ${i + 1} of ${b.shelf}`;
 }
 
-/** How to work it (the canvas's description, read once rather than on every change). */
-function instructions(shelf: boolean, openable: boolean, thumbs = false, strip = false): string {
-  if (!openable) return shelf ? "Left and right arrow keys step along the shelf; drag a book to turn it over." : "Drag the book to turn it over.";
+/** What a shelf of each scene is called. */
+const SHELF_NAMES: Record<ShelfScene, string> = { row: "Bookshelf", stack: "Stack" };
+
+/** How each scene steps through its books. */
+const STEPS: Record<ShelfScene, string> = {
+  row: "Left and right arrow keys step along the shelf",
+  stack: "The arrow keys step up through the stack, pile by pile; drag up or down to move through it",
+};
+
+/** How to work it (the canvas's description, read once rather than on every change): a single book, or a shelf of a scene. */
+export function instructions(shelf: ShelfScene | null, openable: boolean, thumbs = false, strip = false): string {
+  if (!openable) return shelf ? `${STEPS[shelf]}; drag a book to turn it over.` : "Drag the book to turn it over.";
   const open = "Click or press Enter to open the book; drag it to turn it over.";
   const read = "Open, drag a page or press the arrow keys or Page Up and Page Down to turn; Home and End go to the first and last pages; Escape closes it.";
   const tabs = thumbs ? " A section's letter, or a click on its tab in the fore-edge, goes to it." : "";
   const pull = strip
     ? " Turning on past the last page pulls the folded strip out flat: drag it or press the arrow keys to move along it, use the wheel, a pinch or the plus and minus keys to zoom, press Enter or click to turn it over, and Escape to fold it back."
     : "";
-  return shelf ? `Left and right arrow keys step along the shelf. ${open} ${read}${tabs}${pull}` : `${open} ${read}${tabs}${pull}`;
+  return shelf ? `${STEPS[shelf]}. ${open} ${read}${tabs}${pull}` : `${open} ${read}${tabs}${pull}`;
 }
 
 /**
@@ -132,7 +143,7 @@ export class Mirror {
   private shown = "";
 
   /** `thumbs`: the book has a thumb index, whose sections a letter key goes to; `strip`: an accordion, whose strip pulls out. */
-  constructor(canvas: HTMLCanvasElement, shelf: boolean, openable = true, thumbs = false, strip = false) {
+  constructor(canvas: HTMLCanvasElement, shelf: ShelfScene | null, openable = true, thumbs = false, strip = false) {
     const id = `books3d-${++ids}`;
     this.root = document.createElement("div");
     this.root.dataset.books3dText = "";

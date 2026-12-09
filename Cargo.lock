@@ -78,6 +78,7 @@ dependencies = [
  "books3d-sim",
  "bytemuck",
  "glam",
+ "naga",
  "png",
  "pollster",
  "wasm_split_helpers",

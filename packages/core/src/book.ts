@@ -123,7 +123,7 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     contents: [content],
     looks: [lookOf(design)],
     params: paramsArray(params),
-    shelf: false,
+
     selected: 0,
     backend: options.backend,
     maxDpr: options.maxDpr,

@@ -8,6 +8,7 @@ import {
   isZine,
   PARAM_RANGES,
   paginate,
+  SCENES,
   type Backend,
   type Book,
   type BookContent,
@@ -17,6 +18,7 @@ import {
   type Params,
   type Shelf,
   type ShelfBook,
+  type ShelfScene,
 } from "@books3d/core";
 import { Pane, type FolderApi } from "tweakpane";
 import { commentarySample } from "./commentary.ts";
@@ -150,8 +152,10 @@ const pageOut = $<HTMLOutputElement>("page");
 // `?read` forces the phone's read mode (otherwise it is on for a coarse pointer on a narrow screen).
 const readMode = query.has("read") ? true : "auto";
 const reading = readMode === true || (matchMedia("(pointer: coarse)").matches && innerWidth < 700);
-// `?shelf` shows a shelf of sample books instead of the one being designed.
+// `?shelf` shows a shelf of sample books instead of the one being designed; `?shelf=stack` in one of
+// its scenes.
 const asShelf = query.has("shelf");
+let shelfScene: ShelfScene = SCENES.includes(query.get("shelf") as ShelfScene) ? (query.get("shelf") as ShelfScene) : "row";
 
 // ---------------------------------------------------------------------------------------------
 // Famous books, loaded when first shown (their text, fonts and code fetched then).
@@ -385,6 +389,7 @@ const makeShelf = (canvas: HTMLCanvasElement, selected: number, hint: boolean) =
   createShelf(canvas, {
     books: shelfBooks,
     selected,
+    scene: shelfScene,
     params,
     backend,
     readMode,
@@ -421,7 +426,7 @@ let target: Book | Shelf = asShelf
 showPage();
 /** A shelf whose design changed (the theme) is put up again on a fresh canvas, the same book in hand. */
 let rebuilding: Promise<void> = Promise.resolve();
-const rebuildShelf = () =>
+const rebuildShelf = (hint = false) =>
   (rebuilding = rebuilding.then(async () => {
     const old = target as Shelf;
     const selected = old.selected;
@@ -432,7 +437,7 @@ const rebuildShelf = () =>
     old.destroy();
     const canvas = old.canvas.cloneNode(false) as HTMLCanvasElement;
     old.canvas.replaceWith(canvas);
-    target = await makeShelf(canvas, selected, false);
+    target = await makeShelf(canvas, selected, hint);
     showPage();
     showOpen(target.isOpen);
   }));
@@ -474,6 +479,17 @@ unfold.addEventListener("click", () => {
 turnover.addEventListener("click", () => (target as Book).turnOver());
 for (const e of ["pointerup", "keyup"]) $<HTMLCanvasElement>("book").addEventListener(e, () => requestAnimationFrame(showStrip));
 showStrip();
+// The shelf's scene: picked, the shelf is put up again in it (and the address says which).
+const scenePick = $<HTMLSelectElement>("scene");
+scenePick.hidden = !asShelf;
+scenePick.value = shelfScene;
+scenePick.addEventListener("change", () => {
+  shelfScene = scenePick.value as ShelfScene;
+  const q = new URLSearchParams(location.search);
+  q.set("shelf", shelfScene === "row" ? "" : shelfScene);
+  window.history.replaceState(null, "", `?${q.toString().replace(/=(&|$)/g, "$1")}`);
+  void rebuildShelf(true);
+});
 const view = $<HTMLAnchorElement>("view");
 view.textContent = asShelf ? "Book" : "Shelf";
 view.href = (() => {
@@ -1391,6 +1407,7 @@ const code = (): string => {
       `const shelf = await createShelf(canvas, {`,
       `  books, // [{ title, author, cover, accent, thickness, coverArt }, …]`,
     );
+    if (shelfScene !== "row") opt("scene", shelfScene);
     if (Object.keys(p).length) opt("params", p);
     lines.push(`});`);
     return lines.join("\n");

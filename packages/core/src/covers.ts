@@ -860,9 +860,14 @@ export class CoverStore {
   /** A drawing's moving strips, handed on by `run` once the drawing is known to be current. */
   private caught: Caught | null = null;
 
+  /**
+   * `shelf`: the books are a shelf's; `reach`: how many books either side of the one in hand its
+   * scene shows (none: the row's, measured from the spines' widths).
+   */
   constructor(
     private readonly host: CoverHost,
     private readonly shelf: boolean,
+    private readonly reach?: number,
   ) {}
 
   /** Every book's content and colours (a new store, drawn afresh). */
@@ -987,6 +992,7 @@ export class CoverStore {
    */
   private onScreen(margin = MARGIN): [number, number] {
     const n = this.books.length;
+    if (this.reach !== undefined) return [this.focus - this.reach - margin, this.focus + this.reach + margin];
     const half = VIEW_HALF * this.host.aspect();
     const span = (dir: 1 | -1, reach: number): [number, number] => {
       let edge = FACE_HALF;

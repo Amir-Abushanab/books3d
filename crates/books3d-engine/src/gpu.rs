@@ -139,6 +139,8 @@ pub(crate) struct Frame<'a> {
     pub(crate) cut: bool,
     /// Whether the book in hand is vellum (its leaves are drawn cockled, by their own pipelines).
     pub(crate) vellum: bool,
+    /// Whether the wall is drawn.
+    pub(crate) wall: bool,
 }
 
 struct Targets {
@@ -738,7 +740,16 @@ impl Renderer {
         }
     }
 
-    pub(crate) fn render(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, target: &wgpu::TextureView, width: u32, height: u32, frame: &Frame<'_>) {
+    pub(crate) fn render(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        frame: &Frame<'_>,
+        scenery: Option<&mut (dyn crate::parts::Shelf + 'static)>,
+    ) {
         let (width, height) = (width.max(1), height.max(1));
         if frame.shadow_size != self.shadow_size {
             self.shadow_size = frame.shadow_size;
@@ -907,9 +918,15 @@ impl Renderer {
                 }
                 leaves(&mut pass, if frame.vellum { vellum } else { &pipes[0] });
             }
-            pass.set_pipeline(&p.wall);
-            pass.set_vertex_buffer(0, self.wall.slice(..));
-            pass.draw(0..6, 0..1);
+            // A shelf's scene's scenery, after the books.
+            if let Some(s) = scenery {
+                s.draw(device, queue, self.format, &self.main_layout, &mut pass);
+            }
+            if frame.wall {
+                pass.set_pipeline(&p.wall);
+                pass.set_vertex_buffer(0, self.wall.slice(..));
+                pass.draw(0..6, 0..1);
+            }
         }
         queue.submit([encoder.finish()]);
     }

@@ -16,6 +16,8 @@ glam.workspace = true
 wasm_split_helpers = "0.2.3"
 
 [dev-dependencies]
+# The scenes' shaders are checked as wgpu checks them: WGSL, and the GLSL ES the WebGL build makes.
+naga = { version = "30", features = ["wgsl-in", "glsl-out"] }
 pollster = "0.4"
 png = "0.18"
 wgpu = { workspace = true, features = ["metal"] }

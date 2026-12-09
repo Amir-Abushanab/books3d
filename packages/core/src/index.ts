@@ -23,10 +23,12 @@ export {
   isZine,
   PARAM_KEYS,
   PARAM_RANGES,
+  SCENES,
   THUMB_LETTERS,
   type Binding,
   type Design,
   type Params,
+  type ShelfScene,
 } from "./model.ts";
 export { commentaryPage, type CommentaryOptions, type CommentaryText } from "./commentary.ts";
 export { paginate, paginateAsync, type PaginateOptions } from "./paginate.ts";

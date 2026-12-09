@@ -16,6 +16,7 @@
       .nav input { font: inherit; color: inherit; width: 7ch; padding: 5px 8px; border-radius: 999px; border: 1px solid #8884; background: #8881; }
       .closed .nav .turn { visibility: hidden; }
       .nav .view { color: inherit; opacity: 0.7; padding: 6px 10px; }
+      .nav select { font: inherit; color: inherit; padding: 5px 10px; border-radius: 999px; border: 1px solid #8884; background: #8881; }
     </style>
   </head>
   <body>
@@ -28,6 +29,10 @@
       <button id="unfold" class="turn" hidden>Pull out</button>
       <button id="turnover" class="turn" hidden>Turn over</button>
       <button id="toggle">Close</button>
+      <select id="scene" class="scene" aria-label="Shelf scene" hidden>
+        <option value="row">Row</option>
+        <option value="stack">Stack</option>
+      </select>
       <a id="view" class="view" href="?shelf">Shelf</a>
     </div>
     <script type="module" src="/src/main.ts"></script>

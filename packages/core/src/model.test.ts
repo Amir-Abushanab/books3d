@@ -1,7 +1,21 @@
 import { describe, expect, it } from "vitest";
 const PAGE_WIDTH = 15.6 * 0.96 + 0.07;
 const PAGE_HEIGHT = 21.45 * 1.07;
-import { DEFAULT_PARAMS, PARAM_KEYS, PARAM_RANGES, THUMB_LETTERS, designArray, designOpen, designParts, paramsArray, rgb } from "./model.ts";
+import {
+  DEFAULT_PARAMS,
+  PARAM_KEYS,
+  PARAM_RANGES,
+  SCENES,
+  THUMB_LETTERS,
+  designArray,
+  designOpen,
+  designParts,
+  paramsArray,
+  rgb,
+  sceneOf,
+  upright,
+} from "./model.ts";
+import { partsFor } from "./mount.ts";
 
 describe("model", () => {
   it("lists every param once, in the engine's 34 fields", () => {
@@ -141,5 +155,19 @@ describe("model", () => {
     expect((PAGE_HEIGHT * stretch) / PAGE_WIDTH).toBeCloseTo(1 / 1.4, 5);
     // The area: width × height scaled by size² is the reference's.
     expect(size * size * stretch).toBeCloseTo(1, 5);
+  });
+
+  it("takes a shelf's scene, an unknown one as the row, and loads its part with the shelf's", () => {
+    expect(SCENES[0]).toBe("row");
+    for (const s of SCENES) expect(sceneOf(s)).toBe(s);
+    expect(sceneOf("pyramid")).toBe("row");
+    expect(sceneOf(undefined)).toBe("row");
+    expect(upright("stack")).toBe(true);
+    expect(upright("row")).toBe(false);
+    const books = { designs: new Float32Array([...designArray({ open: false }), ...designArray({ open: false, binding: "paperback" })]), contents: [{}, {}] };
+    expect(partsFor({ ...books, scene: "row" }, false)).toEqual(["shelf", "details"]);
+    expect(partsFor({ ...books, scene: "stack" }, false)).toEqual(["shelf", "stack", "details"]);
+    // A closed book on its own turns in the hand.
+    expect(partsFor({ designs: new Float32Array(designArray({ open: false })), contents: [{}] }, true)).toEqual(["spin", "read"]);
   });
 });
