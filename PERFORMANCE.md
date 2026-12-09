@@ -331,9 +331,22 @@ the float functions' large-argument reduction (1,081 raw bytes, shared with the 
 and cosine), and its placing repeated the row's (a `Vec` extend both parts then shared). Its zoom is a
 constant scale now, and the row's own placing stands; the main module took 54 B with it.
 
-Frame times while the shelf steps (1280 × 800, DPR 2, Chromium, a 120 Hz screen, arrow keys every 250
-ms), median and p95: the row 8.3 (9.4) ms on WebGPU and 16.6 (41.6) ms on WebGL; the Library of Babel
-on WebGL 8.4 (24.9) ms, its books smaller on screen than the row's and its room a few hundred boxes.
+Frame times while the shelf steps (Book Studio's 21 books, 1280 × 800, DPR 2, Chromium on an Apple
+Silicon Mac with a 120 Hz screen, an arrow key every 250 ms for 6 s), median (p95), ms:
+
+| Scene | WebGPU | WebGL |
+| --- | --- | --- |
+| Row | 8.3 (10.3) | 16.6 (41.6) |
+| Stack | 8.3 (10.2) | 8.4 (25.0) |
+| Crate | 8.3 (10.2) | 8.4 (25.1) |
+| Spiral bookcase | 8.3 (10.2) | 25.0 (84 to 92) |
+| Library of Babel | 8.3 (10.0) | 8.4 (24.4) |
+
+WebGPU keeps up with the screen in every scene. On WebGL the stack, the crate and Babel show their
+books smaller than the row does, so less of the cover shading, the WebGL frame's largest cost; the
+spiral bookcase shows nearly every book's boards at an angle as well as its spine, and is GPU-bound at
+25 ms. Not its scenery (drawn or not, the same) nor the books behind the column (moved out of view,
+23.7 ms): the boards' shading. Its p95 frames are the book coming into hand, as the row's are.
 
 The strip's code is a part of its own, `strip`, downloaded with an accordion (`Design::needs`), so
 the other bindings' `binding` part is back to its size before the strip. The main module keeps the

@@ -21,9 +21,9 @@ packages/core/           @books3d/core, the page side
 apps/studio/             Book Studio
 ```
 
-**`books3d-sim`** owns the physics: the live leaves (`leaf.rs`), the leaf curve (`curve.rs`), the boards and their hinges (`cover.rs`), opening and closing (`look.rs`), leaves turning together (`chunk.rs`), the closed book in the hand (`spin.rs`), the shelf's row (`shelf.rs`), read mode's view (`read.rs`), the rules of rigid bindings (`bound.rs`) and zines (`zine.rs`), and the tuning values (`params.rs`). It has no GPU or platform code, so every host runs the same numbers and `cargo test` runs it anywhere.
+**`books3d-sim`** owns the physics: the live leaves (`leaf.rs`), the leaf curve (`curve.rs`), the boards and their hinges (`cover.rs`), opening and closing (`look.rs`), leaves turning together (`chunk.rs`), the closed book in the hand (`spin.rs`), the shelf's row (`shelf.rs`) and its scenes' poses and cameras (`scenes/`), read mode's view (`read.rs`), the rules of rigid bindings (`bound.rs`) and zines (`zine.rs`), and the tuning values (`params.rs`). It has no GPU or platform code, so every host runs the same numbers and `cargo test` runs it anywhere.
 
-**`books3d-engine`** owns the stage (`lib.rs`: camera, the book's pose, lights, picking, the frame) and the renderer (`gpu.rs`, with one WGSL shader in `shaders/book.wgsl`). `mesh.rs` builds the blocks and boards on the CPU each frame. `parts.rs` holds the optional parts. The parts' code lives in `extras.rs` (other bindings and details), `thumbs.rs`, `hardware.rs` (clasps and bosses), `scroll.rs`, `strip.rs` (an accordion pulled out) and `read.rs`. `textures.rs` makes the paper grain and the page-edge texture. `examples/still.rs` renders a PNG natively.
+**`books3d-engine`** owns the stage (`lib.rs`: camera, the book's pose, lights, picking, the frame) and the renderer (`gpu.rs`, with one WGSL shader in `shaders/book.wgsl`). `mesh.rs` builds the blocks and boards on the CPU each frame. `parts.rs` holds the optional parts. The shelf's scenes are in `scenes/` (a stack, a crate, a spiral bookcase, the Library of Babel, and the box scenery they draw with its own shader, `shaders/scenery.wgsl`). The parts' code lives in `extras.rs` (other bindings and details), `thumbs.rs`, `hardware.rs` (clasps and bosses), `scroll.rs`, `strip.rs` (an accordion pulled out) and `read.rs`. `textures.rs` makes the paper grain and the page-edge texture. `examples/still.rs` renders a PNG natively.
 
 **`books3d-web`** wraps the stage as `BookView` with wasm-bindgen. `build-web.sh` builds the WebGPU package and, with `--features webgl`, the WebGL 2 one, splits each into parts, optimises and fingerprints them, and checks the size budgets.
 
@@ -88,6 +88,8 @@ A jump of more than three leaves turns as one chunk: a block of leaves posed wit
 
 The books stand spine-out in one row, packed by their spines' widths. The selected book turns face-out in its place, and the row parts round it. While the row moves, the face-out turn is shared between neighbours so one turns in as the other turns out. Every motion of the row is critically damped and only an end of the row springs. Opening from the shelf brings the book forward and centres it first, then swings the boards. Shut, it steps back into the row.
 
+A shelf's scene (`createShelf({ scene })`) keeps the row as its track: its steps, keys, drag, wheel, fling, glide, hint, hover and the lead to open are the row's, laid along places of the scene's own (`Row::with_slots`) and, but for the row, with no end holding it. The scene only maps the row's state to places (`books3d_sim::scenes::Placed`: a point, a frame the book stands in, how far it is turned face-out, whether it can be picked), a camera and scenery. Each ends where the row does: as the book in hand comes forward to open it is carried exactly to the row's own place (`stance`), so opening, reading and closing are the row's. A stack and a crate run up the screen (their input's axes swapped); the crate's book in hand, pressed and pulled up, comes out to open (the stage opens it, as a click would). The scene's part wraps the row's trait object (`scenes::Shown`), so the row's code stays in the `shelf` part, and makes each book's pose itself (`Shelf::pose`; a right-to-left book in another frame is posed in the frame's mirror image, which the stage's mirror in x turns into a mirror in the frame's own plane). A scene may move the camera (a matrix in view space, identity for the row: Babel stands back and comes in as the book opens), drop the wall, and draw scenery after the books.
+
 ### Read mode
 
 Read mode (`read.rs` in both crates) zooms so one page fills the screen's width and pans between the two by touch, springing to the nearer page on release. A held finger, or a swipe past the end of the pan, becomes a page drag.
@@ -118,7 +120,8 @@ Every book on the stage has a slot in a uniform array (its pose, colours and mat
    - **Cut pages**: a book with a thumb index draws its leaves and block faces with `fs_page_cut`, which discards the notches. Only such a book uses those pipelines.
    - **Show-through**: while a book with `showThrough` or vellum is open in hand, the block faces and leaves draw again with `fs_through`, multiplied into what the page drew. It samples the other side's print, mirrored and blurred. Vellum's warmth and shading waves come from this pass too.
    - **Gold**: while a page with gold is up, the faces and leaves draw again with `fs_gold`, blended at the page's own depth and lit as metal.
-   - **Wall**: the backdrop that catches the shadow.
+   - **Scenery**: a shelf's scene's, with its own shader module and pipeline (`scenery.wgsl`: instanced oriented boxes, lit as the books' standard materials are, sampling the key light's shadow map; rows of procedural spines for Babel's shelves; far off, a fog), made by the scene's part the first time it draws. It binds only the pass's first bind group, so `Globals` in it must match book.wgsl's (a test checks it, and compiles it to GLSL ES 300 with naga).
+   - **Wall**: the backdrop that catches the shadow (not for the spiral bookcase or Babel).
 
 Vellum leaves are drawn cockled by their own vertex entry point, `vs_leaf_vellum` (and `vs_leaf_vellum_shadow`), with their own pipelines for the plain, cut, show-through, gold and shadow draws. The leaf rises off its stack in slow waves seeded by its page, flat at the spine, its normal tilted with their slope. The stage gives each live leaf how far it may rise (the slot's `layers.z`): a leaf under another lies flat, its waves ease in as the leaf above lifts off and out as one lands on it, and they go as the boards close, so nothing pokes through. Other books' leaves keep using `vs_leaf`, so their shaders and pixels are unchanged; a branch in `vs_leaf`, or its body moved into a shared function, changed every book's pixels.
 
@@ -164,7 +167,8 @@ Each web build is a main module, which is all an open book needs, plus a wasm ch
 
 | Part | What it holds |
 | --- | --- |
-| `shelf` | The shelf's row. |
+| `shelf` | The shelf's row, and its scenes' loaders. |
+| `stack`, `bin`, `spiral`, `babel` | The shelf's scenes: a stack, a crate, a spiral bookcase, the Library of Babel. Their scenery and shared code are a chunk of their own. |
 | `spin` | The closed book turned in the hand, its boards flapping. |
 | `read` | Read mode. |
 | `binding` | Zine, spiral, board book, accordion and limp-cover rules, and what they draw. |
@@ -174,7 +178,7 @@ Each web build is a main module, which is all an open book needs, plus a wasm ch
 | `scroll` | A scroll's sheet and rollers. |
 | `strip` | An accordion's strip pulled out flat. |
 
-Code that two parts share is a chunk of its own; the rounded blocks, shared by `binding` and `thumbs`, are the main one. wasm-split's cost model folds smaller shared crumbs into the main module.
+Code that two parts share is a chunk of its own; the rounded blocks, shared by `binding` and `thumbs`, are one, and the scenes' scenery another. A scene's split point is reached only from the `shelf` part's code, so its loader is in that part and not the main module (a split point loaded from the main module costs it some 150 bytes gzipped). wasm-split's cost model folds smaller shared crumbs into the main module.
 
 A part's code is reached only through what its split point returns (a constructor, trait object or kit of functions), so the main module never calls into it directly. Natively, parts are linked in and load at once. A design's parts are decided by `Design::needs` in Rust and `designParts` in `model.ts`, which must agree. The page preloads the parts a book starts with alongside the main module, and fetches others when first wanted. A failed download is retried once and then rejects with `Books3dLoadError`.
 
@@ -186,7 +190,7 @@ Each budget sits just above its module's size. Raising one is a decision: it mea
 
 ## Testing
 
-- **Rust tests.** `books3d-sim`'s tests (`src/tests.rs`) cover the feel without a GPU: turns landing without bounce at 30, 60 and 144 Hz, leaves never passing, the drag mapping, the open and close timeline, chunks, the spin, the shelf's row and its input, read mode, and zines.
+- **Rust tests.** `books3d-sim`'s tests (`src/tests.rs`) cover the feel without a GPU: turns landing without bounce at 30, 60 and 144 Hz, leaves never passing, the drag mapping, the open and close timeline, chunks, the spin, the shelf's row and its input (and a golden trace of the row, hashed bit for bit at 30, 60 and 144 Hz), its scenes (each lands in the row's place exactly, settles without overshoot), read mode, and zines.
 - **vitest.** `packages/core` tests the announcements, commentary pages, covers, the design packing and `designParts`, pagination and the text layer. Book Studio tests each famous book's text and layout.
 - **`pnpm check`**: oxfmt, oxlint, typecheck, knip, dependency-cruiser, the Rust notices check, and every package's tests.
 - **`sh scripts/check-rust.sh`** (`pnpm check:rust`): rustfmt, taplo, typos, the crate layering, cargo shear, cargo deny, `cargo test`, and clippy with `-D warnings` over the workspace and both wasm builds. `--online` also checks RustSec advisories; `--fix` formats first.
@@ -199,5 +203,5 @@ CI (`.github/workflows/ci.yml`) runs the Rust checks, both wasm builds with thei
 Rendering changes are checked by pixel comparison. Take screenshots, or `still` example renders, before and after a change, and compare them pixel for pixel for the books the change should not touch. Those must be identical. A shader change that only some books use belongs behind its own entry point and pipelines (as `vs_leaf_vellum`, `fs_page_cut`, `fs_through` and `fs_gold` are), since even an unused branch in a shared shader can change how GPU compilers lay it out and shift other books' pixels.
 
 ```sh
-cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|peek|opening|closing|spin|shelf] [seconds] [dark] [page=N] [at=X,Y] [zine] [rtl] [aspect=X]
+cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|peek|opening|closing|spin|shelf|shelf-open] [seconds] [dark] [page=N] [at=X,Y] [zine] [rtl] [aspect=X] [scene=stack|crate|spiral|babel]
 ```
