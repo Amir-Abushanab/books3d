@@ -45,12 +45,13 @@ function which(i: number, b: Books): string {
 }
 
 /** What a shelf of each scene is called. */
-const SHELF_NAMES: Record<ShelfScene, string> = { row: "Bookshelf", stack: "Stack" };
+const SHELF_NAMES: Record<ShelfScene, string> = { row: "Bookshelf", stack: "Stack", crate: "Crate" };
 
 /** How each scene steps through its books. */
 const STEPS: Record<ShelfScene, string> = {
   row: "Left and right arrow keys step along the shelf",
   stack: "The arrow keys step up through the stack, pile by pile; drag up or down to move through it",
+  crate: "The arrow keys flip through the crate; drag down to flip forward, or pull the book in hand up to take it out",
 };
 
 /** How to work it (the canvas's description, read once rather than on every change): a single book, or a shelf of a scene. */

@@ -1,7 +1,7 @@
 //! Renders the open book to a PNG without a window:
 //!
 //! ```sh
-//! cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|opening|closing|peek|spin|shelf|shelf-open] [seconds] [dark] [page=N] [at=X,Y] [zine] [rtl] [scene=stack]
+//! cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|opening|closing|peek|spin|shelf|shelf-open] [seconds] [dark] [page=N] [at=X,Y] [zine] [rtl] [scene=stack|crate]
 //! ```
 //!
 //! `rest`: the pointer resting over the right page. `drag`: the pointer pressed on the right page and
@@ -77,6 +77,7 @@ fn main() {
         // `scene=stack|crate|spiral|babel`: one of the row's scenes.
         let scene = match args.iter().find_map(|a| a.strip_prefix("scene=")) {
             Some("stack") => books3d_engine::Part::Stack,
+            Some("crate") => books3d_engine::Part::Bin,
             _ => books3d_engine::Part::Shelf,
         };
         pollster::block_on(Stage::new_shelf(&device, &queue, format, designs, Params::default(), 10, scene)).expect("shelf")

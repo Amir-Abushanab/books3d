@@ -295,6 +295,11 @@ just above it:
 | The shelf's scenes' hooks and the first scene, the stack | main module | 120,336 / 760,017 | 121,218 / 759,599 |
 | | `shelf` | 5,513 / 5,519 | 6,921 / 6,923 |
 | | `stack` (new) | | 6,696 / 6,747 |
+| The crate: books flipped through as records are, pulled up out of it to open | main module | 121,218 / 759,599 | 121,352 / 759,849 |
+| | `shelf` | 6,921 / 6,923 | 6,851 / 6,868 |
+| | `stack` (the scenery now in the shared chunk) | 6,696 / 6,747 | 3,172 / 3,176 |
+| | `bin` (new) | | 3,013 / 3,016 |
+| | shared: the scenes' scenery and adapter (`bin`, `stack`) (new) | | 4,181 / 4,225 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split
@@ -311,7 +316,10 @@ shader module, a pipeline, a buffer) that a part now calls too, so the main modu
 line where it had them inlined. The WebGL main module came out 418 B smaller. The row's `shelf` part
 grew 1.4 KB: the scenes' loaders, the row's builders, and the row's pose moved there from the main
 module. A scene's scenery has its own shader module and pipeline, made by the part the first time it
-draws, so the books' shader is untouched; the shader's text travels with the part that uses it.
+draws, so the books' shader is untouched; the shader's text travels with the part that uses it. Once
+two scenes draw scenery, the box scenery (its code, its shader's text) and what the scenes share is a
+chunk of its own, downloaded with whichever scene comes first; the main module took 134 B with the
+crate (its part's loader's import, and the async loaders' code laid out again).
 
 The strip's code is a part of its own, `strip`, downloaded with an accordion (`Design::needs`), so
 the other bindings' `binding` part is back to its size before the strip. The main module keeps the

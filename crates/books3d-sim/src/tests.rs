@@ -2557,3 +2557,48 @@ fn a_stack_balances_its_piles_and_the_books_above_settle_into_a_gap_one_after_an
     }
     assert!(halfway[0] < halfway[1] && halfway[1] < halfway[2], "{halfway:?}");
 }
+
+#[test]
+fn a_crate_flips_the_books_before_the_one_in_hand_forward_and_a_pull_lets_go_falls_back() {
+    use scenes::{bin::Bin, Dims};
+    let dims: Vec<Dims> = (0..9).map(|i| Dims { width: [2.2, 1.7, 2.9][i % 3], face: 15.0, height: 20.0, depth: 13.0 }).collect();
+    let mut bin = Bin::new(dims.clone());
+    assert_eq!(bin.view(30.0), 1.0);
+    // Book 4 in hand: the ones before it lean forward (toward the viewer), it leans back, those behind rest.
+    let slots = bin.slots();
+    let shelved: Vec<Shelved> =
+        slots.iter().enumerate().map(|(i, s)| Shelved { x: s - slots[4], share: f32::from(u8::from(i == 4)), ..Default::default() }).collect();
+    let mut out = Vec::new();
+    bin.place(&shelved, 0.0, &mut out);
+    let tops: Vec<f32> = out.iter().map(|p| (p.frame * glam::Vec3::Y).z).collect();
+    assert!(tops[..3].windows(2).all(|w| (w[0] - w[1]).abs() < 1e-5), "{tops:?}");
+    assert!(tops[0] > tops[4] && tops[8] > tops[4], "{tops:?}");
+    // Those before it stand nearer the viewer, in order.
+    assert!(out.windows(2).all(|w| w[0].at.z > w[1].at.z - 1e-3));
+    // A pull past half way takes it out; a smaller one falls back without overshoot.
+    assert!(!bin.pull(Some(0.3)));
+    assert!(bin.pull(Some(0.7)));
+    assert!(!bin.pull(Some(0.2)));
+    for hz in [30.0f32, 60.0, 144.0] {
+        let mut b = Bin::new(dims.clone());
+        b.pull(Some(0.4));
+        b.pull(None);
+        let mut frames = 0;
+        let mut low = f32::MAX;
+        while b.update(0.0, 1.0 / hz) {
+            b.place(&shelved, 0.0, &mut out);
+            low = low.min(out[4].at.y);
+            frames += 1;
+            assert!(frames < 600);
+        }
+        let mut rest = Vec::new();
+        Bin::new(dims.clone()).place(&shelved, 0.0, &mut rest);
+        b.place(&shelved, 0.0, &mut out);
+        assert!((out[4].at - rest[4].at).length() < 1e-3 && low >= rest[4].at.y - 1e-3, "{hz}");
+    }
+    // Come forward to open, it is exactly where the row would put it.
+    let mut lead = shelved.clone();
+    lead[4].lead = 1.0;
+    bin.place(&lead, 0.0, &mut out);
+    assert_eq!(out[4], scenes::stance(&lead[4]));
+}

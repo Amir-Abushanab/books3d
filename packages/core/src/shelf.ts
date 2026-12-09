@@ -13,7 +13,7 @@ export interface ShelfOptions {
   books: ShelfBook[];
   /** The one in hand at the start (default 0). */
   selected?: number;
-  /** How the books are laid out (see `ShelfScene`): `row` (the default) or `stack`. An unknown one is the row; to change it, destroy the shelf and create it again. */
+  /** How the books are laid out (see `ShelfScene`): `row` (the default), `stack` or `crate`. An unknown one is the row; to change it, destroy the shelf and create it again. */
   scene?: ShelfScene;
   params?: Partial<Params>;
   /** Which build to run. `auto` (the default) takes WebGPU when the browser has a usable adapter. */
@@ -75,8 +75,8 @@ export interface Shelf {
  * Puts a shelf of books on `canvas`: a row of spines across the view with the selected book turned
  * face-out in its place, or another of its scenes (`scene`). Drag the row (it moves under the mouse or
  * finger), use a sideways wheel or trackpad gesture, the arrow keys or `next()` / `prev()`; click a
- * spine to take that book, and click the face-out book to open it. A stack runs up the screen: drag,
- * wheel and step it up and down.
+ * spine to take that book, and click the face-out book to open it. A stack and a crate run up the
+ * screen: drag, wheel and step them up and down; a crate's book in hand pulled up comes out to open.
  */
 export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptions): Promise<Shelf> {
   const books: ShelfBook[] = options.books.length ? options.books : [{}];

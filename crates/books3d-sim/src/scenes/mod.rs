@@ -9,6 +9,7 @@
 use crate::shelf::{Shelved, ROW_Y};
 use glam::{Mat4, Quat, Vec3};
 
+pub mod bin;
 pub mod stack;
 
 /// One book's size on the shelf (world units): its spine's width, the room it takes face-out, its

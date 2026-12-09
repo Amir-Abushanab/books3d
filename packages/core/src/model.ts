@@ -423,19 +423,19 @@ export type DrawnPart = "binding" | "details" | "thumbs" | "metal" | "scroll" | 
 
 /**
  * How a shelf lays out its books: `row`, standing spine-out in one row (the default); `stack`, lying
- * in piles on a table.
+ * in piles on a table; `crate`, standing face-forward in a crate, flipped through as records are.
  */
-export type ShelfScene = "row" | "stack";
+export type ShelfScene = "row" | "stack" | "crate";
 
 /** The scenes in the engine's order (`BookView.create`'s `scene` is 1 + the index), and their parts. */
-export const SCENES: readonly ShelfScene[] = ["row", "stack"];
-export const SCENE_PARTS = { row: null, stack: "stack" } as const;
+export const SCENES: readonly ShelfScene[] = ["row", "stack", "crate"];
+export const SCENE_PARTS = { row: null, stack: "stack", crate: "bin" } as const;
 
 /** A scene asked for, as the shelf takes it: an unknown one is the row. */
 export const sceneOf = (s: unknown): ShelfScene => (SCENES.includes(s as ShelfScene) ? (s as ShelfScene) : "row");
 
 /** Whether a scene's track runs up the screen (stepped with the up and down keys too). */
-export const upright = (s: ShelfScene | undefined): boolean => s === "stack";
+export const upright = (s: ShelfScene | undefined): boolean => s === "stack" || s === "crate";
 
 /** The engine's `strip()` state bits: an accordion's strip out of its folds, on its way out, whether it did as asked, and whether the book in hand is an accordion. */
 export const STRIP_OUT = 1;

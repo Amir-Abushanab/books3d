@@ -40,6 +40,7 @@ describe("labels and announcements", () => {
   it("says how each scene steps through its books", () => {
     expect(instructions("row", true)).toMatch(/^Left and right arrow keys step along the shelf\. Click or press Enter/);
     expect(instructions("stack", true)).toMatch(/^The arrow keys step up through the stack, pile by pile; drag up or down/);
+    expect(instructions("crate", true)).toMatch(/^The arrow keys flip through the crate; drag down to flip forward, or pull the book in hand up/);
     expect(instructions(null, true)).toMatch(/^Click or press Enter to open the book/);
     expect(instructions("stack", false)).toBe(
       "The arrow keys step up through the stack, pile by pile; drag up or down to move through it; drag a book to turn it over.",
