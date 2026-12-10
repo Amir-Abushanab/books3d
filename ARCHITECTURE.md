@@ -94,7 +94,7 @@ A shelf's scene (`createShelf({ scene })`) keeps the row as its track: its steps
 
 Read mode (`read.rs` in both crates) zooms so one page fills the screen's width and pans between the two by touch, springing to the nearer page on release. The pages are measured where their paper is (the page lying on each stack, which on a thick stack is nearer the eye and further out than the board under it): the wider of the two fits the width and each rests with its own middle centred.
 
-Out of read mode the book in hand is made smaller where the view is too small for it (`fit_view` in `lib.rs`): shut, by its own box turned any way in the hand; open, by the spread, by where its stacks lie, and by a leaf standing upright at the spine, so a page held half-way over is inside the view as well. A held finger, or a swipe past the end of the pan, becomes a page drag.
+Out of read mode the book in hand is made smaller where the view is too small for it (`fit_view` in `lib.rs`): shut, by its own box turned any way in the hand; open, by the spread and by where its stacks lie (a pad's turned-over side stands off the other). A leaf on its way over may pass the view's edge. In read mode a top-bound book whose two pages fit the screen one above the other is shown whole. A held finger, or a swipe past the end of the pan, becomes a page drag.
 
 ### Bindings
 

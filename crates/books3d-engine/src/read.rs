@@ -165,9 +165,20 @@ fn measure(s: &mut Stage) {
     // Its page's middle (up the physics' screen, across the drawn one) is centred, and it is fitted with
     // a margin round it, as a page held up in landscape would be (a side-bound page is fitted to the
     // width, its gutter at the screen's edge, where a top-bound one's would run along the top).
+    // Where both of a top-bound book's pages fit the screen one above the other at not much less than
+    // one alone would (a pad on a phone held upright), the view takes the two and rests between them:
+    // fitted to one, the other ran off the top of the screen.
+    let mut both = false;
     s.read_fit = if top {
         let high = page_px * d.stretch * (PAGE_HEIGHT + 2.0 * crate::BOARD_SQUARE) / (PAGE_WIDTH + BOARD_OVERHANG);
-        (TOP_MARGIN * s.css.y / page_px).min(s.css.x / high).min(READ_FIT_MAX)
+        let one = (TOP_MARGIN * s.css.y / page_px).min(s.css.x / high).min(READ_FIT_MAX);
+        let two = (0.48 * s.css.y / page_px).min(s.css.x / high).min(READ_FIT_MAX);
+        both = two >= 0.6 * one;
+        if both {
+            two
+        } else {
+            one
+        }
     } else {
         // (Where the paper is, the wider of the two pages: away from the middle of the book the page
         // on the thicker stack lies nearer the eye, wider on screen and further out than the boards
@@ -181,7 +192,7 @@ fn measure(s: &mut Stage) {
     // from a centre half-way between the two pages' middles.
     let centre = 0.25 * (le + lg + rg + re);
     s.read_centre = centre / s.css.x * 2.0 - 1.0;
-    let page = 0.25 * (rg + re - le - lg) * s.read_fit;
+    let page = if both { 0.0 } else { 0.25 * (rg + re - le - lg) * s.read_fit };
     match &mut s.read {
         Some(view) => view.set_page(page),
         None => s.read = Some(ReadView::new(page, 1.0 / s.read_fit)),

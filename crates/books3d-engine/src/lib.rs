@@ -1189,9 +1189,10 @@ impl Stage {
             };
             let mut open_scale = if top { open.scale * fit * top_fit } else { open.scale * fit };
             let mut closed = closed;
-            // The book in hand is made smaller where the view is too small for it (a narrow window, a
-            // short one), shut and open: open, a leaf standing upright at the spine fits too, so a
-            // page held half-way over isn't cut off at the top. Read mode frames its own page.
+            // The book in hand is made smaller where the view is too small for what rests in it (a
+            // narrow window, a short one), shut and open. A leaf on its way over may pass the view's
+            // edge: fitting that too made the open book three quarters of its size. Read mode frames
+            // its own page.
             if i == active && !reading {
                 let frame = |p: &Pose| {
                     base * slot.view
@@ -1200,10 +1201,12 @@ impl Stage {
                         * Mat4::from_scale(Vec3::new(p.scale, p.scale * slot.design.stretch, p.scale))
                 };
                 let (w, h) = (PAGE_WIDTH + BOARD_OVERHANG, 0.5 * PAGE_HEIGHT + BOARD_SQUARE);
-                // (Shut, it turns in the hand about its middle: as wide as its diagonal at most.)
+                // (Shut, it turns in the hand about its middle: inside the round its diagonal sweeps.)
                 let r = (0.5 * w).hypot(slot.book.stack_half() + BOARD);
                 let corners = |x: f32, z: f32| [Vec3::new(x, h, z), Vec3::new(x, -h, z), Vec3::new(-x, h, z), Vec3::new(-x, -h, z)];
-                closed.scale *= fit_view(frame(&closed), &corners(r, 0.0));
+                let (m, d) = (frame(&closed), r * std::f32::consts::FRAC_1_SQRT_2);
+                let k = [(r, 0.0), (0.0, r), (0.0, -r), (d, d), (d, -d)].iter().fold(1.0f32, |k, (x, z)| k.min(fit_view(m, &corners(*x, *z))));
+                closed.scale *= k;
                 let open = Pose { scale: open_scale, ..open };
                 // (And where its stacks lie: a pad's turned-over side stands off the other.)
                 let yaw = Mat4::from_rotation_y(-slot.book.frame_yaw());
@@ -1214,7 +1217,7 @@ impl Stage {
                     }
                 }
                 let m = frame(&open);
-                open_scale *= fit_view(m, &corners(w, 0.0)).min(fit_view(m, &corners(0.0, PAGE_WIDTH))).min(fit_view(m, &stacks));
+                open_scale *= fit_view(m, &corners(w, 0.0)).min(fit_view(m, &stacks));
             }
             let pose = closed.mix(Pose { scale: open_scale, ..open }, t);
             // Closed, a book turns about its middle; open, about the spine.
@@ -2166,6 +2169,29 @@ mod tests {
             let most = points.iter().map(|p| m.project_point3(*p * k)).fold(0.0f32, |a, p| a.max(p.x.abs()).max(p.y.abs()));
             assert!((most - 0.96).abs() < 0.01, "aspect {aspect}: the furthest point at {most}");
             assert_eq!(fit_view(m, &points.map(|p| p * 0.3 * aspect.min(1.0))), 1.0);
+        }
+    }
+
+    #[test]
+    fn the_open_book_is_its_own_size_in_a_wide_view() {
+        use super::{fit_view, BOARD_SQUARE, EYE, FOV_Y, MODEL_SCALE, OPEN_LEAN, OPEN_POS, OPEN_ZOOM, PIVOT};
+        use books3d_sim::{BOARD_OVERHANG, PAGE_HEIGHT, PAGE_WIDTH};
+        use glam::{Mat4, Quat, Vec3};
+        // The default book's open spread, at its leans up and down: in a 16:10 view, a 16:9 one and
+        // the Studio's (wider still) it is left at its own size; in a phone's it is made smaller.
+        let (w, h) = (PAGE_WIDTH + BOARD_OVERHANG, 0.5 * PAGE_HEIGHT + BOARD_SQUARE);
+        let spread = [Vec3::new(w, h, 0.0), Vec3::new(w, -h, 0.0), Vec3::new(-w, h, 0.0), Vec3::new(-w, -h, 0.0)];
+        for lean in [OPEN_LEAN - 0.18, OPEN_LEAN, OPEN_LEAN + 0.22] {
+            let fit = |aspect: f32| {
+                let proj = glam::camera::rh::proj::directx::perspective(FOV_Y, aspect, 1.0, 1000.0);
+                let pose =
+                    Mat4::from_translation(OPEN_POS) * Mat4::from_quat(Quat::from_rotation_x(-lean)) * Mat4::from_scale(Vec3::splat(MODEL_SCALE * OPEN_ZOOM));
+                fit_view(proj * glam::camera::rh::view::look_at_mat4(EYE, PIVOT, Vec3::Y) * pose, &spread)
+            };
+            for aspect in [1.6f32, 16.0 / 9.0, 1280.0 / 692.0] {
+                assert_eq!(fit(aspect), 1.0, "aspect {aspect}, lean {lean}");
+            }
+            assert!(fit(390.0 / 736.0) < 0.6, "a phone's view, lean {lean}");
         }
     }
 
