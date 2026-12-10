@@ -168,17 +168,25 @@ fn repose(r: f32, hole: f32, book: &mut Book) {
         // Where the left-hand side lies folded behind the right-hand stack (leaf 0 nearest it).
         let back = (split - (count - 1) as f32) * n - 0.5 * n - 0.1 - split * n;
         let w = crate::PAGE_WIDTH;
+        // The left-hand side folds over onto the right as the book shuts (the blocks below): the live
+        // leaves fold with it, each by its own share of the way over. (They kept their angles: shutting,
+        // the leaves lying left stayed there while their block and the cover folded over without them,
+        // those lying right rose through the cover as it came down, and all went at once when the
+        // leaves stopped being drawn; opening, they showed up lying open ahead of their block.)
+        let over = smoothstep01(book.open);
+        let halves = book.blocks_mode == Blocks::Halves;
         for l in &mut book.leaves {
             let pa = clamp01(l.render_angle / PI);
             let c = (split - l.leaf as f32) * n + l.cursor_lift_offset;
             // A leaf lying left folds round with the side.
-            rigid(r, l.render_angle + fold * PI * pa.powi(8), yaw, c, back + c, -off, w, hole, &mut l.nodes);
+            rigid(r, l.render_angle * over + fold * PI * pa.powi(8), yaw, c, back + c, -off, w, hole, &mut l.nodes);
         }
-        let halves = book.blocks_mode == Blocks::Halves;
         let pivot = if halves { book.half_split() as f32 } else { split };
         let pivot_off = ((count as f32 - 1.0) * 0.5 - pivot) * n;
         let angles = if halves { [book.fans[0].yaw.abs(), -book.fans[1].yaw.abs()] } else { [PI * (smoothstep01(book.open) + fold), 0.0] };
-        let yaw_blocks = if halves { 0.0 } else { yaw };
+        // (Shut, the halves are turned back by the frame's turn as the leaves are. The frame turns as
+        // the stage's boards swing, before the pages start: left in it, the halves tilted with it,
+        // through a card cover drawn on its leaf, and stepped back level the frame the pages started.)
         for (side, a) in angles.into_iter().enumerate() {
             let b = &mut book.blocks[side];
             if b.hi <= b.lo {
@@ -190,7 +198,7 @@ fn repose(r: f32, hole: f32, book: &mut Book) {
             let top = (pivot - top_leaf as f32) * n + dir * 0.5 * n;
             let bottom = (pivot - bottom_leaf as f32) * n - dir * 0.5 * n;
             for (layer, o) in b.layers.iter_mut().zip([top, 0.5 * (top + bottom), bottom]) {
-                rigid(r, a, yaw_blocks, o, back + o, -pivot_off, w, hole, layer);
+                rigid(r, a, yaw, o, back + o, -pivot_off, w, hole, layer);
             }
         }
         // Open, the boards lie with the blocks they hold (a hinge's whole turn is `CHAIN_GAIN` times its

@@ -316,6 +316,7 @@ just above it:
 | Paper's exposure while the boards swing (a page no longer burns out under the browsing lights) | main module | 121,853 / 761,005 | 122,534 / 761,533 |
 | Leaves turning together land without a blank page or a step | main module | 122,534 / 761,533 | 122,900 / 761,831 |
 | A roll carried over a change of rule, a riffle gathering to its pace (no leaf steps between two frames) | main module | 122,900 / 761,831 | 123,187 / 762,034 |
+| A top-bound book's lights turn with its boards' swing | main module | 123,187 / 762,034 | 123,140 / 762,260 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split

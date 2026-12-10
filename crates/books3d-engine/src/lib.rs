@@ -469,8 +469,10 @@ struct Slot {
     /// axis along the view (the eye's in hand, its own middle face-out in the row).
     view: Mat4,
     view_rot: Mat4,
-    /// Whether it is drawn turned a quarter.
+    /// Whether it is drawn turned a quarter, and how far the key and the fill lights turn with it
+    /// (radians about the view's axis).
     turned: bool,
+    lit: f32,
     /// Which way its pages face, lying flat in it (the world's; its page frame's yaw left out).
     facing: Vec3,
     /// Its mesh while at rest, built once.
@@ -512,6 +514,7 @@ impl Slot {
             view: Mat4::IDENTITY,
             view_rot: Mat4::IDENTITY,
             turned: false,
+            lit: 0.0,
             facing: Vec3::Z,
             mesh: None,
             content: false,
@@ -1148,8 +1151,13 @@ impl Stage {
             // hand. Top-bound: turned on the screen's axis in hand, about its own middle while it stands
             // face-out in the row (not while it stands spine-out).
             slot.turned = top;
+            slot.lit = 0.0;
             (slot.view, slot.view_rot) = if let Some(turn) = parts::turn().filter(|_| top) {
                 let share = self.scene.placed.get(i).map_or(1.0, |b| b.turn + (1.0 - b.turn) * t);
+                // In hand its lights turn with it (see `globals`); in the row it is lit as its
+                // neighbours are, and they turn as its boards swing (they used to turn all at once
+                // the frame it began to open or to shut, which showed as a step in its cover's light).
+                slot.lit = -0.5 * PI * share * if self.row.is_some() { books3d_sim::smoothstep01(t) } else { 1.0 };
                 turn(closed.pos.lerp(Vec3::new(EYE.x, EYE.y, 0.0), mirror), share)
             } else if slot.design.rtl {
                 (Mat4::from_translation(Vec3::X * 2.0 * (closed.pos.x + (EYE.x - closed.pos.x) * mirror)) * MIRROR, MIRROR)
@@ -1860,7 +1868,7 @@ impl Stage {
         // takes the same light, not the glare of a light it now faces), its shadow left where the
         // room's light casts it.
         let slot = &self.slots[self.active];
-        let lit = if slot.turned && (self.row.is_none() || self.is_open()) { glam::Mat3::from_mat4(slot.view_rot) } else { glam::Mat3::IDENTITY };
+        let lit = glam::Mat3::from_rotation_z(slot.lit);
         let (key_dir, sun_dir) = (lit * key_dir, lit * sun_dir);
         let spot_dir = (self.spot_pos - self.spot_target).normalize();
         let spot_view = glam::camera::rh::view::look_at_mat4(self.spot_pos, self.spot_target, Vec3::Y);
