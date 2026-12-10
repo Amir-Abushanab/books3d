@@ -314,6 +314,7 @@ just above it:
 | | shared: the scenes' scenery (now casting shadows, with shades) and what the scenes place books by | 4,587 / 4,614 | 5,722 / 5,738 |
 | A frame after a sleep steps by one frame, not by the time slept (the stage's clock) | main module | 121,608 / 760,753 | 121,853 / 761,005 |
 | Paper's exposure while the boards swing (a page no longer burns out under the browsing lights) | main module | 121,853 / 761,005 | 122,534 / 761,533 |
+| Leaves turning together land without a blank page or a step | main module | 122,534 / 761,533 | 122,900 / 761,831 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split

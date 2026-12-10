@@ -889,6 +889,97 @@ fn a_far_jump_turns_over_as_one_chunk_at_any_frame_rate() {
     }
 }
 
+/// The page the open book shows on one side, and where its fore-edge is: the top live leaf of that
+/// side if it is drawn, else the face of the leaves turning together lying there, else the block's.
+fn shown_page(b: &Book, left: bool) -> (usize, Vec2) {
+    let s = b.split();
+    let top = if left { s.wrapping_sub(1) } else { s };
+    if let Some(l) = b.live().iter().find(|l| l.leaf == top && l.visible()) {
+        return (l.leaf, l.nodes[NODES - 1]);
+    }
+    if let Some(c) = b.chunk().filter(|c| c.contains(top)) {
+        let k = b.block(2);
+        return if left { (c.hi - 1, k.layers[2][BLOCK_NODES - 1]) } else { (c.lo, k.layers[0][BLOCK_NODES - 1]) };
+    }
+    let k = b.block(usize::from(!left));
+    (if left { k.hi.wrapping_sub(1) } else { k.lo }, k.layers[0][BLOCK_NODES - 1])
+}
+
+#[test]
+fn leaves_turning_together_land_without_a_blank_page_or_a_step() {
+    // A jump's chunk comes down (forward and back) and a gathered bunch is clicked over: from the
+    // frame it lands on, each side shows the page of the place it landed at on every frame (the block
+    // used to stop short of the new window's leaves for the three frames they aren't drawn, showing
+    // the page under them: blank, or another page's print), and that page's fore-edge never steps
+    // (the live leaves used to appear half a leaf off the faces they took over from, in one frame);
+    // setting off, the chunk's face doesn't step off the leaf it takes over from either.
+    for hz in [30.0f32, 60.0, 144.0] {
+        // (`from` 0: a shut book opened at `to`, whose leaves before its place turn over together.)
+        for (from, to, gather) in [(4usize, 15usize, false), (15, 4, false), (6, 14, true), (0, 12, false)] {
+            let mut r = Run::new(22, from.max(to * usize::from(from == 0)), hz);
+            if from == 0 {
+                r.book.set_open(false);
+            }
+            r.settle(5.0);
+            let before = [shown_page(&r.book, true).1, shown_page(&r.book, false).1];
+            if from == 0 {
+                r.book.set_open(true);
+                while r.book.chunk().is_none() {
+                    r.frame();
+                }
+            } else if gather {
+                hover_edge(&mut r, Some(to - 1));
+                r.seconds(0.5);
+                let hit = Hit { left: false, u: 0.98, v: 0.5, edge: Some(to - 1) };
+                assert!(r.book.pointer_down(1000.0, 400.0, Some(hit), r.now));
+                r.frames(2);
+                r.book.pointer_up(r.now, false);
+                r.book.set_hover(None);
+            } else {
+                r.book.go_to(to);
+                r.frame();
+                // Setting off: the side the chunk lifts from shows the same page where it was.
+                let side = to < from;
+                let (page, at) = shown_page(&r.book, side);
+                assert_eq!(page, if side { from - 1 } else { from }, "{hz} Hz {from} to {to}: setting off");
+                let step = (at - before[usize::from(!side)]).length();
+                assert!(step < 0.03 * 60.0 / hz, "{hz} Hz {from} to {to}: the face stepped {step} setting off");
+            }
+            let mut landed = false;
+            let mut prev: Option<[Vec2; 2]> = None;
+            let mut frames = 0;
+            while (r.book.moving() || !landed) && frames < 2000 {
+                r.frame();
+                frames += 1;
+                landed |= r.book.split() == to;
+                if !landed {
+                    continue;
+                }
+                let now = [shown_page(&r.book, true), shown_page(&r.book, false)];
+                assert_eq!((now[0].0, now[1].0), (to - 1, to), "{hz} Hz {from} to {to}: the pages shown after landing");
+                if let Some(p) = prev {
+                    for side in 0..2 {
+                        // Half a leaf moves the fore-edge 0.11 here, and the lift a jump's chunk lands
+                        // with 0.36: each goes over a tenth of a second or so (most of it in two frames
+                        // at 30 Hz, seven at 144), never in one frame.
+                        let step = (now[side].1 - p[side]).length();
+                        assert!(step < 0.3 * (30.0 / hz).min(1.0), "{hz} Hz {from} to {to}: side {side} stepped {step} in a frame");
+                    }
+                }
+                prev = Some([now[0].1, now[1].1]);
+            }
+            assert!(landed && !r.book.moving(), "{hz} Hz {from} to {to}");
+            // At rest the leaves are in their own places.
+            let mut rest = Run::new(22, to, hz);
+            rest.settle(5.0);
+            for side in [true, false] {
+                let (a, b) = (shown_page(&r.book, side).1, shown_page(&rest.book, side).1);
+                assert!((a - b).length() < 5e-3, "{hz} Hz {from} to {to}: rests {a:?}, a book opened there {b:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_near_jump_turns_leaf_by_leaf() {
     let mut r = Run::new(120, 10, 60.0);

@@ -86,6 +86,10 @@ pub struct LiveLeaf {
     pub(crate) cursor_lift_target: f32,
     pub(crate) cursor_lift_offset: f32,
     pub(crate) hide_frames: u32,
+    /// How far it sits off its own place in the stack, in leaves, toward the face it shows: a leaf
+    /// that takes over from a block's or a chunk's face starts where that face was (half a leaf
+    /// proud: a block is drawn to its leaves' surfaces, a live leaf down its middle) and settles.
+    pub(crate) seat: f32,
     /// Inside a chunk turning over: the chunk draws it.
     pub(crate) chunked: bool,
     /// A gathered chunk's top leaf, turning on it (`Some`), held by the press on the edge (`true`).
@@ -119,6 +123,7 @@ impl LiveLeaf {
             cursor_lift_target: 0.0,
             cursor_lift_offset: 0.0,
             hide_frames: 0,
+            seat: 0.0,
             chunked: false,
             handoff: None,
             curl: Curl::default(),
@@ -326,6 +331,7 @@ impl LiveLeaf {
             || self.curl.moving
             || self.drag_flop != 0.0
             || self.cursor_lift != self.cursor_lift_target
+            || self.seat != 0.0
             || self.hide_frames > 0
     }
 }

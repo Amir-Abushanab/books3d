@@ -38,6 +38,9 @@ pub struct Chunk {
     /// roll the chunk takes on from it, and how high up the page it was held (0 at the foot).
     pub curl: CurlUniforms,
     pub grab_v: f32,
+    /// A jump's chunk takes over from the live leaves it gathers up: it starts this far (in leaves)
+    /// under its own place, the face it shows where the top leaf's was, and comes up as it lifts.
+    pub seat: f32,
 }
 
 /// The lift at the spine at full lift: a jump's chunk, and a gathered one.
@@ -46,6 +49,13 @@ const LIFT_GESTURE: f32 = 16.0 * PI / 180.0;
 /// A gathered chunk's twist at full lift: the corner nearer the hand rises this much more than the
 /// other.
 const TWIST: f32 = 26.0 * PI / 180.0;
+
+/// A face that takes over from another half a leaf away (a block's or a chunk's from a live leaf's, or
+/// the other way) settles into its own place at this rate (1/s): most of the way in a tenth of a second.
+pub(crate) const SEAT_RATE: f32 = 22.0;
+
+/// Landed, what is left of a chunk's lift goes at this rate (1/s).
+const LANDED_RATE: f32 = 18.0;
 
 /// A jump of `count` leaves takes 700 ms, a little more the more there are, at most 1.1 s.
 pub fn duration_ms(count: usize) -> f32 {
@@ -76,6 +86,7 @@ impl Chunk {
             duration_ms: duration_ms(hi - lo),
             curl: CurlUniforms::default(),
             grab_v: 0.5,
+            seat: 0.0,
         }
     }
 
@@ -154,15 +165,21 @@ impl Chunk {
     pub fn step(&mut self, dt: f32, now: f64) -> bool {
         let dt = dt.min(0.05);
         let ms = (now - self.start_ms) as f32;
+        self.seat *= (-SEAT_RATE * dt).exp();
+        if self.seat < 0.01 {
+            self.seat = 0.0;
+        }
         match self.phase {
             Phase::Turn => {
                 let t = clamp01((ms - 120.0) / self.duration_ms);
                 self.progress = turn_progress(t);
-                self.lift = smoothstep(0.0, 150.0, ms) * (1.0 - smoothstep(0.65, 1.0, self.progress));
+                // (Landing, its progress steps from 0.9 to 1, where its lift would drop from a fifth to
+                // nothing at once: it keeps the lift it came in with, which goes as it lies there.)
                 if t >= 1.0 {
                     self.phase = Phase::Landed { frames: 0 };
                     return true;
                 }
+                self.lift = smoothstep(0.0, 150.0, ms) * (1.0 - smoothstep(0.65, 1.0, self.progress));
             }
             Phase::Gather => {
                 self.lift += (1.0 - self.lift) * (1.0 - (-12.0 * dt).exp());
@@ -179,14 +196,20 @@ impl Chunk {
                     return target >= 1.0;
                 }
             }
-            Phase::Landed { frames } => self.phase = Phase::Landed { frames: frames + 1 },
+            Phase::Landed { frames } => {
+                // A bunch sent over lands while it is still a little lifted (its lift follows it down
+                // at 10/s): it comes the rest of the way down here, and waits for that before it goes
+                // (gone while lifted, the leaves under it showed a step down in one frame).
+                self.lift *= (-LANDED_RATE * dt).exp();
+                self.phase = Phase::Landed { frames: frames + 1 };
+            }
         }
         false
     }
 
     /// Done: landed and held long enough.
     pub fn finished(&self) -> bool {
-        matches!(self.phase, Phase::Landed { frames } if frames >= 4)
+        matches!(self.phase, Phase::Landed { frames } if frames >= 4) && self.lift < 0.01
     }
 
     /// Lets go of a gather: on over (`commit`) or back down.

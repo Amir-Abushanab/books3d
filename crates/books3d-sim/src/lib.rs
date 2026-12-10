@@ -32,6 +32,7 @@ mod spin;
 mod zine;
 
 pub use bound::{Accordion, Boards, Bound, Limp, Spiral, ACCORDION, BOARDS, LIMP, SPIRAL, YAPP};
+use chunk::SEAT_RATE;
 pub use chunk::{duration_ms, turn_progress, Chunk, Phase};
 pub use cover::{bone_angles, BlockSpring, Cover, BOARD, BOARD_GAP, BOARD_OVERHANG, CHAIN_GAIN, COVER_NODES, LEATHER, YAPP_RADIUS};
 pub use curve::{clamp01, front_relax, integrate, lerp_exp, smooth_damp, smoothstep, smoothstep01, thin_ramp, within, Curve, Thin};
@@ -658,7 +659,13 @@ impl Book {
         self.grip = Grip::Idle;
         self.requested = None;
         self.direction = if to > from { 1 } else { -1 };
-        self.chunk = Some(Chunk::new(lo, hi, to > from, gesture, self.now));
+        let mut chunk = Chunk::new(lo, hi, to > from, gesture, self.now);
+        // A jump's chunk takes the place of the live leaves it gathers: its face starts where the top
+        // leaf's was (a gathered bunch's top leaf stays live over it).
+        if !gesture && self.leaves_shown() {
+            chunk.seat = 0.5;
+        }
+        self.chunk = Some(chunk);
         self.moving = true;
     }
 
@@ -1027,6 +1034,13 @@ impl Book {
         }
         self.update_cursor_lift(raw.min(0.25));
         self.pose();
+        // A leaf seated off its place settles from the frame after it first shows.
+        for l in self.leaves.iter_mut().filter(|l| l.seat != 0.0 && l.visible()) {
+            l.seat *= (-SEAT_RATE * dt).exp();
+            if l.seat.abs() < 0.01 {
+                l.seat = 0.0;
+            }
+        }
         let w = self.leaves.len();
         let drop_running = self.drop_start.is_some_and(|t| now_ms - t < (50.0 * w as f64 + 450.0));
         let reveal_ms = if self.zine.is_some() { 2000.0 } else { REVEAL_STAGGER_MS * (w as f32 - 1.0) + REVEAL_MS };
@@ -1060,6 +1074,17 @@ impl Book {
             self.direction = if forward { 1 } else { -1 };
             self.place_window(true);
             self.snap_all();
+            // The leaves at the new place take over from the faces the chunk and the block under it
+            // showed: each starts where that face was and settles into its own place.
+            for l in &mut self.leaves {
+                l.seat = if l.leaf < to { -0.5 } else { 0.5 };
+            }
+            // They lie as the blocks did, opened out all the way: the reveal a book opens with, which
+            // a book opened at a place well in is still in the middle of when its leaves land, is not
+            // played on them (they showed up flatter than the page they took over from, and dimmer).
+            if self.zine.is_none() && self.revealed_at.is_some() {
+                self.revealed_at = Some(f64::NEG_INFINITY);
+            }
         }
         if self.chunk.as_ref().is_some_and(Chunk::finished) {
             self.chunk = None;
@@ -1513,7 +1538,7 @@ impl Book {
             if let Some(ch) = self.chunk.as_ref().filter(|_| l.handoff.is_some()) {
                 c.lift = ch.spine_lift(open2);
             }
-            let offset = (split - l.leaf as f32) * n + l.cursor_lift_offset;
+            let offset = (split - l.leaf as f32 + l.seat) * n + l.cursor_lift_offset;
             integrate(|u| c.theta(u), PAGE_WIDTH, offset, &mut l.nodes);
             for v in &mut l.nodes {
                 v.y += off;
@@ -1530,6 +1555,16 @@ impl Book {
         };
         let count = self.leaf_count;
         let (mut cut, pivot) = match self.blocks_mode {
+            // A leaf just made live isn't drawn its first frames: until it is, it is still part of its
+            // block, which runs on over such leaves at the window's ends. (The block used to stop at
+            // the window, so with every leaf new, as when leaves turning together land, the page under
+            // the whole window showed for those frames: a page not printed yet, or another's.)
+            Blocks::Live if self.zine.is_none() => {
+                let (s, shown) = (self.split, |l: &&LiveLeaf| l.hide_frames == 0);
+                let first = self.leaves.iter().find(|l| shown(l) || l.leaf >= s).map_or(s, |l| l.leaf);
+                let last = self.leaves.iter().rev().find(|l| shown(l) || l.leaf < s).map_or(first, |l| l.leaf + 1);
+                ((first, last.max(first)), split)
+            }
             Blocks::Live => ((self.leaves[0].leaf, self.leaves[self.leaves.len() - 1].leaf + 1), split),
             Blocks::Split => ((self.split, self.split), split),
             Blocks::Halves => ((self.half_split(), self.half_split()), self.half_split() as f32),
@@ -1577,8 +1612,10 @@ impl Book {
             );
             curve.lift = c.spine_lift(open2);
             let mut b = Block { lo: c.lo, hi: c.hi, layers: [[Vec2::ZERO; BLOCK_NODES]; 3] };
-            let top = (split - c.lo as f32) * n + 0.5 * n;
-            let bottom = (split - (c.hi - 1) as f32) * n - 0.5 * n;
+            // Seated under its place at first (see `Chunk::seat`), toward the face it shows.
+            let seat = if c.forward { -c.seat } else { c.seat } * n;
+            let top = (split - c.lo as f32) * n + 0.5 * n + seat;
+            let bottom = (split - (c.hi - 1) as f32) * n - 0.5 * n + seat;
             for (layer, o) in b.layers.iter_mut().zip([top, 0.5 * (top + bottom), bottom]) {
                 integrate(|u| curve.theta(u), PAGE_WIDTH, o, layer);
                 for v in layer.iter_mut() {
