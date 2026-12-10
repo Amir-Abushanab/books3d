@@ -107,7 +107,6 @@ To change the scene, destroy the shelf and create it again.
 | --- | --- |
 | `select(i)` | Picks a book while the one in hand is shut. Returns whether the selection changed. |
 | `next()`, `prev()` | Queue a step along the row (three at most, one per 150 ms). Return whether the step was taken in. |
-| `hint()` | Nudges the row out and back to show it moves. |
 | `open()`, `close()`, `flip(dir)`, `goTo(page)`, `fold(folded)` | As on a book, for the book in hand. |
 | `setCover(i, cover)` | Gives one book a new cover without redrawing the others. |
 | `setParams(p)`, `setReadMode(on)`, `setSound(on)`, `snapshot(options)`, `destroy()` | As on a book. |
@@ -146,7 +145,6 @@ More in [Content](#content).
 | `onPage`, `onOpen`, `onClick`, `onSelect` | functions | | [Events](#events). |
 | `books` | `ShelfBook[]` | | A shelf's books, left to right. A shelf only. |
 | `selected` | number | 0 | The shelf's book in hand at the start. |
-| `hint` | boolean | `false` | Nudges the shelf's row once at the start, to show it moves. |
 | `scene` | `"row"`, `"stack"`, `"crate"`, `"spiral"`, `"babel"` | `"row"` | How a shelf lays its books out ([A shelf](#a-shelf)). An unknown one is the row. |
 
 A book's options also take the [content fields](#content).

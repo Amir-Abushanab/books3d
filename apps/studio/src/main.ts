@@ -385,7 +385,7 @@ const showPage = () => {
   const leaves = pages ? Math.max(4, Math.ceil(pages.length / 2) + 2) : (b?.leaves ?? design.leaves);
   pageOut.value = `${target.page} / ${leaves}`;
 };
-const makeShelf = (canvas: HTMLCanvasElement, selected: number, hint: boolean) =>
+const makeShelf = (canvas: HTMLCanvasElement, selected: number) =>
   createShelf(canvas, {
     books: shelfBooks,
     selected,
@@ -394,7 +394,6 @@ const makeShelf = (canvas: HTMLCanvasElement, selected: number, hint: boolean) =
     backend,
     readMode,
     sound: audio.sound,
-    hint,
     onPage: () => showPage(),
     onOpen: (o) => showOpen(o),
     onSelect: (i) => {
@@ -404,7 +403,7 @@ const makeShelf = (canvas: HTMLCanvasElement, selected: number, hint: boolean) =
     },
   });
 let target: Book | Shelf = asShelf
-  ? await makeShelf($<HTMLCanvasElement>("book"), 10, true)
+  ? await makeShelf($<HTMLCanvasElement>("book"), 10)
   : await createBook($<HTMLCanvasElement>("book"), {
       ...shown(),
       design: designFor(),
@@ -426,7 +425,7 @@ let target: Book | Shelf = asShelf
 showPage();
 /** A shelf whose design changed (the theme) is put up again on a fresh canvas, the same book in hand. */
 let rebuilding: Promise<void> = Promise.resolve();
-const rebuildShelf = (hint = false) =>
+const rebuildShelf = () =>
   (rebuilding = rebuilding.then(async () => {
     const old = target as Shelf;
     const selected = old.selected;
@@ -437,7 +436,7 @@ const rebuildShelf = (hint = false) =>
     old.destroy();
     const canvas = old.canvas.cloneNode(false) as HTMLCanvasElement;
     old.canvas.replaceWith(canvas);
-    target = await makeShelf(canvas, selected, hint);
+    target = await makeShelf(canvas, selected);
     showPage();
     showOpen(target.isOpen);
   }));
@@ -488,7 +487,7 @@ scenePick.addEventListener("change", () => {
   const q = new URLSearchParams(location.search);
   q.set("shelf", shelfScene === "row" ? "" : shelfScene);
   window.history.replaceState(null, "", `?${q.toString().replace(/=(&|$)/g, "$1")}`);
-  void rebuildShelf(true);
+  void rebuildShelf();
 });
 const view = $<HTMLAnchorElement>("view");
 view.textContent = asShelf ? "Book" : "Shelf";
@@ -1338,7 +1337,6 @@ if (asShelf) {
   buttons(shelfFolder, [
     { label: "‹ Previous", title: "Take the book to the left", onClick: () => target.prev() },
     { label: "Next ›", title: "Take the book to the right", onClick: () => target.next() },
-    { label: "Nudge", title: "Nudge the row out and back, as it does at the start", onClick: () => (target as Shelf).hint() },
   ]);
 }
 const panel = {

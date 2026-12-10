@@ -1397,20 +1397,14 @@ fn a_wheel_gesture_climbs_the_ladder_and_its_inertia_is_ignored() {
 }
 
 #[test]
-fn the_hint_nudges_out_and_back_and_a_hovered_spine_comes_forward() {
-    assert_eq!(hint_offset(0.0), 0.0);
-    assert!((hint_offset(352.0) - 0.42).abs() < 1e-3);
-    assert!(hint_offset(1100.0).abs() < 1e-6);
+fn a_row_rests_until_it_is_moved_and_a_hovered_spine_comes_forward() {
+    // Nothing moves a row that has just appeared: no nudge toward a neighbour to show it can.
     let mut row = shelf(21, 10);
     let mut now = 1000.0;
-    row_for(&mut row, &mut now, 0.1);
     let start = row.offset;
-    row.hint();
-    let mut reach = 0.0f32;
-    row_run(&mut row, &mut now, 3.0, 60.0, |r| reach = reach.max(start - r.offset));
-    assert!(reach > 0.1, "{reach}");
-    assert!(!row.update(1.0 / 60.0, now) && row.offset == start);
-    let mut row = shelf(21, 10);
+    let mut moved = 0.0f32;
+    row_run(&mut row, &mut now, 2.0, 60.0, |r| moved = moved.max((start - r.offset).abs()));
+    assert!(moved == 0.0 && !row.update(1.0 / 60.0, now), "{moved}");
     row.hover(Some(12));
     row_for(&mut row, &mut now, 1.0);
     let p = placed(&row);
@@ -2691,7 +2685,7 @@ fn vellum_bends_less_as_it_turns_and_curls_less_than_paper() {
 }
 
 /// A fixed script of input through a row (keys, a sideways wheel, a mouse drag and fling, a click, the
-/// hint, a hover and the pointer's tilt, opening and shutting), hashing every frame's places, tilt,
+/// hover and the pointer's tilt, opening and shutting), hashing every frame's places, tilt,
 /// selection and lead bit for bit (FNV-1a).
 fn row_trace(hz: f32) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -2722,9 +2716,7 @@ fn row_trace(hz: f32) -> u64 {
             mix(row.offset.to_bits());
         }
     };
-    frames(&mut row, &mut now, 0.2, &mut mix, &mut out);
-    row.hint();
-    frames(&mut row, &mut now, 1.3, &mut mix, &mut out);
+    frames(&mut row, &mut now, 1.5, &mut mix, &mut out);
     for dir in [1, 1, 1, -1, 1] {
         row.step(dir, false);
         frames(&mut row, &mut now, 0.1, &mut mix, &mut out);
@@ -2763,8 +2755,9 @@ fn row_trace(hz: f32) -> u64 {
 
 #[test]
 fn the_rows_golden_trace_is_unchanged() {
-    // Recorded from the row before the shelf's scenes were added (8883d80).
-    for (hz, want) in [(30.0, 0xfb06_87b0_77d5_8f46u64), (60.0, 0x9100_651b_ada5_95d1), (144.0, 0x32b2_48e4_b507_51c7)] {
+    // Recorded from the row before the shelf's scenes were added (8883d80), and again when the hint at
+    // its start was taken out (the trace rests where the hint ran: its other steps are as they were).
+    for (hz, want) in [(30.0, 0xf358_95e4_0316_8c9eu64), (60.0, 0x246e_a857_0f5a_a0c6), (144.0, 0x00c2_c97c_a466_3202)] {
         let got = row_trace(hz);
         assert_eq!(got, want, "{hz} Hz: {got:#018x}");
     }
@@ -3009,8 +3002,7 @@ fn a_stacks_books_never_run_into_each_other_or_the_board_drawn_out_stood_hovered
         let n = dims.len();
         let mut run = StackRun::new(dims.clone(), 10, view, hz);
         run.run(0.2);
-        // The hint, then through every book both ways: one at a time, then as fast as the keys go.
-        run.drive.row.hint();
+        // Through every book both ways: one at a time, then as fast as the keys go.
         run.run(1.3);
         run.step_to(0, 0.5);
         run.step_to(n - 1, 0.16);
@@ -3210,8 +3202,7 @@ fn a_crates_books_never_run_into_each_other_or_its_planks_flipped_hovered_pulled
         let n = dims.len();
         let mut run = CrateRun::new(dims.clone(), 10, view, hz);
         run.run(0.2);
-        // The hint, then through every book both ways: one at a time, then as fast as the keys go.
-        run.drive.row.hint();
+        // Through every book both ways: one at a time, then as fast as the keys go.
         run.run(1.3);
         run.step_to(0, 0.45);
         run.step_to(n - 1, 0.16);
@@ -3431,8 +3422,7 @@ fn a_spiral_bookcases_books_never_run_into_each_other_or_the_case_turned_hovered
         let n = dims.len();
         let mut run = SpiralRun::new(dims.clone(), 10, view, hz);
         run.run(0.2);
-        // The hint, then through every book both ways: one at a time, then as fast as the keys go.
-        run.drive.row.hint();
+        // Through every book both ways: one at a time, then as fast as the keys go.
         run.run(1.3);
         run.step_to(0, 0.5);
         run.step_to(n - 1, 0.16);
@@ -3577,9 +3567,7 @@ fn the_library_of_babels_books_stand_on_their_shelf_clear_of_the_wall_the_boards
                 assert!(into(&book, &wall) < 0.0);
             }
         };
-        drive.run(0.3, &mut check);
-        drive.row.hint();
-        drive.run(1.3, &mut check);
+        drive.run(1.6, &mut check);
         for (to, pace) in [(0usize, 0.4f32), (n - 1, 0.14), (9, 0.14)] {
             while drive.row.selected != to {
                 let dir = if to > drive.row.selected { 1 } else { -1 };

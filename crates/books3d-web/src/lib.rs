@@ -214,11 +214,6 @@ impl BookView {
         self.stage.wheel(dx, dy, t)
     }
 
-    /// Nudges the shelf out and back, to show it moves.
-    pub fn hint(&mut self) {
-        self.stage.hint();
-    }
-
     /// Read mode, for phones: open, one page at a time, panned and pinched by touch. It stays off
     /// until the `read` part is loaded (`load_part`).
     pub fn set_read_mode(&mut self, on: bool) {

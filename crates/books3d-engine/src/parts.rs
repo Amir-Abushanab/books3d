@@ -133,7 +133,6 @@ pub(crate) trait Shelf {
     fn drag(&mut self, x: f32, y: f32, now: f64);
     fn dragged(&self) -> bool;
     fn release(&mut self, now: f64);
-    fn hint(&mut self);
     fn hover(&mut self, i: Option<usize>);
     fn pointer(&mut self, x: f32, y: f32);
     /// One frame; `free` while the selected book is open (the row's ends don't hold it).
@@ -197,9 +196,6 @@ impl Shelf for Row {
     }
     fn release(&mut self, now: f64) {
         Row::release(self, now);
-    }
-    fn hint(&mut self) {
-        Row::hint(self);
     }
     fn hover(&mut self, i: Option<usize>) {
         Row::hover(self, i);

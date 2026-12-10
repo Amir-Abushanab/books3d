@@ -1073,13 +1073,6 @@ impl Stage {
         took
     }
 
-    /// Nudges the shelf out and back, to show it moves.
-    pub fn hint(&mut self) {
-        if let Some(row) = &mut self.row {
-            row.hint();
-        }
-    }
-
     /// The shelf moves only while the book in hand is shut.
     fn can_browse(&self) -> bool {
         !self.book().is_open() && self.book().cover_progress() <= 0.0

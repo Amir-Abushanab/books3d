@@ -35,9 +35,6 @@ const MIN_BOOK_PX: f32 = 56.0;
 const AXIS_LOCK: f32 = 8.0;
 /// A wheel gesture ends this long after its last event.
 const WHEEL_END_MS: f64 = 150.0;
-/// The hint: out by 0.42 of the way to a neighbour and back, over 1.1 s.
-const HINT_MS: f64 = 1100.0;
-const HINT_REACH: f32 = 0.42;
 /// Key steps waiting their turn, at most.
 const QUEUE: i32 = 3;
 /// The pointer's tilt of the books: yaw and pitch (radians at the view's edge), a quarter of the
@@ -67,20 +64,6 @@ pub fn wheel_ease(e: f32) -> f32 {
     let e = clamp01(e);
     let late = ((e - 0.7) / 0.3).max(0.0);
     0.5 * (1.0 - (1.0 - e) * (1.0 - e)) + 0.5 * late * late
-}
-
-/// The hint's reach (a share of the way to the neighbour) `ms` into it: out with an ease-out to 32%
-/// of the time, back with an ease-in-out.
-pub fn hint_offset(ms: f64) -> f32 {
-    let t = (ms / HINT_MS).clamp(0.0, 1.0) as f32;
-    if t < 0.32 {
-        let u = 1.0 - t / 0.32;
-        HINT_REACH * (1.0 - u * u * u)
-    } else {
-        let u = (t - 0.32) / 0.68;
-        let e = if u < 0.5 { 4.0 * u * u * u } else { 1.0 - (-2.0 * u + 2.0).powi(3) / 2.0 };
-        HINT_REACH * (1.0 - e)
-    }
 }
 
 /// Quadratic in, then out.
@@ -172,8 +155,6 @@ pub struct Row {
     /// A wheel's dying inertia, cut: the size of its last event (0: none), and when.
     tail: f32,
     tail_at: f64,
-    hint_at: Option<f64>,
-    hint_dir: i32,
     /// While the selected book is open its ends don't hold the row: the book stands in the middle of
     /// the view. And whether the row is easing there (or back) with no spring.
     free: bool,
@@ -228,8 +209,6 @@ impl Row {
             wheel: None,
             tail: 0.0,
             tail_at: f64::NEG_INFINITY,
-            hint_at: None,
-            hint_dir: 1,
             free: false,
             recentre: false,
             leads: vec![0.0; count],
@@ -316,11 +295,6 @@ impl Row {
             }
         }
         (n - 1) as f32
-    }
-
-    /// What the hint pulls the row by now (world).
-    fn hint_pull(&self, now: f64) -> f32 {
-        self.hint_at.map_or(0.0, |t| -(self.hint_dir as f32) * self.gap(self.hint_dir) * hint_offset(now - t))
     }
 
     /// Where the row is heading with the hand's pull, and whether an end of the row holds it: its ends
@@ -461,7 +435,6 @@ impl Row {
         if self.drag.is_some() {
             return true;
         }
-        self.hint_at = None;
         self.glide = None;
         self.queue = 0;
         let mut w = self.wheel.unwrap_or(Wheel { acc: 0.0, level: 0.0, taken: 0, last: now, mag: 0.0, speed: 0.0, peak: 0.0 });
@@ -514,7 +487,6 @@ impl Row {
     /// A press on the row at `(x, y)`, `now` ms.
     pub fn press(&mut self, x: f32, y: f32, now: f64, touch: bool) {
         self.wheel = None;
-        self.hint_at = None;
         self.glide = None;
         self.queue = 0;
         self.nudge = 0.0;
@@ -648,16 +620,6 @@ impl Row {
         self.glide = Some(Glide { target, e0, m0, elapsed: 0.0, duration });
     }
 
-    /// Nudges the row out and back toward a neighbour (the right one if there is one), to show it
-    /// moves: from the next frame (the clock may not have started yet).
-    pub fn hint(&mut self) {
-        if self.count < 2 || self.drag.is_some() || self.wheel.is_some() {
-            return;
-        }
-        self.hint_at = Some(f64::NAN);
-        self.hint_dir = if self.selected + 1 < self.count { 1 } else { -1 };
-    }
-
     /// One frame: `dt` seconds at `now` ms. Returns whether anything is still moving.
     pub fn update(&mut self, dt: f32, now: f64) -> bool {
         let dt = dt.clamp(0.0, 0.05);
@@ -672,15 +634,9 @@ impl Row {
                 w.level -= w.level * (1.0 - (-dt / tau).exp());
             }
         }
-        if self.hint_at.is_some_and(f64::is_nan) {
-            self.hint_at = Some(now);
-        }
-        if self.hint_at.is_some_and(|t| now - t >= HINT_MS) {
-            self.hint_at = None;
-        }
-        let pull = self.nudge + self.hint_pull(now);
+        let pull = self.nudge;
         let (target, held) = self.target_at(pull);
-        let handled = self.drag.as_ref().is_some_and(|d| d.sideways == Some(true)) || self.wheel.is_some() || self.hint_at.is_some();
+        let handled = self.drag.as_ref().is_some_and(|d| d.sideways == Some(true)) || self.wheel.is_some();
         if handled {
             self.glide = None;
             self.offset = smooth_damp(self.offset, target, &mut self.vel, 0.06, dt);
@@ -753,7 +709,6 @@ impl Row {
         }
         self.drag.is_some()
             || self.wheel.is_some()
-            || self.hint_at.is_some()
             || self.glide.is_some()
             || self.queue != 0
             || self.offset != target

@@ -1,5 +1,5 @@
 //! The shelf's scenes: other ways of laying out the same row of books. Every scene keeps the row
-//! (`Row`) as its track (its steps, keys, drag, wheel, fling, glide, hint, hover and the lead to open)
+//! (`Row`) as its track (its steps, keys, drag, wheel, fling, glide, hover and the lead to open)
 //! and only maps the row's state to poses, a camera and scenery. Each ends where the row does: as the
 //! chosen book comes forward to open, it is carried to the place the row would bring it to
 //! (`stance`), so opening and closing are the row's.

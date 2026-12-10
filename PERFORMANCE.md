@@ -339,6 +339,7 @@ just above it:
 | The Library of Babel rebuilt as a hexagonal gallery round its air shaft (walks, railings, the storeys under and over), lit by its own lamps | main module | 127,426 / 766,327 | 127,376 / 766,418 |
 | | `babel` | 4,193 / 4,198 | 5,250 / 5,280 |
 | | shared: the scenes' scenery (now with the library's own light, its spines' leathers and labels, and the lamps' glow) | 8,059 / 7,770 | 8,424 / 8,140 |
+| The shelf's hint at the start taken out | main module, `shelf` | 127,376 / 766,418, 6,947 / 6,963 | 127,322 / 766,362, 6,748 / 6,760 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split

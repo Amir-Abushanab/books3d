@@ -150,9 +150,6 @@ impl<S: Scene> Shelf for Shown<S> {
         }
         self.row.release(now);
     }
-    fn hint(&mut self) {
-        self.row.hint();
-    }
     fn hover(&mut self, i: Option<usize>) {
         self.row.hover(i);
     }

@@ -24,8 +24,6 @@ export interface ShelfOptions {
   readMode?: boolean | "auto";
   /** Paper and board sounds, made in the browser (off by default): a rustle as a leaf turns, a settle as it lands, a riffle as leaves go over together, a thump as the boards shut or open. They start at the first press or key after being turned on. */
   sound?: boolean;
-  /** Nudge the row once at the start, to show it moves. */
-  hint?: boolean;
   /** Called when another book is picked. */
   onSelect?: (index: number) => void;
   /** Called when the book in hand starts to open (`true`) or close. */
@@ -51,8 +49,6 @@ export interface Shelf {
   /** Steps one book along: steps queue (three at most) and are taken from the next frame, one per 150 ms. Returns whether the step was taken in. */
   next(): boolean;
   prev(): boolean;
-  /** Nudges the row out and back. */
-  hint(): void;
   open(): void;
   close(): void;
   flip(dir: 1 | -1): boolean;
@@ -108,7 +104,6 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
     m.wake();
     return r;
   };
-  if (options.hint) act(() => m.view.hint());
   const shelf: Shelf = {
     get canvas() {
       return m.canvas;
@@ -128,7 +123,6 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
     select: (i) => act(() => m.view.select(Math.max(0, Math.round(i)))),
     next: () => act(() => m.view.step(1, false)),
     prev: () => act(() => m.view.step(-1, false)),
-    hint: () => act(() => m.view.hint()),
     open: () => act(() => m.view.set_open(true)),
     close: () => act(() => m.view.set_open(false)),
     flip: (dir) => act(() => m.view.flip(dir)),
