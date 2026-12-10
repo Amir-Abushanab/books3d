@@ -465,7 +465,7 @@ What a book downloads of the WebGPU build's wasm, gzipped:
 
 | Book | Downloads |
 | --- | --- |
-| An open hardcover | The main module, 121 KB |
+| An open hardcover | The main module, 123 KB |
 | A closed book | + `spin`, 2.6 KB |
 | A shelf | + `shelf`, 7.0 KB, and the parts its books draw |
 | A shelf's scene | + its part: `stack` 3.1 KB, `bin` (a crate) 7.2 KB, `spiral` 2.1 KB, `babel` 4.2 KB; and the scenes' scenery, 5.7 KB |
@@ -477,7 +477,7 @@ What a book downloads of the WebGPU build's wasm, gzipped:
 | An accordion | as above, + `strip`, 6.5 KB |
 | A scroll | + `scroll`, 2.1 KB |
 
-On top of that come the wasm's JS glue (16 KB) and chunk loader (1.6 KB), and the package's own JS. The WebGL 2 build's main module is 760 KB; its chunks are about the same size. The book draws only while something moves, and the motion is defined per 60 Hz frame, so it feels the same at any refresh rate.
+On top of that come the wasm's JS glue (16 KB) and chunk loader (1.6 KB), and the package's own JS. The WebGL 2 build's main module is 762 KB; its chunks are about the same size. The book draws only while something moves, and the motion is defined per 60 Hz frame, so it feels the same at any refresh rate.
 
 Memory, very large books, moving covers and options not taken: [PERFORMANCE.md](PERFORMANCE.md).
 
