@@ -156,9 +156,12 @@ impl Chunk {
     }
 
     /// How far along the twist a height `v` (0 at the foot, 1 at the head) is: from the end away from
-    /// the hand (0) to the end nearer it (1).
+    /// the hand (0) to the end nearer it (1). Held near the middle of its height the two ends share
+    /// it (both half way at the very middle), so the twist goes over from one end to the other as the
+    /// hand moves along the edge, where it used to flip from the foot to the head in one frame.
     pub fn twist_at(&self, v: f32) -> f32 {
-        clamp01(if self.grab_v >= 0.5 { v } else { 1.0 - v })
+        let head = smoothstep(0.3, 0.7, self.grab_v);
+        clamp01(v * head + (1.0 - v) * (1.0 - head))
     }
 
     /// One frame of `dt` seconds at `now` ms. Returns true on the frame it lands.

@@ -1053,6 +1053,26 @@ fn a_click_while_a_bunch_settles_back_still_turns_the_page() {
 }
 
 #[test]
+fn a_gathered_bunchs_twist_goes_over_from_one_end_to_the_other() {
+    // The end of a gathered bunch nearer the hand rises more. As the hand moves along the edge past
+    // the middle of the page's height the twist goes over from the foot to the head (both ends half
+    // way at the very middle), where it used to flip in one step.
+    let mut c = Chunk::new(4, 12, true, true, 0.0);
+    for (held, foot, head) in [(0.1, 1.0, 0.0), (0.9, 0.0, 1.0), (0.5, 0.5, 0.5)] {
+        c.grab_v = held;
+        assert!((c.twist_at(0.0) - foot).abs() < 1e-5 && (c.twist_at(1.0) - head).abs() < 1e-5, "held at {held}");
+    }
+    let mut prev = None;
+    for k in 0..=100 {
+        c.grab_v = k as f32 / 100.0;
+        let now = [c.twist_at(0.0), c.twist_at(0.5), c.twist_at(1.0)];
+        if let Some(p) = prev.replace(now) {
+            assert!(now.iter().zip(p).all(|(a, b): (&f32, f32)| (a - b).abs() < 0.04), "a step at {}: {p:?} to {now:?}", c.grab_v);
+        }
+    }
+}
+
+#[test]
 fn a_flick_or_a_click_on_the_gathered_edge_turns_it_over() {
     for flick in [true, false] {
         let mut r = Run::new(120, 10, 60.0);
