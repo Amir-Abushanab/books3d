@@ -45,6 +45,8 @@ import { drawLevels, giltLevels, levelCanvases, PageRaster, type Pixels } from "
 const LAYERS = 12;
 /** Pages to a sheet of small copies (one decode). */
 const SHEET = 16;
+/** Turns less than this apart are a riffle: the small copies all lead the way it goes. */
+const RIFFLE_MS = 400;
 /**
  * An accordion's strip pulled out: its store's layers (at half the reading store's width, as much
  * memory as it), the panels in view of both faces (the engine zooms out no further than this holds),
@@ -102,18 +104,33 @@ function around(s: number): number[] {
 }
 
 /**
- * The pages (from 1, of `count`) nearest reading index `s`, nearest first, three ahead (the way reading
- * goes) for each one behind, at most `most` of those `printed` says have print: the right-hand page of
- * the spread is `2s − 1`, the left `2s − 2`.
+ * The pages (from 1, of `count`) to keep small copies of round reading index `s`, in the order they
+ * are wanted, at most `most` of those `printed` says have print: those drawn now (`first`), then the
+ * nearest, three ahead (the way the turns are going) for each one behind. The right-hand page of the
+ * spread is `2s − 1`, the left `2s − 2`.
  */
-export function pagesNear(s: number, count: number, most: number, printed: (n: number) => boolean): number[] {
+export function pagesNear(
+  s: number,
+  count: number,
+  most: number,
+  printed: (n: number) => boolean,
+  first: readonly number[] = [],
+  back = false,
+  riffling = false,
+): number[] {
   const out: number[] = [];
   const take = (n: number) => {
-    if (n >= 1 && n <= count && out.length < most && printed(n)) out.push(n);
+    if (n >= 1 && n <= count && out.length < most && !out.includes(n) && printed(n)) out.push(n);
   };
-  for (let k = 0, back = 0; out.length < most && (2 * s - 1 + k <= count || 2 * s - 2 - back >= 1); k++) {
-    take(2 * s - 1 + k);
-    if (k % 3 === 0) take(2 * s - 2 - back++);
+  // What is drawn now comes first (a riffle's leaves still in the air lie behind where it is heading,
+  // further than the one in four the rest allows), then the pages the way the turns are going (`back`:
+  // toward the front of the book), nearest first: the order their leaves will lift in. While turns
+  // come one on another (`riffling`), all of them lie that way: none is kept behind but what is drawn.
+  first.forEach(take);
+  const [ahead, behind] = back ? [(k: number) => 2 * s - 2 - k, (k: number) => 2 * s - 1 + k] : [(k: number) => 2 * s - 1 + k, (k: number) => 2 * s - 2 - k];
+  for (let k = 0, b = 0; out.length < most && k < 2 * count; k++) {
+    take(ahead(k));
+    if (k % 3 === 0 && !riffling) take(behind(b++));
   }
   return out;
 }
@@ -161,6 +178,16 @@ export class PageTextures {
   private smallOf = new Map<number, number>();
   private atlas: HTMLCanvasElement[] = [];
   private sheeting = false;
+  /**
+   * Where the reading index was heading last frame, whether the turns are going back, when it last
+   * changed and whether that was soon after the change before (a held key, a run of flicks), and the
+   * pages drawn.
+   */
+  private headed = 0;
+  private back = false;
+  private turned = -1e9;
+  private quick = false;
+  private drawn: number[] = [];
   /** Pages whose sheet could not be drawn (they do without a small copy). */
   private unsheeted = new Set<number>();
   /** Pages with nothing to draw. */
@@ -406,6 +433,15 @@ export class PageTextures {
     const near = around(heading);
     const here = around(split);
     const drawn = [...view.pages_drawn()].map((p) => p + 1);
+    // The way the turns are going: the small copies lead that way.
+    if (heading !== this.headed) {
+      const now = performance.now();
+      this.back = heading < this.headed;
+      this.quick = now - this.turned < RIFFLE_MS;
+      this.turned = now;
+    }
+    this.headed = heading;
+    this.drawn = drawn;
     const order = frieze ? drawn : [...near.slice(0, 4), ...here.slice(0, 4), ...drawn, ...near.slice(4), ...here.slice(4)];
     const wanted: number[] = [];
     for (const n of order) {
@@ -431,11 +467,13 @@ export class PageTextures {
 
   /**
    * The pages that should have small copies now, nearest the reading index `s` first, three ahead
-   * (the way reading goes) for each one behind, as many as the atlas holds.
+   * (the way the turns are going) for each one behind, after the pages drawn now, as many as the atlas
+   * holds.
    */
   private nearby(s: number): number[] {
     const pages = this.pages ?? [];
-    return pagesNear(s, pages.length, this.small.length, (n) => !!pages[n - 1]?.trim() && !this.blank.has(n) && !this.unsheeted.has(n));
+    const printed = (n: number) => !!pages[n - 1]?.trim() && !this.blank.has(n) && !this.unsheeted.has(n);
+    return pagesNear(s, pages.length, this.small.length, printed, this.drawn, this.back, this.quick && performance.now() - this.turned < RIFFLE_MS);
   }
 
   /**
