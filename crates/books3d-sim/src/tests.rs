@@ -3508,14 +3508,18 @@ fn a_spiral_bookcases_books_never_run_into_each_other_or_the_case_turned_hovered
 }
 
 #[test]
-fn the_library_of_babels_camera_stands_back_and_comes_back_to_the_stages_own() {
-    use scenes::babel::Babel;
+fn the_library_of_babels_camera_is_out_over_the_shaft_and_comes_back_to_the_stages_own() {
+    use scenes::babel::{self, Babel};
     let eye = glam::Vec3::new(0.11, -1.32, 54.0);
     let target = glam::Vec3::new(0.11, -1.32, -36.13);
-    // Browsing, the camera stands back from the wall with a wider view; as the book comes forward to
-    // open it eases back, and at 1 it is the stage's own exactly.
+    let room = Babel::new(40.0);
+    // Browsing, the camera is out over the shaft (past the railing before the books' wall, short of
+    // the one across) with a wider view; as the book comes forward to open it eases back, and at 1
+    // it is the stage's own exactly.
     let (view, at) = Babel::camera(eye, target, 0.11, 0.0);
-    assert!(view != glam::Mat4::IDENTITY && at.z < eye.z && at.y > -1.16);
+    let from_wall = at.z - babel::WALL_Z;
+    assert!(view != glam::Mat4::IDENTITY && at.y > -1.16);
+    assert!(from_wall > babel::WALK + 40.0 && from_wall < 2.0 * room.apothem() - babel::WALK, "{from_wall}");
     let mut last = at;
     for k in 1..=20 {
         let (_, e) = Babel::camera(eye, target, 0.11, k as f32 / 20.0);
@@ -3524,7 +3528,106 @@ fn the_library_of_babels_camera_stands_back_and_comes_back_to_the_stages_own() {
     }
     assert_eq!(Babel::camera(eye, target, 0.11, 1.0), (glam::Mat4::IDENTITY, eye));
     // A wall long enough for every book, 32 to a shelf at least.
-    assert!(Babel::new(40.0).side >= 100.0 && Babel::new(300.0).side > 300.0);
+    assert!(room.side >= 100.0 && Babel::new(300.0).side > 300.0);
+}
+
+/// The Library of Babel's books stand on their shelf as the row puts them: through every step, drag,
+/// fling, wheel, hover, click and books opened and shut, none is more than a hair into the wall behind
+/// it, the board under it or over it, or the rows of other books beside the row, and each stands on
+/// its board.
+#[test]
+fn the_library_of_babels_books_stand_on_their_shelf_clear_of_the_wall_the_boards_and_the_books_beside_them() {
+    use scenes::check::{into, studio, Obb};
+    for (hz, rtl, half) in [(30.0f32, false, WIDE.0), (60.0, true, WIDE.0), (144.0, false, WIDE.0), (60.0, true, PHONE.0)] {
+        let dims = studio(rtl);
+        let n = dims.len();
+        let widths: Vec<f32> = dims.iter().map(|d| d.width).collect();
+        let faces: Vec<f32> = dims.iter().map(|d| d.face).collect();
+        let reach = 0.5 * faces.iter().copied().fold(0.0f32, f32::max) + 0.6;
+        let length = widths.iter().sum::<f32>() + GAP * n as f32 + 2.0 * reach;
+        let room = scenes::babel::Babel::new(length);
+        let mut row = Row::new(widths, 10).with_faces(faces).with_ends(false).with_lead_s(1.0);
+        row.view(half, EYE.x, 800.0 / 33.5);
+        let mut drive = scenes::check::Drive::new(row, hz);
+        let mut frames = 0usize;
+        let mut check = |row: &mut Row, shelved: &[Shelved], _: f32| {
+            frames += 1;
+            let (first, last) = (shelved[0].x, shelved[n - 1].x);
+            let near = room.near(0.5 * (first + last), first - reach, last + reach);
+            let (wall, under) = (Obb::of_slab(&near[0]), Obb::of_slab(&near[1]));
+            for (i, b) in shelved.iter().enumerate() {
+                let mut stood = scenes::stance(b);
+                stood.at.y += scenes::babel::Babel::lift(&dims[i], stood.turn);
+                let book = Obb::of_book(&stood, &dims[i]);
+                for (k, s) in near.iter().enumerate() {
+                    let deep = into(&book, &Obb::of_slab(s));
+                    assert!(
+                        deep <= INTO,
+                        "{hz} Hz, frame {frames}: book {i} is {deep} into the room's solid {k} (book {} in hand, lead {})",
+                        row.selected,
+                        row.lead()
+                    );
+                }
+                // On its board (a book out in the hand, coming forward, is off it; the row seats a
+                // book by its nominal height, and a pad's box ends 0.35 above that at its foot),
+                // before the wall.
+                if b.lead <= 0.0 {
+                    assert!(into(&book, &under) > -0.5, "{hz} Hz, frame {frames}: book {i} is {} off its board", -into(&book, &under));
+                }
+                assert!(into(&book, &wall) < 0.0);
+            }
+        };
+        drive.run(0.3, &mut check);
+        drive.row.hint();
+        drive.run(1.3, &mut check);
+        for (to, pace) in [(0usize, 0.4f32), (n - 1, 0.14), (9, 0.14)] {
+            while drive.row.selected != to {
+                let dir = if to > drive.row.selected { 1 } else { -1 };
+                drive.row.step(dir, false);
+                drive.run(pace, &mut check);
+            }
+            drive.run(0.8, &mut check);
+        }
+        let mut now = drive.now;
+        drive.row.press(300.0, 400.0, now, false);
+        for k in 0..14 {
+            now += 12.0;
+            drive.now = now;
+            drive.row.drag(300.0 - 26.0 * k as f32, 400.0, now);
+            drive.run(1.0 / hz, &mut check);
+            now = drive.now;
+        }
+        drive.row.release(now);
+        drive.run(1.4, &mut check);
+        for k in 0..30 {
+            now = drive.now + 4.0;
+            drive.now = now;
+            drive.row.wheel(if k < 22 { 16.0 } else { -22.0 }, now);
+            drive.run(1.0 / hz, &mut check);
+        }
+        drive.run(1.2, &mut check);
+        let to = (drive.row.selected + 13).min(n - 1);
+        drive.row.select(to, drive.now);
+        drive.run(1.8, &mut check);
+        for i in 0..n {
+            drive.row.hover(Some(i));
+            drive.run(0.2, &mut check);
+        }
+        drive.row.hover(None);
+        drive.run(0.5, &mut check);
+        // Taken out and put back: the first, the last, the tallest, the deepest and the thickest.
+        let by = |f: &dyn Fn(&scenes::Dims) -> f32| (0..n).max_by(|a, b| f(&dims[*a]).total_cmp(&f(&dims[*b]))).unwrap_or(0);
+        for pick in [0, n - 1, by(&|d| d.solid().size().y), by(&|d| d.solid().size().x), by(&|d| d.solid().size().z)] {
+            drive.row.select(pick, drive.now);
+            drive.run(1.6, &mut check);
+            drive.row.free(true);
+            drive.run(1.6, &mut check);
+            drive.row.free(false);
+            drive.run(1.8, &mut check);
+        }
+        drop(check);
+        assert!(frames > 600);
+    }
 }
 
 #[test]

@@ -12,8 +12,12 @@
 // which darkens it close round), 7 a sawn plank (wood, its edges and end grain darker), 8 a turned
 // post (round as 3, of wood, the grain up its y), 9 a mist (`fs_mist`: its top takes what is drawn
 // behind it away, to the page: nothing at its z's lower end, all of it from x.w of the way up from
-// its middle). Far off, everything fades into the dark (a
-// library's depths; nearer than that, nothing changes).
+// its middle). Far off, everything fades into the dark (nearer than
+// that, nothing changes). Kinds from 10 are the library's: the kind less 10, lit by a lamp of its own
+// and not by the books' lights (its colour, or a row of spines' seed, packed in x.w as 0xrrggbb; y.w
+// and z.w: where the lamp is from the box's middle, along its x and along its y or z, whichever it is
+// the longer in), and in the shades' pass a lamp's glow (a globe and its halo round the middle of an
+// upright box, of its colour).
 
 const PI: f32 = 3.14159265;
 
@@ -86,7 +90,7 @@ fn vs_box(@builtin(vertex_index) vi: u32, @location(0) c: vec4<f32>, @location(1
     let world = c.xyz + x.xyz * p.x + y.xyz * p.y + z.xyz * p.z;
     let f = vi / 6u;
     var n = select(select(z.xyz, y.xyz, f < 4u), x.xyz, f < 2u) * (f32(f & 1u) * 2.0 - 1.0);
-    if (((c.w > 2.5 && c.w < 3.5) || c.w > 7.5) && f / 2u != 1u) {
+    if (((c.w > 2.5 && c.w < 3.5) || (c.w > 7.5 && c.w < 8.5)) && f / 2u != 1u) {
         n = x.xyz * p.x + z.xyz * p.z;
     }
     var out: BoxOut;
@@ -174,8 +178,11 @@ fn light(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, color: vec3<f32>, albedo: vec
 
 @fragment
 fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
-    let kind = in.look.w;
-    var albedo = srgb_to_linear(in.look.rgb);
+    let lit = in.look.w > 9.5;
+    let kind = select(in.look.w, in.look.w - 10.0, lit);
+    let packed = in.look.r;
+    let rgb = select(in.look.rgb, vec3<f32>(floor(packed / 65536.0), floor(packed / 256.0) % 256.0, packed % 256.0) / 255.0, lit);
+    var albedo = srgb_to_linear(rgb);
     // (A turned post's grain runs up it.)
     let q = select(in.local, in.local.yxz, kind > 7.5);
     var gloss = 0.02;
@@ -197,21 +204,25 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
         let s = noise(q.xz * 0.9 + q.y * 0.3) * 0.6 + noise(q.xy * 3.1 + q.z) * 0.4;
         albedo *= 0.86 + 0.22 * s;
     } else if (kind > 4.5) {
-        // Spines: a book every 2.8 or so, its height, colour and a gilt band from its index.
-        let k = floor(q.x / 2.8 + 100.0);
-        let seed = dot(in.look.rgb, vec3<f32>(17.0, 31.0, 7.0));
-        let h = hash(vec2<f32>(k, seed));
-        let top = 0.55 + 0.4 * hash(vec2<f32>(seed, k));
-        let u = fract(q.x / 2.8 + 100.0);
-        if (q.y > (top * 2.0 - 1.0) * 10.0 || u < 0.04 || u > 0.96) {
+        // Spines: books of uneven thickness, each its own height and leather, gilt bands under the
+        // head and on some a label between them; here and there a book is out.
+        let seed = dot(rgb, vec3<f32>(17.0, 31.0, 7.0));
+        let x = q.x / 2.6 + 0.35 * sin(q.x * 0.83 + seed * 40.0) + 100.0;
+        let k = floor(x);
+        let u = fract(x);
+        let top = 0.84 * hash(vec2<f32>(seed, k));
+        let down = top - q.y / in.half.y;
+        if (down < 0.0 || u < 0.05 || u > 0.95 || hash(vec2<f32>(k, seed + 9.0)) > 0.94) {
             discard;
         }
-        var leather = array<vec3<f32>, 6>(vec3<f32>(0.42, 0.16, 0.12), vec3<f32>(0.30, 0.22, 0.14), vec3<f32>(0.18, 0.26, 0.20), vec3<f32>(0.20, 0.22, 0.32), vec3<f32>(0.52, 0.40, 0.24), vec3<f32>(0.26, 0.14, 0.18));
-        let pick = leather[u32(h * 5.999)];
-        let band = abs(q.y - (top * 2.0 - 1.0) * 10.0 + 2.5);
-        albedo = pick * pick * (0.6 + 0.5 * hash(vec2<f32>(k, 3.0))) * (0.75 + 0.5 * sin(u * PI));
-        if (band < 0.25) {
-            albedo = vec3<f32>(0.55, 0.42, 0.18);
+        var leather = array<vec3<f32>, 6>(vec3<f32>(0.36, 0.15, 0.12), vec3<f32>(0.30, 0.22, 0.14), vec3<f32>(0.18, 0.26, 0.20), vec3<f32>(0.20, 0.22, 0.32), vec3<f32>(0.46, 0.36, 0.22), vec3<f32>(0.26, 0.14, 0.18));
+        let pick = leather[u32(hash(vec2<f32>(k, seed)) * 5.999)];
+        albedo = pick * pick * (0.55 + 0.6 * hash(vec2<f32>(k, 3.0))) * (0.55 + 0.65 * sin(u * PI));
+        if (hash(vec2<f32>(k, 5.0)) > 0.55 && abs(down - 0.33) < 0.11 && abs(u - 0.5) < 0.32) {
+            albedo *= 0.3;
+        }
+        if (abs(down - 0.16) < 0.016 || abs(down - 0.5) < 0.016) {
+            albedo = vec3<f32>(0.34, 0.24, 0.08);
             gloss = 0.3;
         }
     } else if (kind > 3.5) {
@@ -220,6 +231,17 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
     let n = normalize(in.normal);
     let v = normalize(g.eye.xyz - in.world);
     let vis = shadow(in.world, n, in.clip.xy);
+    if (lit) {
+        // The library's own light: its lamp's pool, warm, on a dim cool ambient (what faces up takes
+        // more of it, a shelf's underside little); the books' shadow still falls on it; far off it
+        // sinks into a cool haze.
+        let across = select(in.local.z, in.local.y, in.half.y > in.half.z);
+        let d = vec2<f32>(in.local.x - in.look.g, across - in.look.b);
+        let pool = 1.0 / (1.0 + dot(d, d) / 3600.0);
+        let lamp = albedo * (vec3<f32>(0.035, 0.045, 0.06) + vec3<f32>(2.1, 1.42, 0.78) * pool) * (0.66 + 0.34 * n.y) * (0.5 + 0.5 * vis);
+        let haze = 1.0 - exp(-max(distance(g.eye.xyz, in.world) - 125.0, 0.0) / 85.0);
+        return vec4<f32>(standard_out(mix(lamp, vec3<f32>(0.02, 0.034, 0.058), haze)), 1.0);
+    }
     var c = g.ambient.rgb * albedo / PI;
     c += light(n, v, g.key_dir.xyz, g.key_color.rgb * vis, albedo, gloss);
     c += light(n, v, g.sun_dir.xyz, g.sun_color.rgb, albedo, gloss);
@@ -238,6 +260,16 @@ fn rand2(p: vec2<f32>) -> f32 {
 // (book.wgsl's `fs_wall`: the same 16 taps, softness, darkness and grain), `look.x` times as dark.
 @fragment
 fn fs_shade(in: BoxOut) -> @location(0) vec4<f32> {
+    if (in.look.w > 9.5) {
+        // A lamp's glow, by how near the eye's line through this point passes the box's middle: its
+        // globe, and the halo round it.
+        let to = in.world - in.local - g.eye.xyz;
+        let ray = normalize(in.world - g.eye.xyz);
+        let off = length(to - ray * dot(to, ray)) / in.half.x;
+        let globe = 1.0 - smoothstep(0.1, 0.13, off);
+        let glow = mix(in.look.rgb, vec3<f32>(1.0, 0.96, 0.86), globe);
+        return vec4<f32>(select(glow, srgb_to_linear(glow), g.hue.w > 0.5), max(globe, 0.7 * pow(saturate(1.0 - off), 2.0)));
+    }
     let p = g.light_view_proj * vec4<f32>(in.world + normalize(in.normal) * g.shadow.y, 1.0);
     let c = p.xyz / p.w;
     let sc = vec3<f32>(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5, c.z + g.shadow.x);

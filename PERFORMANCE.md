@@ -336,6 +336,9 @@ just above it:
 | | `stack` | 3,112 / 3,167 | 8,099 / 8,150 |
 | | `spiral`, `bin` (no float's `clamp` between bounds found at run time: its panic formats them) | 6,503 / 6,497, 5,767 / 5,747 | 6,063 / 6,052, 5,671 / 5,659 |
 | | shared: the scenes' scenery and what the scenes place books by (now a book's box at any turn in any frame, and the mists' places) | 7,283 / 6,997 | 8,059 / 7,770 |
+| The Library of Babel rebuilt as a hexagonal gallery round its air shaft (walks, railings, the storeys under and over), lit by its own lamps | main module | 127,426 / 766,327 | 127,376 / 766,418 |
+| | `babel` | 4,193 / 4,198 | 5,250 / 5,280 |
+| | shared: the scenes' scenery (now with the library's own light, its spines' leathers and labels, and the lamps' glow) | 8,059 / 7,770 | 8,424 / 8,140 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split
@@ -396,6 +399,14 @@ to 6,200 and 5,800). And a slice taken by a range in a scene's part moved the sl
 (336 B) into the main module, since two other parts already had it: the piles are walked with
 `take` and `skip` instead (but not over `iter_mut().enumerate()`, whose `nth` went the same way: 96 B).
 
+The Library of Babel's second pass: its part grew (budget from 4,300 to 5,500) with the gallery's
+geometry (six walls a storey for three storeys, the walks, the railing and its balusters, a lamp a
+wall, the boxes' packing for the library's own light), less the vestibule's stair, which is no longer
+in view. The shared chunk (8,200 to 8,600) took the shader's new text: boxes lit by a lamp of their
+own (a pool, a dim ambient, a haze: no light of the books' is read for them), the spines' uneven
+widths, labels and gaps, and the lamps' glow in the shades' pass. No scene code went into the main
+module, which came out 50 B smaller (WebGPU; 91 B larger in the WebGL build, 9 before compression).
+
 Frame times while the shelf steps (Book Studio's 21 books, 1280 × 800, DPR 2, Chromium on an Apple
 Silicon Mac with a 120 Hz screen, an arrow key every 250 ms for 6 s), median (p95), ms:
 
@@ -405,7 +416,7 @@ Silicon Mac with a 120 Hz screen, an arrow key every 250 ms for 6 s), median (p9
 | Stack | 8.3 (9.3) | 16.4 (33.4) |
 | Crate | 8.3 (10.4) | 10.4 (33.3) |
 | Spiral bookcase | 8.3 (10.1) | 16.6 (41.7) |
-| Library of Babel | 8.3 (10.0) | 8.4 (24.4) |
+| Library of Babel | 8.3 (10.3) | 8.4 (24.4) |
 
 WebGPU keeps up with the screen in every scene. On WebGL the crate and Babel show their
 books smaller than the row does, so less of the cover shading, the WebGL frame's largest cost (the
