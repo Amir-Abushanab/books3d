@@ -599,6 +599,16 @@ const host = h("div", { id: "panel" });
 document.body.append(host);
 host.classList.toggle("b3-hints-all", ui.hints);
 const pane = new Pane({ container: host, title: `Book Studio (${target.backend})`, expanded: !query.has("nopanel") });
+// The canvas keeps clear of the panel: beside it while it is open on a wide window (on a narrow one it
+// is a sheet over the canvas), under its title bar while it is folded.
+const clearPanel = (open: boolean) => {
+  const beside = open && innerWidth > 520;
+  document.documentElement.style.setProperty("--b3-right", beside ? "336px" : "0px");
+  document.documentElement.style.setProperty("--b3-top", beside ? "0px" : "44px");
+};
+clearPanel(pane.expanded);
+pane.on("fold", (e) => clearPanel(e.expanded));
+addEventListener("resize", () => clearPanel(pane.expanded));
 
 const section = (title: string, expanded: boolean, parent: FolderApi | Pane = pane): FolderApi => {
   const f = parent.addFolder({ title, expanded: ui.folds[title] ?? expanded });

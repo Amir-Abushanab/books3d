@@ -9,8 +9,11 @@
       :root { color-scheme: light; --surface-bg: #e8e7e0; --ink: #1d1c1a; }
       :root.dark { color-scheme: dark; --surface-bg: #191715; --ink: #e8e7e0; }
       html, body { margin: 0; height: 100%; background: var(--surface-bg); color: var(--ink); font: 13px/1.4 system-ui, sans-serif; }
-      #book { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-      .nav { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; }
+      /* The canvas is laid out clear of the controls: above the bar of buttons, beside the panel while
+         it is open on a wide window, and under its title bar while it is folded (main.ts sets the two). */
+      :root { --b3-top: 44px; --b3-right: 0px; --b3-bar: 64px; }
+      #book { position: fixed; left: 0; top: var(--b3-top); width: calc(100% - var(--b3-right)); height: calc(100% - var(--b3-top) - var(--b3-bar)); display: block; }
+      .nav { position: fixed; left: 0; right: 0; bottom: 0; height: var(--b3-bar); box-sizing: border-box; display: flex; gap: 8px; align-items: center; justify-content: center; border-top: 1px solid #8882; background: var(--surface-bg); }
       .nav button { font: inherit; color: inherit; padding: 6px 14px; border-radius: 999px; border: 1px solid #8884; background: #8881; cursor: pointer; }
       .nav output { min-width: 7ch; text-align: center; opacity: 0.7; }
       .nav input { font: inherit; color: inherit; width: 7ch; padding: 5px 8px; border-radius: 999px; border: 1px solid #8884; background: #8881; }
