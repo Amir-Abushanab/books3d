@@ -327,6 +327,7 @@ just above it:
 | Read mode measures the pages where their paper is | `read` | 3,226 / 3,228 | 3,556 / 3,564 |
 | The fit is for what rests (no upright leaf), a shut book by the round it turns in; a top-bound book's two pages in read mode | main module, `read` | 127,372 / 766,049, 3,556 / 3,564 | 127,406 / 765,979, 3,605 / 3,613 |
 | A pad's cover keeps its board while it turns over with the leaves under it | `binding`, main module | 9,778 / 9,796, 127,406 / 765,979 | 9,866 / 9,883, 127,424 / 766,008 |
+| A scroll's sheet takes paper's exposure while it unrolls | main module | 127,424 / 766,008 | 127,316 / 766,461 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split

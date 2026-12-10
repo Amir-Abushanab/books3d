@@ -1990,7 +1990,9 @@ impl Stage {
             // Deep shadow on paper: a warm grey as light as the reference's (which leans green).
             tint_dark: [0.31, 0.285, 0.255, self.renderer.atlas[1]],
             hue: gpu::v4(hue, if self.renderer.srgb_target() { 1.0 } else { 0.0 }),
-            page: [PAGE_WIDTH, PAGE_HEIGHT, -back, 0.0],
+            // (w: a scroll in hand takes paper's exposure as its sheet unrolls, from a sixth of the way
+            // on: shut, its sheet between the rollers is lit as its rolls are, and is as it was.)
+            page: [PAGE_WIDTH, PAGE_HEIGHT, -back, if d.binding == SCROLL { 1.0 + (exposure - 1.0) * books3d_sim::smoothstep(0.0, 0.15, swing) } else { 1.0 }],
             bounce: [0.6, 0.52, 0.69, 0.39],
             bounce2: [0.29, 1.87, 0.116, 0.0505],
             page_spec: [0.59, 0.63, 0.62, 12.5],

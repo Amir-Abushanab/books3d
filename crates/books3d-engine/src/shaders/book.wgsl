@@ -40,7 +40,8 @@ struct Globals {
     tint_dark: vec4<f32>,
     // rgb: the directional lights' hue (colour over its luma), w: 1 when the target encodes sRGB.
     hue: vec4<f32>,
-    // x: page width, y: page height, z: the wall's shift along z (back behind a shelf).
+    // x: page width, y: page height, z: the wall's shift along z (back behind a shelf), w: a
+    // scroll's sheet's exposure (1 shut and open; paper's own while it unrolls).
     page: vec4<f32>,
     // Page bounce: rgb colour, w intensity.
     bounce: vec4<f32>,
@@ -877,7 +878,7 @@ fn page(in: PageOut) -> vec4<f32> {
     c = mix(c, c * mix(1.4, 0.7, abs(dot(n, v))), e);
     // Paper's exposure while the boards swing (`g.misc.w`); a paper cover's outside and a scroll's
     // sheet, which show while the book is shut, take the lights as the boards do.
-    c *= select(g.misc.w, 1.0, in.page.x < -1.5 || sheet);
+    c *= select(g.misc.w, select(1.0, g.page.w, sheet), in.page.x < -1.5 || sheet);
 
     return vec4<f32>(paper_out(c), 1.0);
 }
