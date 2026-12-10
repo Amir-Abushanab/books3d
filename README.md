@@ -96,7 +96,7 @@ Each entry in `books` takes a book's design and content fields (`{ cover: "#2b33
 | `scene` | What it is |
 | --- | --- |
 | `"row"` (default) | Spine-out in one row, the book in hand turned face-out in its place. |
-| `"stack"` | Lying in piles of up to seven on a table, spines out. The track runs up each pile and on to the next; the book in hand slides out, its cover tipped up, and the books above it settle into the gap. Steps with the up and down keys and an upright drag or wheel too. |
+| `"stack"` | Lying in piles on a board, spines to you, each resting on the one under it and the first of each pile on top. The track runs down each pile and on to the next. The book in hand is drawn straight out of its pile toward you; the books that were on it come down onto the one under it, and it is turned up and stood on the board before its pile, leaning back on it, its cover to you. Going back, the pile opens for it first. A view too narrow for the piles shows one at a time; opening, they swing down out of view. Steps with the up and down keys and an upright drag or wheel too. |
 | `"crate"` | Face-forward in a long wooden crate seen from a three-quarter angle (up the screen on a phone), flipped through as records are: the books behind the one in hand lean back face to face, those flipped past lean forward the same way, and the one in hand stands upright in the gap between them, turned a little to the viewer. A step tips it forward onto the front pack and stands the next one up. A drag down flicks forward; press the book in hand and pull it up to take it out and open it, the crate swinging down out of view under it. |
 | `"spiral"` | On a stair winding up round a newel, a book standing on every tread, spine out; the stair rises a turn what its tallest book needs. The bookcase turns, and sinks as it turns, to bring the book in hand round to the front, where it slides out of its place and then turns its cover to you, in the air before the case. Where the case runs on out of the view it fades into the page. Opening, the case swings out of view to the side. |
 | `"babel"` | On the eye-level shelf of a hexagonal gallery of the Library of Babel: five shelves of books on its walls, a vestibule with a spiral stair, two lamps. The camera stands back to show the room and comes in as the book opens. |
@@ -468,7 +468,7 @@ What a book downloads of the WebGPU build's wasm, gzipped:
 | An open hardcover | The main module, 127 KB |
 | A closed book | + `spin`, 2.6 KB |
 | A shelf | + `shelf`, 7.0 KB, and the parts its books draw |
-| A shelf's scene | + its part: `stack` 3.1 KB, `bin` (a crate) 5.8 KB, `spiral` 6.5 KB, `babel` 4.2 KB; and the scenes' scenery, 7.3 KB |
+| A shelf's scene | + its part: `stack` 8.1 KB, `bin` (a crate) 5.7 KB, `spiral` 6.1 KB, `babel` 4.2 KB; and the scenes' scenery, 8.1 KB |
 | Read mode on a phone | + `read`, 3.2 KB |
 | Ribbons, headbands, a jacket, a top binding, or a paperback | + `details`, 4.8 KB |
 | Clasps or bosses | + `metal`, 3.5 KB |

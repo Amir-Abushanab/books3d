@@ -2825,51 +2825,265 @@ fn a_scene_carries_a_book_exactly_into_the_rows_stance() {
     assert!((-1.0..=1.0).contains(&scenes::jitter(7, 3)) && scenes::jitter(7, 3) != scenes::jitter(8, 3));
 }
 
-#[test]
-fn a_stack_balances_its_piles_and_the_books_above_settle_into_a_gap_one_after_another() {
-    use scenes::{stack::Stack, Dims};
-    let dims: Vec<Dims> = (0..17).map(|i| Dims { width: [2.2, 1.7, 2.9][i % 3], face: 15.0, height: 20.0, depth: 13.0, ..Default::default() }).collect();
-    let mut stack = Stack::new(dims.clone());
-    // 17 books: piles of 6, 6 and 5, the track a little longer between piles than within one.
-    let slots = stack.slots();
-    let steps: Vec<f32> = slots.windows(2).map(|w| w[1] - w[0]).collect();
-    let long: Vec<usize> = steps.iter().enumerate().filter(|(_, s)| **s > 5.0).map(|(i, _)| i).collect();
-    assert_eq!(long, [5, 11]);
-    stack.view(30.0);
-    // Book 2 out of the first pile: the three above it settle by its width, the nearest first.
-    let mut shelved = vec![Shelved::default(); 17];
-    shelved[2].share = 1.0;
-    let mut out = Vec::new();
-    stack.place(&shelved, 0.0, &mut out);
-    let rest: Vec<f32> = out.iter().map(|p| p.at.y).collect();
-    let mut halfway = [0usize; 3];
-    for hz in [30.0f32, 60.0, 144.0] {
-        let mut s = Stack::new(dims.clone());
-        s.view(30.0);
-        let mut frames = 0;
-        let mut low = [f32::MAX; 3];
-        while s.update(&shelved, 1.0 / hz) {
-            frames += 1;
-            s.place(&shelved, 0.0, &mut out);
-            for k in 0..3 {
-                let y = out[3 + k].at.y;
-                low[k] = low[k].min(y);
-                if hz == 60.0 && halfway[k] == 0 && rest[3 + k] - y > 0.5 * dims[2].width {
-                    halfway[k] = frames;
+/// A stack and its row, driven as the stage drives them, every frame checked: no book into another
+/// or into the board.
+struct StackRun {
+    stack: scenes::stack::Stack,
+    view: (f32, f32),
+    dims: Vec<scenes::Dims>,
+    drive: scenes::check::Drive,
+    placed: Vec<scenes::Placed>,
+    board: Vec<scenes::Slab>,
+    frames: usize,
+}
+
+impl StackRun {
+    fn new(dims: Vec<scenes::Dims>, selected: usize, view: (f32, f32), hz: f32) -> Self {
+        let mut stack = scenes::stack::Stack::new(dims.clone());
+        let zoom = stack.view(view.0, view.1, EYE);
+        let widths: Vec<f32> = dims.iter().map(|d| d.width).collect();
+        let mut row = Row::new(widths.clone(), selected).with_faces(widths).with_slots(stack.slots()).with_ends(false).with_lead_s(0.8);
+        row.view(view.1 / zoom, EYE.x, 800.0 / (2.0 * view.1) * zoom);
+        let board = stack.board();
+        Self { stack, view, dims, drive: scenes::check::Drive::new(row, hz), placed: Vec::new(), board, frames: 0 }
+    }
+
+    /// The books' boxes and the board's now, in the piles' own frame.
+    fn shot(&self) -> scenes::check::Shot {
+        use scenes::check::Obb;
+        let back = self.stack.world(&self.drive.shelved, EYE.x, EYE).inverse();
+        let home = |mut o: Obb| {
+            o.c = back.transform_point3(o.c);
+            o.r = glam::Mat3::from(back.matrix3) * o.r;
+            o
+        };
+        scenes::check::Shot {
+            books: self.placed.iter().zip(&self.dims).map(|(p, d)| home(Obb::of_book(p, d))).collect(),
+            scenery: self.board.iter().map(Obb::of_slab).collect(),
+        }
+    }
+
+    fn run(&mut self, s: f32) {
+        let (stack, placed, dims, board, frames) = (&self.stack, &mut self.placed, &self.dims, &self.board, &mut self.frames);
+        let hz = self.drive.hz;
+        let view = self.view;
+        self.drive.run(s, &mut |row, shelved, _| {
+            stack.place(shelved, EYE.x, EYE, placed);
+            *frames += 1;
+            let world = stack.world(shelved, EYE.x, EYE);
+            let shot = scenes::check::Shot {
+                books: placed.iter().zip(dims).map(|(p, d)| scenes::check::Obb::of_book(p, d)).collect(),
+                scenery: board.iter().map(|s| scenes::check::Obb::of_slab(&s.moved(&world))).collect(),
+            };
+            let (deep, i, j) = scenes::check::worst(&shot);
+            assert!(
+                deep <= INTO,
+                "{hz} Hz, frame {frames}: book {i} is {deep} into {j} (book {} in hand, lead {}; shares {:?}, turns {:?}, pops {:?})",
+                row.selected,
+                row.lead(),
+                [i, j.min(placed.len() - 1)].map(|k| shelved[k].share),
+                [i, j.min(placed.len() - 1)].map(|k| placed[k].turn),
+                [i, j.min(placed.len() - 1)].map(|k| shelved[k].pop)
+            );
+            // The framing: while nothing comes out to open, every book and the board are inside the
+            // view up and down; across too where the piles all show, and the pile in hand (at rest)
+            // inside the mists where one does.
+            if row.lead() > 0.0 {
+                return;
+            }
+            let zoom = stack.scale(0.0);
+            let unit = EYE.z - ROW_Z;
+            let seen = |o: &scenes::check::Obb| {
+                o.corners().iter().fold((0.0f32, 0.0f32), |(u, v), c| {
+                    let d = EYE.z - c.z;
+                    (u.max((c.x - EYE.x).abs() / d * zoom / (view.0 / unit)), v.max((c.y - EYE.y).abs() / d * zoom / (view.1 / unit)))
+                })
+            };
+            let hand = stack.pile_of(row.selected).0;
+            let rest = shelved[row.selected].share > 0.999;
+            for (i, o) in shot.books.iter().enumerate() {
+                let (u, v) = seen(o);
+                assert!(v <= 0.985, "{hz} Hz, frame {frames}: book {i} is {v} of the way up or down the view");
+                if stack.whole() {
+                    assert!(u <= 0.985, "{hz} Hz, frame {frames}: book {i} is {u} of the way across the view");
+                } else if rest {
+                    let own = stack.pile_of(i).0 == hand;
+                    assert!(if own { u <= 0.81 } else { u >= 1.0 }, "{hz} Hz, frame {frames}: book {i} is {u} of the way across the view");
                 }
             }
-            assert!(frames < 600);
-        }
-        s.place(&shelved, 0.0, &mut out);
-        for k in 0..3 {
-            // Down by the gap exactly, and never past it.
-            assert!((rest[3 + k] - out[3 + k].at.y - dims[2].width).abs() < 1e-3, "{hz}: {k}");
-            assert!(low[k] >= out[3 + k].at.y - 1e-4, "{hz}: {k} overshot");
-        }
-        // The books below and in the other piles stay put.
-        assert!((out[1].at.y - rest[1]).abs() < 1e-6 && (out[8].at.y - rest[8]).abs() < 1e-6);
+            for o in &shot.scenery {
+                let (u, v) = seen(o);
+                assert!(v <= 0.985 && (u <= 0.985 || !stack.whole()), "{hz} Hz, frame {frames}: the board is {u}, {v} of the way out of the view");
+            }
+        });
     }
-    assert!(halfway[0] < halfway[1] && halfway[1] < halfway[2], "{halfway:?}");
+
+    fn step_to(&mut self, to: usize, pace: f32) {
+        while self.drive.row.selected != to {
+            let dir = if to > self.drive.row.selected { 1 } else { -1 };
+            self.drive.row.step(dir, false);
+            self.run(pace);
+        }
+    }
+}
+
+#[test]
+fn a_stacks_books_rest_on_each_other_with_their_weight_over_the_one_below_and_the_one_in_hand_leans_on_its_pile() {
+    use scenes::check::{into, studio};
+    for (rtl, view) in [(false, WIDE), (true, WIDE), (false, PHONE)] {
+        let dims = studio(rtl);
+        let n = dims.len();
+        let mut run = StackRun::new(dims.clone(), 10, view, 60.0);
+        for sel in [10usize, 0, 14, n - 1, 11, 17, 5] {
+            run.step_to(sel, 0.25);
+            run.run(1.6);
+            let shot = run.shot();
+            let low = |i: usize| shot.books[i].corners().iter().map(|c| c.y).fold(f32::MAX, f32::min);
+            let on_board = |i: usize| shot.scenery.iter().map(|w| into(&shot.books[i], w)).fold(f32::MIN, f32::max);
+            // A book's reach across and in depth, and its volume.
+            let reach = |i: usize| (shot.books[i].span(glam::Vec3::X), shot.books[i].span(glam::Vec3::Z));
+            let weight = |i: usize| shot.books[i].h.x * shot.books[i].h.y * shot.books[i].h.z;
+            for i in 0..n {
+                let (pile, at) = run.stack.pile_of(i);
+                if i == sel {
+                    // In hand: stood on the board before its pile, leaning back on it (touching it),
+                    // into nothing.
+                    assert!(low(i).abs() < 2e-3 && on_board(i).abs() <= INTO, "book {i} in hand is {} off the board", low(i));
+                    let lean = shot
+                        .books
+                        .iter()
+                        .enumerate()
+                        .filter(|(j, _)| *j != i && run.stack.pile_of(*j).0 == pile)
+                        .map(|(_, o)| into(&shot.books[i], o))
+                        .fold(f32::MIN, f32::max);
+                    assert!((-0.05..=INTO).contains(&lean), "book {i} in hand is {lean} from its pile");
+                    let other = shot
+                        .books
+                        .iter()
+                        .enumerate()
+                        .filter(|(j, _)| run.stack.pile_of(*j).0 != pile)
+                        .map(|(_, o)| into(&shot.books[i], o))
+                        .fold(f32::MIN, f32::max);
+                    assert!(other < -1.0, "book {i} in hand is {other} from another pile");
+                    continue;
+                }
+                // Lying: its head to the left, so its spine reads as the others' do (its cover up, or
+                // a right-to-left book's down), on the book under it (the next of its pile but the one
+                // in hand) or on the board.
+                let b = &shot.books[i];
+                let up = if dims[i].rtl { -b.r.z_axis.y } else { b.r.z_axis.y };
+                assert!(up > 0.999 && b.r.y_axis.x < -0.99, "book {i} lies {:?}, its head to {:?}", b.r.z_axis, b.r.y_axis);
+                let under = (i + 1..n).find(|j| *j != sel && run.stack.pile_of(*j).0 == pile);
+                let Some(j) = under else {
+                    assert!(low(i).abs() < 2e-3 && on_board(i).abs() <= INTO, "book {i} is {} off the board", low(i));
+                    continue;
+                };
+                let top = shot.books[j].corners().iter().map(|c| c.y).fold(f32::MIN, f32::max);
+                assert!((low(i) - top).abs() < 2e-3 && into(b, &shot.books[j]).abs() <= INTO, "book {i} is {} off book {j} (book {sel} in hand)", low(i) - top);
+                // Its weight, and that of all the books on it with it, over the book under it: well
+                // inside its edges.
+                let ((x0, x1), (z0, z1)) = reach(j);
+                let above: Vec<usize> = (0..=i).filter(|k| *k != sel && run.stack.pile_of(*k).0 == pile).collect();
+                let all: f32 = above.iter().map(|k| weight(*k)).sum();
+                let both = above.iter().fold(glam::Vec3::ZERO, |m, k| m + shot.books[*k].c * weight(*k)) / all;
+                for c in [b.c, both] {
+                    assert!(
+                        c.x > x0 + 2.0 && c.x < x1 - 2.0 && c.z > z0 + 2.0 && c.z < z1 - 2.0,
+                        "book {i} (place {at}) on book {j}: its weight at {c}, over {x0}..{x1}, {z0}..{z1}"
+                    );
+                }
+            }
+        }
+    }
+    // Eleven to a pile at most, shared evenly: 31 books lie in three piles.
+    let stack = scenes::stack::Stack::new(studio(false));
+    assert_eq!((stack.pile_of(0), stack.pile_of(10), stack.pile_of(11), stack.pile_of(30)), ((0, 0), (0, 10), (1, 0), (2, 9)));
+}
+
+#[test]
+fn a_stacks_books_never_run_into_each_other_or_the_board_drawn_out_stood_hovered_or_opened() {
+    use scenes::check::{reading_room, studio, Obb};
+    // (The last: a short, wide view, where it is the view's height that the piles are fitted to.)
+    for (hz, rtl, view) in [(30.0f32, false, WIDE), (60.0, true, WIDE), (144.0, false, WIDE), (60.0, true, PHONE), (60.0, false, (38.65, 16.75))] {
+        let dims = studio(rtl);
+        let n = dims.len();
+        let mut run = StackRun::new(dims.clone(), 10, view, hz);
+        run.run(0.2);
+        // The hint, then through every book both ways: one at a time, then as fast as the keys go.
+        run.drive.row.hint();
+        run.run(1.3);
+        run.step_to(0, 0.5);
+        run.step_to(n - 1, 0.16);
+        run.run(0.8);
+        run.step_to(8, 0.16);
+        run.run(0.8);
+        // A drag and a fling; a wheel gesture; a click on a far book.
+        let mut now = run.drive.now;
+        run.drive.row.press(-400.0, 600.0, now, false);
+        for k in 0..14 {
+            now += 12.0;
+            run.drive.now = now;
+            run.drive.row.drag(-400.0 - 26.0 * k as f32, 600.0, now);
+            run.run(1.0 / hz);
+            now = run.drive.now;
+        }
+        run.drive.row.release(now);
+        run.run(1.4);
+        for k in 0..30 {
+            now = run.drive.now + 4.0;
+            run.drive.now = now;
+            run.drive.row.wheel(if k < 22 { 16.0 } else { -22.0 }, now);
+            run.run(1.0 / hz);
+        }
+        run.run(1.2);
+        let to = (run.drive.row.selected + 13).min(n - 1);
+        run.drive.row.select(to, run.drive.now);
+        run.run(1.8);
+        // Every book hovered in turn (the one in hand takes no hover).
+        for i in 0..n {
+            run.drive.row.hover(Some(i));
+            run.run(0.25);
+        }
+        run.drive.row.hover(None);
+        run.run(0.5);
+        // Taken out, opened and shut: the tallest, the deepest (the landscape one), the thickest, a
+        // spiral-bound, the top-bound and (where there is one) a right-to-left book, the first and
+        // the last.
+        let by = |f: &dyn Fn(&scenes::Dims) -> f32| (0..n).max_by(|a, b| f(&dims[*a]).total_cmp(&f(&dims[*b]))).unwrap_or(0);
+        let picks = [
+            by(&|d| d.solid().size().y),
+            by(&|d| d.solid().size().x),
+            by(&|d| d.solid().size().z),
+            by(&|d| f32::from(u8::from(d.binding == 3))),
+            by(&|d| f32::from(u8::from(d.top))),
+            by(&|d| f32::from(u8::from(d.rtl))),
+            0,
+            n - 1,
+        ];
+        for sel in picks {
+            run.step_to(sel, 0.2);
+            run.run(1.2);
+            run.drive.row.free(true);
+            run.run(1.0);
+            // Come forward, it is exactly where the row would put it, and the piles, the board and
+            // every other book have left the view (below it) and the room it opens in.
+            assert_eq!(run.drive.row.lead(), 1.0);
+            assert_eq!(run.placed[sel], scenes::stance(&run.drive.shelved[sel]));
+            let world = run.stack.world(&run.drive.shelved, EYE.x, EYE);
+            let room = reading_room(EYE.x);
+            let others = run.placed.iter().zip(&dims).enumerate().filter(|(i, _)| *i != sel).map(|(_, (p, d))| Obb::of_book(p, d));
+            for o in others.chain(run.board.iter().map(|s| Obb::of_slab(&s.moved(&world)))) {
+                assert!(scenes::check::into(&o, &room) < -1.0);
+                let slope = view.1 / (EYE.z - ROW_Z);
+                assert!(o.corners().iter().all(|c| c.y - EYE.y < -slope * (EYE.z - c.z) - 1.0), "in view with book {sel} open");
+            }
+            run.run(1.5);
+            run.drive.row.free(false);
+            run.run(3.4);
+            assert_eq!(run.drive.row.lead(), 0.0);
+        }
+        assert!(run.frames > 1000);
+    }
 }
 
 /// The stage's eye and the middle of its view across, and the view at the row's plane (half its width

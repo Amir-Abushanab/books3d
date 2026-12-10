@@ -12,6 +12,7 @@
 //! its lower edge is always on the floor.
 
 use super::{carry, critical, ease, jitter, stance, Dims, Placed, Slab, Solid};
+use crate::curve::within;
 use crate::shelf::{Shelved, FACE_Z, ROW_Y, ROW_Z};
 use glam::{Affine3A, Quat, Vec3};
 
@@ -108,7 +109,7 @@ impl Bin {
         let width = widest + 2.0 * SIDE;
         let across = (0..n).map(|i| jitter(i, 11) * (0.5 * (width - size(i).x) - SIDE).clamp(0.0, 0.5)).collect();
         // In hand a book turns as far as its own room lets its corners.
-        let turn = (0..n).map(|i| ((fore[i] - back[i] - BEHIND - AHEAD - size(i).z) / size(i).x).clamp(0.0, TURN.sin()).asin()).collect();
+        let turn = (0..n).map(|i| within((fore[i] - back[i] - BEHIND - AHEAD - size(i).z) / size(i).x, 0.0, TURN.sin()).asin()).collect();
         Self { dims, boxes, back, fore, across, turn, inside: Vec3::new(width, wall, length), pull: 0.0, pull_vel: 0.0, held: false, half: 26.8, high: 16.75 }
     }
 
@@ -220,7 +221,7 @@ impl Bin {
         if n == 0 {
             return Affine3A::IDENTITY;
         }
-        let c = Self::along(shelved, centre).clamp(0.0, (n - 1) as f32);
+        let c = within(Self::along(shelved, centre), 0.0, (n - 1) as f32);
         let (i, f) = ((c.floor() as usize).min(n - 1), c.fract());
         let j = (i + 1).min(n - 1);
         let gap = self.stand(i).1 + (self.stand(j).1 - self.stand(i).1) * f;

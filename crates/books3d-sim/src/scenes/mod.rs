@@ -190,6 +190,32 @@ impl Frame {
     }
 }
 
+/// How far past the view's edge a point is, in half views (0 at the edge): up (`up` ±1) or across
+/// (`across` ±1) from `eye`, which looks down −z; `slope` is half the view's height a unit before the
+/// eye, `wide` its width over its height.
+pub fn past(eye: Vec3, slope: f32, wide: f32, p: Vec3, up: f32, across: f32) -> f32 {
+    (up * (p.y - eye.y) + across * (p.x - eye.x) / wide) / ((eye.z - p.z).max(1.0) * slope) - 1.0
+}
+
+/// A mist across the view's edge on the side `out` (a unit vector up or across the view): a slab
+/// before the eye that the scenery draws to fade what is behind it away to the page (its z the way
+/// the mist thickens, its tint how soon it is whole), `deep` of the way in from the edge to the
+/// view's middle, `on` of the way in from outside the view. A scene that runs on past the view
+/// leaves it through one.
+pub fn mist(eye: Vec3, slope: f32, wide: f32, out: Vec3, deep: f32, on: f32) -> Slab {
+    let near = 24.0;
+    let half = near * slope;
+    let (span, other) = if out.x == 0.0 { (half, half * wide) } else { (half * wide, half) };
+    Slab {
+        c: Vec3::new(eye.x, eye.y, eye.z - near) + out * span * (1.0 - 0.5 * deep + deep * (1.0 - on)),
+        x: Vec3::Z.cross(out) * 3.0 * other,
+        y: Vec3::Z * 0.01,
+        z: out * 0.5 * deep * span,
+        kind: 9,
+        tint: 0.5,
+    }
+}
+
 /// Where the row puts a book: identity frame, on the row's seat.
 pub fn stance(b: &Shelved) -> Placed {
     Placed { at: Vec3::new(b.x, ROW_Y, b.z), frame: Quat::IDENTITY, turn: b.turn, pick: true, seat: 1.0 }

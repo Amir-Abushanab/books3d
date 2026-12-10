@@ -332,6 +332,10 @@ just above it:
 | | `spiral` | 2,142 / 2,131 | 6,503 / 6,497 |
 | | `bin` (what it shares with `spiral` now in the shared chunk) | 7,208 / 6,943 | 5,767 / 5,747 |
 | | shared: the scenes' scenery (now with turned posts and mists) and what the scenes place books by | 5,722 / 5,738 | 7,283 / 6,997 |
+| The stack rebuilt as piles the books rest in by their real shapes (the book in hand drawn out, the pile closing after it, stood leaning on its pile); a view fitted to what the eye sees | main module | 127,428 / 766,238 | 127,426 / 766,327 |
+| | `stack` | 3,112 / 3,167 | 8,099 / 8,150 |
+| | `spiral`, `bin` (no float's `clamp` between bounds found at run time: its panic formats them) | 6,503 / 6,497, 5,767 / 5,747 | 6,063 / 6,052, 5,671 / 5,659 |
+| | shared: the scenes' scenery and what the scenes place books by (now a book's box at any turn in any frame, and the mists' places) | 7,283 / 6,997 | 8,059 / 7,770 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split
@@ -378,18 +382,32 @@ are a `Vec` function the part now shares with it (kept out of line), and the fun
 and types for the part's calls into it. A mist is a third pipeline of the scenery's own, with a blend
 that takes the target's colour and cover away, so no scene code went into the main module.
 
+The stack's second pass: its part grew (budget from 3,300 to 8,300) with the piles' geometry (each
+book's height on the ones under it as the pile opens and closes, how far each spine and each askew
+corner stands out, where the book in hand's foot stands for it to lean on its pile, its way out,
+up and back, the view fitted across and up to the piles as the eye sees them, the board, the
+mists), and the shared chunk (7,400 to 8,200) with what the stack now uses of it. The main module
+took 23 B before compression (17 in the WebGL build): function-table entries for the part's calls.
+Two things found on the way are kept out by how the scenes are written. A float's `clamp` between
+bounds only known at run time keeps a panic that formats both, which brought 19 KB of float
+formatting into a chunk the crate and the stack shared: the scenes use `curve::within` (a `max` and
+a `min`) there, which took the same out of the spiral's and the crate's parts (their budgets down
+to 6,200 and 5,800). And a slice taken by a range in a scene's part moved the slice-index panic
+(336 B) into the main module, since two other parts already had it: the piles are walked with
+`take` and `skip` instead (but not over `iter_mut().enumerate()`, whose `nth` went the same way: 96 B).
+
 Frame times while the shelf steps (Book Studio's 21 books, 1280 × 800, DPR 2, Chromium on an Apple
 Silicon Mac with a 120 Hz screen, an arrow key every 250 ms for 6 s), median (p95), ms:
 
 | Scene | WebGPU | WebGL |
 | --- | --- | --- |
 | Row | 8.3 (10.3) | 16.6 (41.6) |
-| Stack | 8.3 (10.2) | 8.4 (25.0) |
+| Stack | 8.3 (9.3) | 16.4 (33.4) |
 | Crate | 8.3 (10.4) | 10.4 (33.3) |
 | Spiral bookcase | 8.3 (10.1) | 16.6 (41.7) |
 | Library of Babel | 8.3 (10.0) | 8.4 (24.4) |
 
-WebGPU keeps up with the screen in every scene. On WebGL the stack, the crate and Babel show their
+WebGPU keeps up with the screen in every scene. On WebGL the crate and Babel show their
 books smaller than the row does, so less of the cover shading, the WebGL frame's largest cost (the
 crate, measured again after it was rebuilt with its books nearer and its scenery in the shadow pass,
 is the one that shows the most cover). The
@@ -397,7 +415,9 @@ spiral bookcase was GPU-bound at 25.0 ms (84 to 92 at p95) when it was a close-u
 through each other, nearly every one's boards at an angle: not its scenery (drawn or not, the same)
 nor the books behind the column (moved out of view, 23.7 ms), the boards' shading. Rebuilt as a stair
 seen whole from further back it keeps the row's pace (16.6 ms beside the row's 16.4 in the same
-session, which had the row's p95 at 41.4).
+session, which had the row's p95 at 41.4). The stack, rebuilt with every book's spine in view and
+the cover of the one in hand, keeps the row's pace too (16.4 ms beside the row's 16.6 in the same
+session, their p95s 33.4 and 42.2; as piles of fewer, smaller books it was 8.4).
 
 The strip's code is a part of its own, `strip`, downloaded with an accordion (`Design::needs`), so
 the other bindings' `binding` part is back to its size before the strip. The main module keeps the

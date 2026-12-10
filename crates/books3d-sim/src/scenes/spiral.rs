@@ -11,7 +11,7 @@
 //! In the case's own frame y runs up its axis; a book at angle `a` stands out along (sin a, 0, cos a).
 
 use super::{carry, ease, stance, Dims, Placed, Slab};
-use crate::curve::smoothstep;
+use crate::curve::{smoothstep, within};
 use crate::shelf::{Shelved, FACE_Z, ROW_Y, ROW_Z};
 use glam::{Affine3A, Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -74,7 +74,7 @@ impl Spiral {
         let n = sizes.len();
         // Round the newel the books take their thickness at their fore-edges (and a margin).
         let arc: f32 = sizes.iter().map(|s| s[2] + 2.0 * BESIDE).sum();
-        let inner = (arc / (TAU * TURNS)).clamp(NEAR, FAR);
+        let inner = within(arc / (TAU * TURNS), NEAR, FAR);
         let share = |i: usize| ((0.5 * sizes[i][2] + BESIDE) / inner).atan();
         let mut angle = vec![0.0f32; n];
         for i in 1..n {
@@ -139,7 +139,7 @@ impl Spiral {
         let n = self.dims.len();
         let Some(first) = shelved.first() else { return (0.0, 0.0, self.inner) };
         let a = self.angle[0] - (first.x - centre) / TRACK;
-        let i = self.angle.partition_point(|x| *x <= a).clamp(1, n.max(2) - 1) - 1;
+        let i = self.angle.partition_point(|x| *x <= a).max(1).min(n.max(2) - 1) - 1;
         let j = (i + 1).min(n - 1);
         let f = if j > i { ((a - self.angle[i]) / (self.angle[j] - self.angle[i])).clamp(0.0, 1.0) } else { 0.0 };
         let out = |b: usize| self.clear[b] + 0.5 * self.sizes[b][2];
@@ -262,34 +262,23 @@ impl Spiral {
         let slope = self.high / (eye.z - ROW_Z) / self.scale(lead);
         let wide = self.half / self.high.max(1e-3);
         let top = self.height.last().copied().unwrap_or(0.0) + self.sizes.last().map_or(0.0, |s| s[1]) + FOOT + 1.0;
-        let (near, deep) = (24.0, 0.36f32);
-        let half = near * slope;
-        // How far past the view's edge a point of the case is, up or across (in half views).
-        let past = |p: Vec3, up: f32, across: f32| (up * (p.y - eye.y) + across * (p.x - eye.x) / wide) / ((eye.z - p.z).max(1.0) * slope) - 1.0;
-        // (The side ones go at once as a book comes out: at the row's place it may fill a narrow view.
-        // The others stay while the case swings out.)
-        let on = |past: f32, from: f32| smoothstep(0.0, 0.25, past) * (1.0 - ease((lead - from) / (1.0 - from - 0.1)));
+        let past = |p: Vec3, up: f32, across: f32| super::past(eye, slope, wide, p, up, across);
+        // (Across, the case is widest in the view where it is nearest: about where the book in hand
+        // stands.)
+        let (turned, high, out) = self.at(shelved, centre);
+        let side = |across: f32| world.transform_point3(Quat::from_rotation_y(turned) * Vec3::new(across * (self.inner + 16.0), high, out));
+        // Swinging out, the case leaves by the left: the side mists stay for as long as any of it is
+        // in the view (it is gone when its right side is). The top and bottom ones go as the book in
+        // hand comes to the row's place, where a tall book reaches into them.
+        let gone = smoothstep(0.0, 0.2, past(side(1.0), 0.0, -1.0));
+        let on = |past: f32| smoothstep(0.0, 0.25, past) * (1.0 - gone);
+        let end = |past: f32| on(past) * (1.0 - ease((lead - 0.5) / 0.4));
         // (The base is wide: its near rim is lower in the view than its middle.)
-        let rim = world.transform_point3(Vec3::new(0.0, -FOOT - BASE, 0.0))
-            + world.transform_vector3(Quat::from_rotation_y(self.at(shelved, centre).0) * Vec3::Z * self.base());
-        // (Across, the case is widest in the view where it is nearest: about where the book in hand stands.)
-        let (_, high, out) = self.at(shelved, centre);
-        let side = world.transform_point3(Quat::from_rotation_y(self.at(shelved, centre).0) * Vec3::new(self.inner + 16.0, high, out));
-        let ends = [(1.0f32, on(past(world.transform_point3(Vec3::Y * top), 1.0, 0.0) + 0.05, 0.5)), (-1.0, on(past(rim, -1.0, 0.0), 0.5))];
-        let sides = on(past(side, 0.0, 1.0) + 0.1, 0.0);
-        let strip = |up: f32, across: f32, on: f32| {
-            let (span, other) = if across == 0.0 { (half, half * wide) } else { (half * wide, half) };
-            let out = Vec3::new(across, up, 0.0);
-            Slab {
-                c: Vec3::new(eye.x, eye.y, eye.z - near) + out * span * (1.0 - 0.5 * deep + deep * (1.0 - on)),
-                x: Vec3::Z.cross(out) * 3.0 * other,
-                y: Vec3::Z * 0.01,
-                z: out * 0.5 * deep * span,
-                kind: 9,
-                tint: 0.5,
-            }
-        };
-        [strip(1.0, 0.0, ends[0].1), strip(-1.0, 0.0, ends[1].1), strip(0.0, 1.0, sides), strip(0.0, -1.0, sides)]
+        let rim = world.transform_point3(Vec3::new(0.0, -FOOT - BASE, 0.0)) + world.transform_vector3(Quat::from_rotation_y(turned) * Vec3::Z * self.base());
+        let ends = [end(past(world.transform_point3(Vec3::Y * top), 1.0, 0.0) + 0.05), end(past(rim, -1.0, 0.0))];
+        let sides = [on(past(side(1.0), 0.0, 1.0) + 0.1), on(past(side(-1.0), 0.0, -1.0) + 0.1)];
+        let strip = |up: f32, across: f32, on: f32| super::mist(eye, slope, wide, Vec3::new(across, up, 0.0), 0.36, on);
+        [strip(1.0, 0.0, ends[0]), strip(-1.0, 0.0, ends[1]), strip(0.0, 1.0, sides[0]), strip(0.0, -1.0, sides[1])]
     }
 
     /// How far out the base reaches: past most books' spines (a very deep book stands out over it).

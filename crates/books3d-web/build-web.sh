@@ -23,9 +23,9 @@ BUDGET_pkg=${BUDGET_pkg:-127550}
 BUDGET_pkg_webgl=${BUDGET_pkg_webgl:-766550}
 # Each chunk's budget, the same in both builds (a shared chunk_<n> takes BUDGET_chunk).
 BUDGET_split_shelf=${BUDGET_split_shelf:-7000}
-BUDGET_split_stack=${BUDGET_split_stack:-3300}
-BUDGET_split_bin=${BUDGET_split_bin:-5900}
-BUDGET_split_spiral=${BUDGET_split_spiral:-6600}
+BUDGET_split_stack=${BUDGET_split_stack:-8300}
+BUDGET_split_bin=${BUDGET_split_bin:-5800}
+BUDGET_split_spiral=${BUDGET_split_spiral:-6200}
 BUDGET_split_babel=${BUDGET_split_babel:-4300}
 BUDGET_split_spin=${BUDGET_split_spin:-2600}
 BUDGET_split_read=${BUDGET_split_read:-3650}
@@ -38,7 +38,7 @@ BUDGET_split_strip=${BUDGET_split_strip:-6600}
 # The rounded blocks, which the `binding` and `thumbs` parts share; any other shared chunk.
 BUDGET_chunk_binding_thumbs=${BUDGET_chunk_binding_thumbs:-4100}
 # The scenes' scenery (boxes, shades and mists, their shader and pipelines) and the scenes' shared code.
-BUDGET_chunk_babel_bin_spiral_stack=${BUDGET_chunk_babel_bin_spiral_stack:-7400}
+BUDGET_chunk_babel_bin_spiral_stack=${BUDGET_chunk_babel_bin_spiral_stack:-8200}
 BUDGET_chunk=${BUDGET_chunk:-1000}
 # Panic messages carry the source paths of the crates they come from: drop the machine-specific
 # prefixes, which shortens them and makes the build the same on every machine.
