@@ -14,6 +14,11 @@ pub(crate) fn ease_pf(x: f32, target: f32, k: f32, fdt: f32) -> f32 {
     x + (target - x) * (1.0 - (1.0 - k).powf(fdt))
 }
 
+/// A held or flying page's roll, as a share of the full curl (`curl_rad`, scaled by how far the book is
+/// open). Deliberately half the reference feel's 1.82: at that the page rolled into a cone under the
+/// hand; at this it bends. The hover fold (`hover_frac`) is untouched.
+const DRAG_ROLL: f32 = 0.91;
+
 /// What the vertex shader's drag curl needs (a roll of the page about a pivot line).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CurlUniforms {
@@ -225,7 +230,7 @@ impl LiveLeaf {
         let open = clamp01(open);
         let full = params.curl_rad * open;
         let hover_a = full * params.hover_frac * 2.0;
-        let drag_a = 1.82 * full;
+        let drag_a = DRAG_ROLL * full;
         let (a, w) = (self.angle, self.omega);
         let side_snap = matches!(self.snap, Some(s) if s != FRAC_PI_2);
         let settled = (a < 0.05 || a > PI - 0.05) && w.abs() < 0.01;

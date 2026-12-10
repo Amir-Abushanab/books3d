@@ -1518,7 +1518,8 @@ fn a_page_let_go_of_flies_with_the_flights_curl() {
     }
     let curl = |b: &Book| b.live().iter().find(|l| l.leaf == leaf).expect("live").curl_uniforms;
     let held = curl(&b);
-    assert!(held.amount > 5.0, "{held:?}");
+    // Half the roll the reference feel has (`DRAG_ROLL`): it bends, where at 1.82 it rolled into a cone.
+    assert!(held.amount > 2.5 && held.amount < 4.0, "{held:?}");
     let p = Params::default();
     assert!((held.angle - (-0.4 * p.fold_tilt_deg.to_radians())).abs() < 0.01, "{held:?}");
     assert!((held.span - p.span * 1.36).abs() < 0.01, "{held:?}");
@@ -1533,7 +1534,7 @@ fn a_page_let_go_of_flies_with_the_flights_curl() {
     }
     let flight = flight.expect("the leaf flies");
     assert!((flight.angle + 30f32.to_radians()).abs() < 0.01, "{flight:?}");
-    assert!(flight.amount > 0.5, "{flight:?}");
+    assert!(flight.amount > 0.25, "{flight:?}");
     // And it turns over and comes to rest once the pointer has left.
     b.set_hover(None);
     for _ in 0..200 {
