@@ -260,6 +260,9 @@ const CLOSED_TURN: f32 = 30.0 * PI / 180.0;
 const CLOSED_LEAN: f32 = 6.0 * PI / 180.0;
 const CLOSED_PITCH: f32 = -10.0 * PI / 180.0;
 const CLOSED_NEAR: f32 = 28.0;
+/// Where paper's highlights start to roll off toward white (`paper_out` in book.wgsl): what it writes
+/// under this is untouched.
+const PAPER_KNEE: f32 = 0.88;
 /// A clasped book's clasps take this long to open (s), and the book in hand turns its fore-edge this
 /// much toward the reader as they do, so their swing round it shows (radians), until it opens.
 const CLASP_TIME: f32 = 1.0;
@@ -1894,7 +1897,8 @@ impl Stage {
             view_proj: gpu::cols(self.draw_proj),
             light_view_proj: gpu::cols(light_proj * light_view),
             eye: gpu::v4(self.scene.eye, (self.time % 1000.0) as f32),
-            ambient: gpu::v4(p.ambient, 0.0),
+            // (w: the knee of paper's highlights; none in the dark theme, whose paper is as it was.)
+            ambient: gpu::v4(p.ambient, if d.dark { 1.0 } else { PAPER_KNEE }),
             key_dir: gpu::v4(key_dir, 1.0),
             key_color: gpu::v4(key_color, 0.0),
             sun_dir: gpu::v4(sun_dir, 0.0),

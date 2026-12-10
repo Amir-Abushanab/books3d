@@ -321,6 +321,7 @@ just above it:
 | Small copies of the pages round the reading position, in an atlas layer of the page store (quick turns never show a blank face) | main module | 123,288 / 762,034 | 123,418 / 762,196 |
 | The live leaves' edges, drawn as the blocks' are (a stack's edge is one band; nothing changes where a chunk lands) | main module | 123,418 / 762,196 | 126,039 / 764,782 |
 | The same along a rounded page's outline | rounded blocks' chunk | 3,734 / 3,742 | 4,062 / 4,059 |
+| Paper's highlights roll off under white (the page shader) | main module | 126,039 / 764,782 | 126,114 / 764,818 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split

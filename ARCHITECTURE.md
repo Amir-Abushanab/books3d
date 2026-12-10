@@ -125,7 +125,7 @@ Every book on the stage has a slot in a uniform array (its pose, colours and mat
 
 Vellum leaves are drawn cockled by their own vertex entry point, `vs_leaf_vellum` (and `vs_leaf_vellum_shadow`), with their own pipelines for the plain, cut, show-through, gold and shadow draws. The leaf rises off its stack in slow waves seeded by its page, flat at the spine, its normal tilted with their slope. The stage gives each live leaf how far it may rise (the slot's `layers.z`): a leaf under another lies flat, its waves ease in as the leaf above lifts off and out as one lands on it, and they go as the boards close, so nothing pokes through. Other books' leaves keep using `vs_leaf`, so their shaders and pixels are unchanged; a branch in `vs_leaf`, or its body moved into a shared function, changed every book's pixels.
 
-Paper writes its lit colour straight out; the page edges and the wall's shadow go through a filmic curve.
+Paper writes its lit colour straight out, but for its highlights: in the light theme each channel over 0.88 rolls off toward 0.99 (`paper_out`: the spot's pool on a page keeps its shading and never reaches flat white; the pastedowns and a scroll's rolls take the same). The page edges and the wall's shadow go through a filmic curve.
 
 ## Pages and covers on the GPU
 

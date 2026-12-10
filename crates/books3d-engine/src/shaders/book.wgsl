@@ -19,6 +19,7 @@ struct Globals {
     light_view_proj: mat4x4<f32>,
     // xyz: the camera, w: time (s).
     eye: vec4<f32>,
+    // (w: where paper's highlights start to roll off, `paper_out`.)
     ambient: vec4<f32>,
     // Directional lights: direction toward the light, colour × intensity.
     key_dir: vec4<f32>,
@@ -179,6 +180,18 @@ fn hash2(p: vec2<f32>) -> f32 {
 fn raw_out(c: vec3<f32>) -> vec3<f32> {
     let v = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
     return select(v, srgb_to_linear(v), g.hue.w > 0.5);
+}
+
+// Paper's lit colour, written straight out but for its highlights: from the knee (`g.ambient.w`) up
+// each channel rolls off toward just under white instead of being cut off at it, so the spot's pool
+// on a page keeps its shading where the bare clamp left a flat white patch. Under the knee nothing
+// changes; a knee of 1 (the dark theme, whose paper never gets there but in the spot's own pool) is
+// the bare clamp.
+fn paper_out(c: vec3<f32>) -> vec3<f32> {
+    let k = g.ambient.w;
+    let room = max(0.99 - k, 0.001);
+    let soft = k + room * (1.0 - exp((k - c) / room));
+    return raw_out(select(c, soft, c > vec3<f32>(select(k, 1000.0, k > 0.98))));
 }
 
 // Tone mapped and encoded, as the built-in materials are.
@@ -866,7 +879,7 @@ fn page(in: PageOut) -> vec4<f32> {
     // sheet, which show while the book is shut, take the lights as the boards do.
     c *= select(g.misc.w, 1.0, in.page.x < -1.5 || sheet);
 
-    return vec4<f32>(raw_out(c), 1.0);
+    return vec4<f32>(paper_out(c), 1.0);
 }
 
 // Gold laid on the pages, drawn over them where their print has any (`fs_gold`, a second pass over
@@ -1298,6 +1311,11 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
         let gr = rand2(in.clip.xy) - 0.5;
         let mask = 0.3 + 0.7 * (1.0 - smoothstep(0.3, 1.2, luma(col)));
         col += gr * mask * g.bounce2.z;
+    }
+    // The pastedown is paper, and a scroll's rolls are (drawn with the small details): their
+    // highlights roll off as a page's do.
+    if (paper_like || kind > 5.5) {
+        return vec4<f32>(paper_out(col), 1.0);
     }
     return vec4<f32>(raw_out(col), 1.0);
 }
