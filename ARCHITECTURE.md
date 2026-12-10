@@ -58,7 +58,7 @@ The host owns the loop. `mount.ts` runs one `requestAnimationFrame` tick at a ti
 4. `sync()` reads the page, the open state and the selection back and fires `onPage`, `onOpen` and `onSelect`.
 5. If something moves, or a pointer is held, the next frame is requested and the text layer hides. Otherwise the text layer shows, the live region speaks, and the loop sleeps. It wakes on input, on an API call, or after `view.wakes_in()` seconds when the engine will start moving on its own (a book left upside down rights itself).
 
-Every rule in the physics is written per 60 Hz frame and applied through `60·dt`, so the feel is the same at any refresh rate. Times go in as seconds and pointer positions as CSS pixels from the canvas's top-left.
+Every rule in the physics is written per 60 Hz frame and applied through `60·dt`, so the feel is the same at any refresh rate. The stage's clock (`Clock` in the engine's `lib.rs`) gives a frame the time since the one before while the stage moves; the first frame after it stopped, however long the loop slept, steps by one frame at the pace the frames last came at, and the physics steps its timeline, like everything else, by 50 ms at most. Nothing moves further because nobody was drawing. Times go in as seconds and pointer positions as CSS pixels from the canvas's top-left.
 
 ## The physics
 

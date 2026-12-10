@@ -398,6 +398,48 @@ fn the_timeline_takes_its_time_at_any_frame_rate() {
 }
 
 #[test]
+fn a_late_frame_never_skips_the_swing() {
+    // A host that slept until a key woke it (or stalled) hands the next frame a long step. The book
+    // then moves by what a 50 ms frame moves it at most, opening and closing, from rest and part way:
+    // the boards' swing and the pages' reveal are never skipped (an idle book opened used to show
+    // its boards already open on the first frame, the whole swing gone).
+    for late in [0.4f32, 2.5, 600.0] {
+        for (open, warm) in [(true, 0), (true, 20), (false, 0), (false, 8)] {
+            let mut r = Run::new(40, 6, 60.0);
+            if open {
+                r.book.set_open(false);
+            }
+            r.settle(5.0);
+            r.book.set_open(open);
+            r.frames(warm);
+            let before = (r.book.cover_progress(), r.book.page_progress());
+            r.now += f64::from(late) * 1000.0;
+            r.book.step(late, r.now);
+            let moved = ((r.book.cover_progress() - before.0).abs(), (r.book.page_progress() - before.1).abs());
+            // Opening, the boards' t² over 980 ms: 50 ms from rest is 0.003 of the swing, and a third
+            // of a second in 0.04. Closing, 1 − (1 − t)³ with its 34 ms cap: a tenth from open.
+            let most = if !open {
+                0.11
+            } else if warm == 0 {
+                0.003
+            } else {
+                0.05
+            };
+            assert!(moved.0 <= most && moved.1 <= 0.12, "late {late} s, open {open}, after {warm} frames: moved {moved:?}");
+            // And it goes on from there at the frames' own pace, to the end.
+            let mut prev = r.book.cover_progress();
+            for _ in 0..240 {
+                r.frame();
+                let c = r.book.cover_progress();
+                assert!((c - prev).abs() < 0.06, "late {late} s, open {open}: the boards jumped {} in a frame", c - prev);
+                prev = c;
+            }
+            assert_eq!(prev, if open { 1.0 } else { 0.0 });
+        }
+    }
+}
+
+#[test]
 fn the_reveal_and_the_boards_ease_as_specified() {
     // The boards start slow (t²); the pages start slower still and settle without passing 1.
     let mut look = Look::new(false);

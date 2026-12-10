@@ -312,6 +312,7 @@ just above it:
 | | `bin` | 3,013 / 3,016 | 7,208 / 6,943 |
 | | `spiral`, `babel` (their draw's new argument) | 2,114 / 2,102, 4,144 / 4,141 | 2,142 / 2,131, 4,201 / 4,202 |
 | | shared: the scenes' scenery (now casting shadows, with shades) and what the scenes place books by | 4,587 / 4,614 | 5,722 / 5,738 |
+| A frame after a sleep steps by one frame, not by the time slept (the stage's clock) | main module | 121,608 / 760,753 | 121,853 / 761,005 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split

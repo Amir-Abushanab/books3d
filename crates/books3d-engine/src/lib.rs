@@ -511,6 +511,38 @@ impl Slot {
     }
 }
 
+/// The frame clock: how long a frame steps the stage by. While the stage moves, that is the time since
+/// the frame before. A frame that comes after the stage said it had stopped (the host slept until an
+/// input, an API call or a page's image woke it) steps by one frame at the pace the frames last came
+/// at, never by the time it slept: nothing moves further because nobody was drawing.
+#[derive(Clone, Copy, Debug)]
+struct Clock {
+    last: Option<f64>,
+    /// The time between frames while they last ran (seconds, 1/60 at most).
+    pace: f32,
+    /// The stage had stopped at the last frame.
+    idle: bool,
+}
+
+impl Clock {
+    const fn new() -> Self {
+        Self { last: None, pace: 1.0 / 60.0, idle: true }
+    }
+
+    /// The step for a frame at `t` seconds.
+    fn tick(&mut self, t: f64) -> f32 {
+        let dt = self.last.map_or(0.0, |l| (t - l).max(0.0)) as f32;
+        self.last = Some(t);
+        if self.idle {
+            return dt.min(self.pace);
+        }
+        if dt > 0.0 {
+            self.pace = dt.min(1.0 / 60.0);
+        }
+        dt
+    }
+}
+
 /// The world mirrored in x.
 const MIRROR: Mat4 = Mat4::from_cols(Vec4::NEG_X, Vec4::Y, Vec4::Z, Vec4::W);
 
@@ -574,7 +606,7 @@ pub struct Stage {
     openable: bool,
     /// A click on the closed book (the one in hand) since the host last asked (`take_click`).
     clicked: bool,
-    last: Option<f64>,
+    clock: Clock,
     time: f64,
     reduced_motion: bool,
     lights_moving: bool,
@@ -676,7 +708,7 @@ impl Stage {
             read_cross: 0.0,
             openable: true,
             clicked: false,
-            last: None,
+            clock: Clock::new(),
             time: 0.0,
             reduced_motion: false,
             lights_moving: false,
@@ -1634,8 +1666,7 @@ impl Stage {
 
     /// Runs the stage to `t` (seconds). Returns whether the host should keep drawing frames.
     pub fn advance(&mut self, t: f64) -> bool {
-        let dt = self.last.map_or(0.0, |l| (t - l).max(0.0)) as f32;
-        self.last = Some(t);
+        let dt = self.clock.tick(t);
         self.time = t;
         let now = t * 1000.0;
         let mut moving = false;
@@ -1702,7 +1733,7 @@ impl Stage {
         let leaning = self.lean != lean && self.book().cover_progress() > 0.0;
         self.place();
         self.ease_lights(dt.min(0.05));
-        moving
+        let moving = moving
             || book_moving
             || leaning
             || clasping
@@ -1711,7 +1742,9 @@ impl Stage {
             || self.press.is_some()
             || spinning
             || reading
-            || !self.touches.is_empty()
+            || !self.touches.is_empty();
+        self.clock.idle = !moving;
+        moving
     }
 
     /// What a host's sound follows in the book in hand, after `advance`: the fastest visible leaf's
@@ -1992,5 +2025,42 @@ impl Stage {
         };
         // A scene draws its scenery with the books.
         self.renderer.render(device, queue, target, width, height, &frame, self.row.as_deref_mut());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Clock;
+
+    #[test]
+    fn a_frame_after_a_sleep_steps_by_one_frame() {
+        // Frames at 60, 120 and 30 Hz while the stage moves step by the time between them; the first
+        // frame after it stopped, however long after, steps by one frame at the pace they came at (a
+        // sixtieth at most), and the frames after it by the clock again.
+        for (hz, pace) in [(60.0, 1.0 / 60.0), (120.0, 1.0 / 120.0), (30.0, 1.0 / 60.0)] {
+            let mut c = Clock::new();
+            let mut t = 5.0;
+            assert_eq!(c.tick(t), 0.0, "the first frame steps by nothing");
+            c.idle = false;
+            for _ in 0..10 {
+                t += 1.0 / hz;
+                let dt = c.tick(t);
+                assert!((f64::from(dt) - 1.0 / hz).abs() < 1e-6, "{hz} Hz: {dt}");
+            }
+            for sleep in [0.05, 0.4, 2.5, 3600.0] {
+                c.idle = true;
+                t += sleep;
+                let dt = c.tick(t);
+                assert!((dt - pace).abs() < 1e-6, "{hz} Hz, asleep {sleep} s: stepped {dt}");
+                c.idle = false;
+                t += 1.0 / hz;
+                let dt = c.tick(t);
+                assert!((f64::from(dt) - 1.0 / hz).abs() < 1e-6, "{hz} Hz: {dt} after waking");
+            }
+            // Woken a moment after it stopped, the step is no longer than the time that passed.
+            c.idle = true;
+            t += 0.002;
+            assert!(c.tick(t) <= 0.002 + 1e-6);
+        }
     }
 }

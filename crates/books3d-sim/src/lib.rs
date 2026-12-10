@@ -914,8 +914,9 @@ impl Book {
         if let Some(z) = self.zine {
             z.paper(&mut self.params);
         }
-        // The timeline runs on the wall clock.
-        self.look.step(raw * 1000.0 * self.params.time_scale);
+        // The timeline runs on the clock every other rule here does: a frame steps it by 50 ms at most,
+        // so a late frame (a host waking from sleep, a stall) can't swing the boards open or shut at once.
+        self.look.step(dt * 1000.0);
         self.prev_open = self.open;
         self.open = self.look.page;
         if self.open < self.prev_open && self.prev_open > 0.82 {
