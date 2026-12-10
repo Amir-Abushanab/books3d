@@ -3098,33 +3098,199 @@ fn a_crates_books_never_run_into_each_other_or_its_planks_flipped_hovered_pulled
     }
 }
 
-#[test]
-fn a_spiral_bookcase_winds_its_books_up_round_the_column_and_hides_none_it_lets_be_picked() {
-    use scenes::{spiral, spiral::Spiral, Dims};
-    let dims: Vec<Dims> = (0..30).map(|i| Dims { width: [2.2, 1.7, 2.9][i % 3], face: 15.0, height: 20.0, depth: 13.0, ..Default::default() }).collect();
-    let mut row = Row::new(dims.iter().map(|d| d.width).collect(), 10).with_ends(false);
-    row.view(16.75 * 1.6, 0.11, 800.0 / 33.5);
-    let spiral = Spiral::new(dims);
-    let shelved = placed(&row);
-    let mut out = Vec::new();
-    spiral.place(&shelved, 0.11, &mut out);
-    // The book in hand at the front, face-out; round to the right the books climb, to the left they sink.
-    assert!((out[10].at.x - 0.11).abs() < 1e-4 && out[10].turn == 1.0);
-    assert!(out[11].at.y > out[10].at.y && out[9].at.y < out[10].at.y);
-    // Each spine stands on the circle, facing out.
-    for (b, p) in shelved.iter().zip(&out).filter(|(b, _)| b.turn == 0.0) {
-        let theta = Spiral::angle(b.x - 0.11);
-        let spine = p.at + p.frame * glam::Vec3::Z * 6.5 - spiral::axis(0.11);
-        assert!((Vec2::new(spine.x, spine.z).length() - spiral::RADIUS).abs() < 1e-3);
-        assert!((spine.x.atan2(spine.z) - theta).abs() < 1e-3 || theta.abs() > 3.0);
-        assert_eq!(p.pick, theta.cos() > -0.2);
+/// A spiral bookcase and its row, driven as the stage drives them, every frame checked: no book into
+/// another, the newel or a tread.
+struct SpiralRun {
+    spiral: scenes::spiral::Spiral,
+    dims: Vec<scenes::Dims>,
+    drive: scenes::check::Drive,
+    placed: Vec<scenes::Placed>,
+    case: Vec<scenes::Slab>,
+    frames: usize,
+}
+
+impl SpiralRun {
+    fn new(dims: Vec<scenes::Dims>, selected: usize, view: (f32, f32), hz: f32) -> Self {
+        let mut spiral = scenes::spiral::Spiral::new(dims.clone());
+        let zoom = spiral.view(view.0, view.1);
+        let widths: Vec<f32> = dims.iter().map(|d| d.width).collect();
+        let mut row = Row::new(widths.clone(), selected).with_faces(widths).with_slots(spiral.slots()).with_ends(false).with_lead_s(0.8);
+        row.view(view.0 / zoom, EYE.x, 800.0 / (2.0 * view.1) * zoom);
+        let case = spiral.case();
+        Self { spiral, dims, drive: scenes::check::Drive::new(row, hz), placed: Vec::new(), case, frames: 0 }
     }
-    assert!(out.iter().any(|p| !p.pick));
-    // Come forward to open, it is exactly where the row would put it.
-    let mut lead = shelved.clone();
-    lead[10].lead = 1.0;
-    spiral.place(&lead, 0.11, &mut out);
-    assert_eq!(out[10], scenes::stance(&lead[10]));
+
+    /// The books' boxes and the case's now, in the case's own frame.
+    fn shot(&self) -> scenes::check::Shot {
+        use scenes::check::Obb;
+        let back = self.spiral.world(&self.drive.shelved, EYE.x, EYE).inverse();
+        let home = |mut o: Obb| {
+            o.c = back.transform_point3(o.c);
+            o.r = glam::Mat3::from(back.matrix3) * o.r;
+            o
+        };
+        scenes::check::Shot {
+            books: self.placed.iter().zip(&self.dims).map(|(p, d)| home(Obb::of_book(p, d))).collect(),
+            scenery: self.case.iter().map(Obb::of_slab).collect(),
+        }
+    }
+
+    fn run(&mut self, s: f32) {
+        let (spiral, placed, dims, case, frames) = (&self.spiral, &mut self.placed, &self.dims, &self.case, &mut self.frames);
+        let hz = self.drive.hz;
+        self.drive.run(s, &mut |row, shelved, _| {
+            spiral.place(shelved, EYE.x, EYE, placed);
+            *frames += 1;
+            let world = spiral.world(shelved, EYE.x, EYE);
+            let shot = scenes::check::Shot {
+                books: placed.iter().zip(dims).map(|(p, d)| scenes::check::Obb::of_book(p, d)).collect(),
+                scenery: case.iter().map(|s| scenes::check::Obb::of_slab(&s.moved(&world))).collect(),
+            };
+            let (deep, i, j) = scenes::check::worst(&shot);
+            assert!(deep <= INTO, "{hz} Hz, frame {frames}: book {i} is {deep} into {j} (book {} in hand, lead {})", row.selected, row.lead());
+        });
+    }
+
+    fn step_to(&mut self, to: usize, pace: f32) {
+        while self.drive.row.selected != to {
+            let dir = if to > self.drive.row.selected { 1 } else { -1 };
+            self.drive.row.step(dir, false);
+            self.run(pace);
+        }
+    }
+}
+
+#[test]
+fn a_spiral_bookcases_books_stand_each_on_its_tread_and_the_one_in_hand_out_before_the_case() {
+    use scenes::check::{into, studio};
+    for (rtl, view) in [(false, WIDE), (true, WIDE), (false, PHONE)] {
+        let dims = studio(rtl);
+        let n = dims.len();
+        let mut run = SpiralRun::new(dims.clone(), 10, view, 60.0);
+        // A stair of about two turns, rising at least the tallest book, a tread and some air a turn.
+        let tallest = dims.iter().map(|d| d.solid().size().y).fold(0.0f32, f32::max);
+        assert!((1.6..2.4).contains(&run.spiral.turns()), "{}", run.spiral.turns());
+        assert!(run.spiral.pitch >= tallest + scenes::spiral::TREAD + 2.0 && run.spiral.pitch < tallest + 9.0, "{}", run.spiral.pitch);
+        for sel in [10usize, 0, 14, n - 1, 11, 17] {
+            run.step_to(sel, 0.25);
+            run.run(1.5);
+            let shot = run.shot();
+            // (The newel is the first six boxes, its base and cap the next twelve; then a tread a book.)
+            let newel = &shot.scenery[..6];
+            for (i, b) in shot.books.iter().enumerate() {
+                // Level with its own tread, by its foot.
+                let low = b.corners().iter().map(|c| c.y).fold(f32::MAX, f32::min);
+                assert!(
+                    (low - run.spiral.tread_of(i)).abs() < 2e-3,
+                    "book {i} is {} off its tread's height (book {sel} in hand)",
+                    low - run.spiral.tread_of(i)
+                );
+                let near = shot.books.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, o)| into(b, o)).fold(f32::MIN, f32::max);
+                if i == sel {
+                    // In hand: out before the case, clear of every other book and of the treads.
+                    assert!(near < -1.0, "book {i} in hand is {near} from the next book");
+                    let wood = shot.scenery.iter().map(|w| into(b, w)).fold(f32::MIN, f32::max);
+                    assert!(wood < -0.5, "book {i} in hand is {wood} from the case");
+                    continue;
+                }
+                // Spine out: standing on its tread, upright, its fore-edge just off the newel, clear
+                // of its neighbours (they fan apart from their fore-edges).
+                assert!(into(b, &shot.scenery[18 + i]).abs() <= INTO, "book {i} is {} into its tread", into(b, &shot.scenery[18 + i]));
+                let reach = b.corners().iter().map(|c| Vec2::new(c.x, c.z).length()).fold(f32::MAX, f32::min);
+                assert!(reach >= run.spiral.inner - 1e-3, "book {i} reaches in to {reach}");
+                let off = newel.iter().map(|w| into(b, w)).fold(f32::MIN, f32::max);
+                assert!((-0.6..=-0.15).contains(&off), "book {i} is {off} from the newel");
+                assert!(near < -0.3 && (near > -1.5 || i == sel + 1 || i + 1 == sel), "book {i} is {near} from the next book");
+            }
+        }
+    }
+    // A few books make a part of a turn, no nearer the axis than their depth lets them be reached.
+    let few = scenes::spiral::Spiral::new(studio(false)[..6].to_vec());
+    assert!(few.turns() < 0.6 && few.inner >= 5.5, "{} {}", few.turns(), few.inner);
+}
+
+#[test]
+fn a_spiral_bookcases_books_never_run_into_each_other_or_the_case_turned_hovered_or_opened() {
+    use scenes::check::{reading_room, studio, Obb};
+    for (hz, rtl, view) in [(30.0f32, false, WIDE), (60.0, true, WIDE), (144.0, false, WIDE), (60.0, true, PHONE)] {
+        let dims = studio(rtl);
+        let n = dims.len();
+        let mut run = SpiralRun::new(dims.clone(), 10, view, hz);
+        run.run(0.2);
+        // The hint, then through every book both ways: one at a time, then as fast as the keys go.
+        run.drive.row.hint();
+        run.run(1.3);
+        run.step_to(0, 0.5);
+        run.step_to(n - 1, 0.16);
+        run.run(0.8);
+        run.step_to(8, 0.16);
+        run.run(0.8);
+        // A drag across the screen and a fling; a wheel gesture; a click on a book round the side.
+        let mut now = run.drive.now;
+        run.drive.row.press(600.0, 400.0, now, false);
+        for k in 0..14 {
+            now += 12.0;
+            run.drive.now = now;
+            run.drive.row.drag(600.0 - 26.0 * k as f32, 400.0, now);
+            run.run(1.0 / hz);
+            now = run.drive.now;
+        }
+        run.drive.row.release(now);
+        run.run(1.4);
+        for k in 0..30 {
+            now = run.drive.now + 4.0;
+            run.drive.now = now;
+            run.drive.row.wheel(if k < 22 { 16.0 } else { -22.0 }, now);
+            run.run(1.0 / hz);
+        }
+        run.run(1.2);
+        let to = (run.drive.row.selected + 7).min(n - 1);
+        run.drive.row.select(to, run.drive.now);
+        run.run(1.6);
+        // Every book hovered in turn (the one in hand takes no hover).
+        for i in 0..n {
+            run.drive.row.hover(Some(i));
+            run.run(0.25);
+        }
+        run.drive.row.hover(None);
+        run.run(0.5);
+        // Opened and shut: the tallest, the deepest, the thickest, a spiral-bound, the top-bound and
+        // (where there is one) a right-to-left book, and the first and the last.
+        let by = |f: &dyn Fn(&scenes::Dims) -> f32| (0..n).max_by(|a, b| f(&dims[*a]).total_cmp(&f(&dims[*b]))).unwrap_or(0);
+        let picks = [
+            by(&|d| d.solid().size().y),
+            by(&|d| d.solid().size().x),
+            by(&|d| d.solid().size().z),
+            by(&|d| f32::from(u8::from(d.binding == 3))),
+            by(&|d| f32::from(u8::from(d.top))),
+            by(&|d| f32::from(u8::from(d.rtl))),
+            0,
+            n - 1,
+        ];
+        for sel in picks {
+            run.step_to(sel, 0.2);
+            run.run(1.0);
+            run.drive.row.free(true);
+            run.run(1.0);
+            // Come forward, it is exactly where the row would put it, and the case and every other
+            // book have left the view (to the left) and the room it opens in.
+            assert_eq!(run.drive.row.lead(), 1.0);
+            assert_eq!(run.placed[sel], scenes::stance(&run.drive.shelved[sel]));
+            let world = run.spiral.world(&run.drive.shelved, EYE.x, EYE);
+            let room = reading_room(EYE.x);
+            let others = run.placed.iter().zip(&dims).enumerate().filter(|(i, _)| *i != sel).map(|(_, (p, d))| Obb::of_book(p, d));
+            for o in others.chain(run.case.iter().map(|s| Obb::of_slab(&s.moved(&world)))) {
+                assert!(scenes::check::into(&o, &room) < -1.0);
+                let slope = WIDE.0 / (EYE.z - ROW_Z);
+                assert!(o.corners().iter().all(|c| c.x - EYE.x < -slope * (EYE.z - c.z) - 1.0), "in view with book {sel} open");
+            }
+            run.run(1.5);
+            run.drive.row.free(false);
+            run.run(3.4);
+            assert_eq!(run.drive.row.lead(), 0.0);
+        }
+        assert!(run.frames > 1000);
+    }
 }
 
 #[test]

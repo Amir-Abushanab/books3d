@@ -328,6 +328,10 @@ just above it:
 | The fit is for what rests (no upright leaf), a shut book by the round it turns in; a top-bound book's two pages in read mode | main module, `read` | 127,372 / 766,049, 3,556 / 3,564 | 127,406 / 765,979, 3,605 / 3,613 |
 | A pad's cover keeps its board while it turns over with the leaves under it | `binding`, main module | 9,778 / 9,796, 127,406 / 765,979 | 9,866 / 9,883, 127,424 / 766,008 |
 | A scroll's sheet takes paper's exposure while it unrolls | main module | 127,424 / 766,008 | 127,316 / 766,461 |
+| The spiral bookcase rebuilt as a stair (a tread a book round a newel, the book in hand sliding out before it turns); the scenery's turned posts and mists | main module | 127,315 / 766,460 | 127,428 / 766,238 |
+| | `spiral` | 2,142 / 2,131 | 6,503 / 6,497 |
+| | `bin` (what it shares with `spiral` now in the shared chunk) | 7,208 / 6,943 | 5,767 / 5,747 |
+| | shared: the scenes' scenery (now with turned posts and mists) and what the scenes place books by | 5,722 / 5,738 | 7,283 / 6,997 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split
@@ -363,6 +367,17 @@ shades (a second, blended pipeline and fragment shader) and the books' boxes. Th
 scenery is drawn into the shadow passes too (one more call, with the pass), and each book's binding
 and whether it is top-bound or right to left go to its scene with its size.
 
+The spiral bookcase's second pass was the same: its part grew (budget from 2,250 to 6,600) with the
+stair's geometry (each book's place round the newel, the rise a turn worked out from every book and
+the tread over it, how far each must slide out to clear the spines near it, the slide and the turn,
+the view, the swing out, the case's boxes and its mists), and the shared chunk (5,800 to 7,400) with
+what it has in common with the crate (the books' boxes, the shades), the turned post's shading and
+the mists' pipeline; the crate's part gave that up (its budget down from 7,300 to 5,900). The main
+module's budget was not raised: it took 113 B (WebGPU; the WebGL one came out 222 B smaller), which
+are a `Vec` function the part now shares with it (kept out of line), and the function-table entries
+and types for the part's calls into it. A mist is a third pipeline of the scenery's own, with a blend
+that takes the target's colour and cover away, so no scene code went into the main module.
+
 Frame times while the shelf steps (Book Studio's 21 books, 1280 × 800, DPR 2, Chromium on an Apple
 Silicon Mac with a 120 Hz screen, an arrow key every 250 ms for 6 s), median (p95), ms:
 
@@ -371,16 +386,18 @@ Silicon Mac with a 120 Hz screen, an arrow key every 250 ms for 6 s), median (p9
 | Row | 8.3 (10.3) | 16.6 (41.6) |
 | Stack | 8.3 (10.2) | 8.4 (25.0) |
 | Crate | 8.3 (10.4) | 10.4 (33.3) |
-| Spiral bookcase | 8.3 (10.2) | 25.0 (84 to 92) |
+| Spiral bookcase | 8.3 (10.1) | 16.6 (41.7) |
 | Library of Babel | 8.3 (10.0) | 8.4 (24.4) |
 
 WebGPU keeps up with the screen in every scene. On WebGL the stack, the crate and Babel show their
 books smaller than the row does, so less of the cover shading, the WebGL frame's largest cost (the
 crate, measured again after it was rebuilt with its books nearer and its scenery in the shadow pass,
-is the one that shows the most cover); the
-spiral bookcase shows nearly every book's boards at an angle as well as its spine, and is GPU-bound at
-25 ms. Not its scenery (drawn or not, the same) nor the books behind the column (moved out of view,
-23.7 ms): the boards' shading. Its p95 frames are the book coming into hand, as the row's are.
+is the one that shows the most cover). The
+spiral bookcase was GPU-bound at 25.0 ms (84 to 92 at p95) when it was a close-up of books fanned
+through each other, nearly every one's boards at an angle: not its scenery (drawn or not, the same)
+nor the books behind the column (moved out of view, 23.7 ms), the boards' shading. Rebuilt as a stair
+seen whole from further back it keeps the row's pace (16.6 ms beside the row's 16.4 in the same
+session, which had the row's p95 at 41.4).
 
 The strip's code is a part of its own, `strip`, downloaded with an accordion (`Design::needs`), so
 the other bindings' `binding` part is back to its size before the strip. The main module keeps the

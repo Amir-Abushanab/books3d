@@ -9,7 +9,10 @@
 // row of books' spines on a shelf (along x, their tops up y, facing +z; the colour seeds them), 6 a
 // shade (`fs_shade`: its top catches the key light's shadow and is otherwise clear, as the wall
 // behind the books; x.w: how dark, of the wall's; y.w, z.w: half the footprint of what stands on it,
-// which darkens it close round), 7 a sawn plank (wood, its edges and end grain darker). Far off, everything fades into the dark (a
+// which darkens it close round), 7 a sawn plank (wood, its edges and end grain darker), 8 a turned
+// post (round as 3, of wood, the grain up its y), 9 a mist (`fs_mist`: its top takes what is drawn
+// behind it away, to the page: nothing at its z's lower end, all of it from x.w of the way up from
+// its middle). Far off, everything fades into the dark (a
 // library's depths; nearer than that, nothing changes).
 
 const PI: f32 = 3.14159265;
@@ -83,7 +86,7 @@ fn vs_box(@builtin(vertex_index) vi: u32, @location(0) c: vec4<f32>, @location(1
     let world = c.xyz + x.xyz * p.x + y.xyz * p.y + z.xyz * p.z;
     let f = vi / 6u;
     var n = select(select(z.xyz, y.xyz, f < 4u), x.xyz, f < 2u) * (f32(f & 1u) * 2.0 - 1.0);
-    if (c.w > 2.5 && c.w < 3.5 && f / 2u != 1u) {
+    if (((c.w > 2.5 && c.w < 3.5) || c.w > 7.5) && f / 2u != 1u) {
         n = x.xyz * p.x + z.xyz * p.z;
     }
     var out: BoxOut;
@@ -173,7 +176,8 @@ fn light(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, color: vec3<f32>, albedo: vec
 fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
     let kind = in.look.w;
     var albedo = srgb_to_linear(in.look.rgb);
-    let q = in.local;
+    // (A turned post's grain runs up it.)
+    let q = select(in.local, in.local.yxz, kind > 7.5);
     var gloss = 0.02;
     if (kind < 0.5 || kind > 6.5) {
         // Wood: rings across the grain, wavering along it, and fine streaks.
@@ -182,7 +186,7 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
         let streak = noise(vec2<f32>(q.x * 0.6, (q.y + q.z) * 18.0));
         albedo *= 0.82 + 0.16 * smoothstep(0.1, 0.9, ring) + 0.1 * streak;
         gloss = 0.06;
-        if (kind > 6.5) {
+        if (kind > 6.5 && kind < 7.5) {
             // Sawn: a little darker toward each face's rim, and the end grain darker still.
             let rim = in.half - abs(q);
             let n0 = abs(normalize(in.normal));
@@ -261,4 +265,11 @@ fn fs_shade(in: BoxOut) -> @location(0) vec4<f32> {
     let grain = rand2(in.clip.xy + fract(g.eye.w * 7.13) * 100.0);
     let rgb = srgb_to_linear(vec3<f32>(0.039, 0.039, 0.071)) + (grain - 0.5) * 0.03 * vec3<f32>(0.824, 0.824, 0.816);
     return vec4<f32>(standard_out(max(rgb, vec3<f32>(0.0))), alpha);
+}
+
+// A mist: what is drawn behind it fades away up its z (the blend takes the target's colour and cover
+// away by this alpha), so a tall scene leaves the view softly instead of at the canvas's edge.
+@fragment
+fn fs_mist(in: BoxOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0, 0.0, 0.0, smoothstep(-in.half.z, in.look.x * in.half.z, in.local.z));
 }

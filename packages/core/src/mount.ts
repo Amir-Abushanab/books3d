@@ -320,9 +320,9 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
       },
     },
     shelf,
-    // A scene other than the row shows its books by its own layout: every book of a stack or a crate,
-    // a dozen either side round a spiral bookcase.
-    o.scene === "stack" || o.scene === "crate" ? contents.length : o.scene === "spiral" ? 12 : undefined,
+    // A scene other than the row shows its books by its own layout: every book of a stack, a crate or
+    // a spiral bookcase.
+    o.scene === "stack" || o.scene === "crate" || o.scene === "spiral" ? contents.length : undefined,
   );
   // The open book's page images and the text over them (to select and find, at rest) load apart
   // from the closed book: with it when it starts open, else in idle time after the first frame or at

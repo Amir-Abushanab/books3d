@@ -7,7 +7,7 @@
 use glam::Vec3;
 
 /// The box kinds (`scenery.wgsl`): wood, plain, stone, a round one (its sides' normals turn round its
-/// y), a lamp, and a row of books' spines (6 is a shade, 7 a sawn plank).
+/// y), a lamp, and a row of books' spines (6 is a shade, 7 a sawn plank, 8 a turned post, 9 a mist).
 pub(crate) const WOOD: f32 = 0.0;
 pub(crate) const PLAIN: f32 = 1.0;
 pub(crate) const STONE: f32 = 2.0;
@@ -38,17 +38,25 @@ pub(crate) fn slab(s: &books3d_sim::scenes::Slab, rgb: u32) -> Box3 {
     boxed(s.c, s.x, s.y, s.z, f32::from(s.kind), ch(16) | ch(8) | ch(0))
 }
 
+/// A mist: a flat box whose top (its y's side) fades what is drawn behind it away to the page, not at
+/// all at its z's lower end, `thick` of the way (0 … 1) from its middle up.
+pub(crate) fn mist(c: Vec3, x: Vec3, y: Vec3, z: Vec3, thick: f32) -> Box3 {
+    [c.extend(9.0).into(), x.extend(thick).into(), y.extend(0.0).into(), z.extend(0.0).into()]
+}
+
 #[derive(Default)]
 pub(crate) struct Boxes {
-    /// The boxes' pipeline, the shades' (blended over what is drawn, writing no depth) and the one
-    /// that casts the boxes' shadows.
-    pipelines: Option<[wgpu::RenderPipeline; 2]>,
+    /// The boxes' pipeline, the shades' (blended over what is drawn, writing no depth), the mists'
+    /// (taking what is drawn away) and the one that casts the boxes' shadows.
+    pipelines: Option<[wgpu::RenderPipeline; 3]>,
     cast: Option<wgpu::RenderPipeline>,
     buffer: Option<wgpu::Buffer>,
-    /// The boxes to draw, then the shades (`solid` boxes first), and whether they changed since they
+    /// The boxes to draw, then the shades, then the mists (`solid` boxes first, `soft` shades and
+    /// mists after them, the first `shades` of those shades), and whether they changed since they
     /// were written.
     list: Vec<Box3>,
     solid: usize,
+    shades: usize,
     dirty: bool,
     /// Whether the boxes cast the lights' shadows (a scene says so: `casting`).
     casts: bool,
@@ -66,12 +74,19 @@ impl Boxes {
     }
 
     /// This frame's boxes and shades.
-    pub(crate) fn put(&mut self, mut list: Vec<Box3>, shades: &[Box3]) {
+    pub(crate) fn put(&mut self, list: Vec<Box3>, shades: &[Box3]) {
+        self.lay(list, shades, &[]);
+    }
+
+    /// This frame's boxes, shades and mists.
+    pub(crate) fn lay(&mut self, mut list: Vec<Box3>, shades: &[Box3], mists: &[Box3]) {
         let solid = list.len();
         list.extend_from_slice(shades);
-        if list != self.list || solid != self.solid {
+        list.extend_from_slice(mists);
+        if list != self.list || solid != self.solid || shades.len() != self.shades {
             self.list = list;
             self.solid = solid;
+            self.shades = shades.len();
             self.dirty = true;
         }
     }
@@ -214,17 +229,26 @@ impl Boxes {
                 },
                 alpha: wgpu::BlendComponent::OVER,
             };
-            [make("fs_box", None), make("fs_shade", Some(over))]
+            // A mist takes away what is there, colour and cover alike, by its own alpha.
+            let away = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            };
+            [make("fs_box", None), make("fs_shade", Some(over)), make("fs_mist", Some(wgpu::BlendState { color: away, alpha: away }))]
         });
         if self.solid > 0 {
             pass.set_pipeline(&pipelines[0]);
             pass.set_vertex_buffer(0, buffer.slice(..split));
             pass.draw(0..36, 0..self.solid as u32);
         }
-        if n > self.solid {
-            pass.set_pipeline(&pipelines[1]);
-            pass.set_vertex_buffer(0, buffer.slice(split..bytes));
-            pass.draw(0..36, 0..(n - self.solid) as u32);
+        let mid = ((self.solid + self.shades) * size_of::<Box3>()) as u64;
+        for (pipeline, from, to, count) in [(&pipelines[1], split, mid, self.shades), (&pipelines[2], mid, bytes, n - self.solid - self.shades)] {
+            if count > 0 {
+                pass.set_pipeline(pipeline);
+                pass.set_vertex_buffer(0, buffer.slice(from..to));
+                pass.draw(0..36, 0..count as u32);
+            }
         }
     }
 }

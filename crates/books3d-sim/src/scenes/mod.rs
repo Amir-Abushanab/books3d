@@ -100,6 +100,25 @@ impl Dims {
         }
     }
 
+    /// A book as it is drawn turned `turn` of the way face-out (0 spine out … 1) in `frame`: its own
+    /// axes in the world (a top-bound book rolling a quarter in its own face as it turns out, its
+    /// binding coming up; a right-to-left one turning the other way), its box along those axes about
+    /// its pose's middle, and the frame to hand the stage so that it is drawn so (the stage rolls a
+    /// top-bound book about the view's axis after its pose).
+    pub fn turned(&self, frame: Quat, turn: f32) -> (Quat, Solid, Quat) {
+        let out = Quat::from_rotation_y(FRAC_PI_2 * (1.0 - turn));
+        let Solid { lo, hi } = self.solid();
+        if self.top {
+            let roll = Quat::from_rotation_z(FRAC_PI_2 * turn);
+            let own = frame * out * roll.inverse();
+            (own, Solid { lo, hi }, roll * own * out.inverse())
+        } else if self.rtl {
+            (frame * out.inverse(), Solid { lo: Vec3::new(-hi.x, lo.y, lo.z), hi: Vec3::new(-lo.x, hi.y, hi.z) }, frame)
+        } else {
+            (frame * out, Solid { lo, hi }, frame)
+        }
+    }
+
     /// A face-out book placed by its own box: turned by `frame` (x across it, y up it, z out of its
     /// front board, whichever way it is bound), the point `local` of its box (`faced`) at `at`.
     pub fn facing(&self, frame: Quat, local: Vec3, at: Vec3) -> Placed {
