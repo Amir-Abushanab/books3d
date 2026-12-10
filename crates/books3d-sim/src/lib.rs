@@ -95,6 +95,7 @@ const LAND_CUE: f32 = 0.3;
 /// Several leaves in the air at once (a riffle) fly at this pace, radians per 60 Hz frame, for as
 /// long as more than one flies; a lone leaf is back on its spring.
 const RIFFLE_SPEED: f32 = 0.18;
+const RIFFLE_GATHER: f32 = 0.35;
 
 /// How a book is bound (a zine is set apart, by `Book::set_zine`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -1268,13 +1269,16 @@ impl Book {
                         } else if flyers > 1 && b.is_none() {
                             // The riffle: while more than one leaf flies, each moves at the riffle's
                             // pace toward its side.
-                            let step = RIFFLE_SPEED * fdt;
-                            if d <= step {
+                            // (It gathers to that pace, `RIFFLE_GATHER` of the way a frame: a leaf
+                            // creeping the last of its way down, taken to the pace in one frame, was on
+                            // its stack the frame the next one set off.)
+                            l.omega = ease_pf(l.omega, RIFFLE_SPEED * s, RIFFLE_GATHER, fdt);
+                            let step = l.omega * fdt;
+                            if step * s >= d {
                                 l.angle = snap;
                                 l.omega = 0.0;
                             } else {
-                                l.angle += s * step;
-                                l.omega = RIFFLE_SPEED * s;
+                                l.angle += step;
                             }
                         } else {
                             let accel = 0.008 * s * d.min(FRAC_PI_2).sin() * fdt * torque;

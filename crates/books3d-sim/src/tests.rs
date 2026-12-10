@@ -1728,9 +1728,9 @@ fn a_turn_lands_once_for_the_sound() {
 
 #[test]
 fn a_riffle_flies_at_its_pace_while_others_fly_and_a_lone_leaf_springs() {
-    // While more than one leaf flies, each moves at the riffle's pace, 0.18 rad a 60 Hz frame, from
-    // the frame the next sets off; as soon as only one is left in the air it is back on its spring,
-    // which drops its speed at once.
+    // While more than one leaf flies, each gathers to the riffle's pace, 0.18 rad a 60 Hz frame (a
+    // third of the way a frame from the frame the next sets off, never past it) and keeps it; as soon
+    // as only one is left in the air it is back on its spring, which drops its speed at once.
     for hz in [60.0, 144.0] {
         for gap in [100.0, 250.0] {
             let mut r = Run::new(60, 20, hz);
@@ -1763,9 +1763,12 @@ fn a_riffle_flies_at_its_pace_while_others_fly_and_a_lone_leaf_springs() {
                         continue;
                     }
                     if flyers > 1 {
-                        assert!((step - RIFFLE_SPEED * per).abs() < 1e-4, "{hz} Hz, {gap} ms: leaf {leaf} moved {step} at {a} with {flyers} in the air");
-                        paced += 1;
-                    } else if flyers == 1 && (w.abs() - RIFFLE_SPEED).abs() < 1e-6 {
+                        let most = w.abs() + (RIFFLE_SPEED - w.abs()).max(0.0) * (1.0 - (1.0 - RIFFLE_GATHER).powf(per));
+                        assert!(step <= most * per + 1e-4, "{hz} Hz, {gap} ms: leaf {leaf} moved {step} at {a} from {w} with {flyers} in the air");
+                        if (step - RIFFLE_SPEED * per).abs() < 0.01 * per {
+                            paced += 1;
+                        }
+                    } else if flyers == 1 && (w.abs() - RIFFLE_SPEED).abs() < 0.01 {
                         // The frame after the last other leaf landed: off the riffle's pace at once.
                         assert!(RIFFLE_SPEED - step / per > 0.005, "{hz} Hz, {gap} ms: leaf {leaf} kept the pace alone ({step})");
                         dropped = true;
@@ -1774,6 +1777,138 @@ fn a_riffle_flies_at_its_pace_while_others_fly_and_a_lone_leaf_springs() {
             }
             assert!(paced > 10 && dropped, "{hz} Hz, {gap} ms: {paced} frames at the pace, dropped {dropped}");
         }
+    }
+}
+
+/// What a frame may change of a live leaf: its drawn angle, and its roll's amount, fold and span.
+#[derive(Clone, Copy, Debug, Default)]
+struct Rates {
+    angle: f32,
+    roll: f32,
+    fold: f32,
+    span: f32,
+}
+
+/// Steps a frame and folds into `most` the largest change in each drawn leaf's angle and curl, per
+/// 60 Hz frame (a leaf made live or put back on its side this frame is not a change).
+fn watch(r: &mut Run, most: &mut Rates) {
+    let before: Vec<(usize, f32, CurlUniforms, bool)> = r.book.live().iter().map(|l| (l.leaf, l.render_angle, l.curl_uniforms, l.visible())).collect();
+    r.frame();
+    let per = 60.0 / r.hz;
+    for l in r.book.live().iter().filter(|l| l.visible()) {
+        let Some(&(_, angle, curl, shown)) = before.iter().find(|b| b.0 == l.leaf) else { continue };
+        if !shown {
+            continue;
+        }
+        let c = l.curl_uniforms;
+        // The fold and the span only show as far as the page is rolled.
+        let rolled = c.amount.min(curl.amount).min(1.0);
+        most.angle = most.angle.max((l.render_angle - angle).abs() / per);
+        // (Passing upright a roll folds flat and comes back the other way over a few degrees, as fast
+        // as the leaf goes by: its pace there is the hand's.)
+        if l.render_angle.cos().abs().min(angle.cos().abs()) > 0.3 {
+            most.roll = most.roll.max((c.amount - curl.amount).abs() / per);
+        }
+        most.fold = most.fold.max((c.angle - curl.angle).abs() * rolled / per);
+        most.span = most.span.max((c.span - curl.span).abs() * rolled / per);
+    }
+}
+
+#[test]
+fn no_leaf_jumps_between_two_frames() {
+    // Varied gestures at 30, 60 and 144 Hz: a page dragged over and let go over the far page, one
+    // let go half way, one dragged back, a click, keys with the second pressed while the first leaf
+    // is landing, a riffle of quick keys, and the pointer coming onto a page and leaving it. Between
+    // two frames no drawn leaf's angle and no roll's amount, fold or span changes by more than its
+    // rules' own pace: none steps. (Let go of over the far page, a held page's roll used to drop to
+    // nothing in one frame a few frames later; a page landing dropped the rest of its roll at once; a
+    // leaf creeping down was on its stack the frame the next key came; and the span and the fold
+    // stepped as a let-go page started to fly.)
+    let hover = |x: f32, v: f32| Hover {
+        ndc: Vec2::new((x - 600.0) / 600.0, 2.0 * v - 1.0),
+        hit: Some(Hit { left: x < 600.0, u: ((x - 600.0).abs() / 420.0).min(1.0), v, edge: None }),
+    };
+    for hz in [30.0f32, 60.0, 144.0] {
+        let mut most = Rates::default();
+        let frames = |r: &mut Run, most: &mut Rates, s: f32| {
+            for _ in 0..(s * r.hz).round() as usize {
+                watch(r, most);
+            }
+        };
+        // A drag from (x0, v) to x1 over `s` seconds, held `hold` seconds, let go; the pointer stays.
+        let drag = |r: &mut Run, most: &mut Rates, x0: f32, x1: f32, v: f32, s: f32, hold: f32| {
+            // (The pointer leaves and comes back on where the drag starts: it doesn't jump there.)
+            r.book.set_hover(None);
+            frames(r, most, 0.4);
+            r.book.set_hover(Some(hover(x0, v)));
+            frames(r, most, 0.3);
+            let h = hover(x0, v).hit.expect("on the page");
+            assert!(r.book.pointer_down(x0, 400.0, Some(h), r.now));
+            let n = (s * r.hz).round() as usize;
+            for k in 1..=n {
+                let x = x0 + (x1 - x0) * k as f32 / n as f32;
+                let h = hover(x, v).hit.expect("on the page");
+                r.book.pointer_move(x, 400.0, Hit { left: x0 < 600.0, ..h }, 1200.0, r.now);
+                watch(r, most);
+            }
+            frames(r, most, hold);
+            r.book.pointer_up(r.now, false);
+            r.book.set_hover(Some(hover(x1, v)));
+            frames(r, most, 1.6);
+        };
+        let mut r = Run::new(40, 12, hz);
+        r.settle(5.0);
+        // Over the far page and let go there; half way and let go (it goes on); half way with the last
+        // of the drag coming back (it falls back); back from the left.
+        drag(&mut r, &mut most, 980.0, 240.0, 0.25, 0.6, 0.1);
+        drag(&mut r, &mut most, 980.0, 640.0, 0.8, 0.5, 0.25);
+        drag(&mut r, &mut most, 960.0, 560.0, 0.5, 0.4, 0.0);
+        drag(&mut r, &mut most, 230.0, 900.0, 0.4, 0.6, 0.05);
+        // A click on the right page.
+        let h = hover(900.0, 0.6).hit.expect("on the page");
+        r.book.set_hover(None);
+        frames(&mut r, &mut most, 0.4);
+        r.book.set_hover(Some(hover(900.0, 0.6)));
+        frames(&mut r, &mut most, 0.4);
+        assert!(r.book.pointer_down(900.0, 400.0, Some(h), r.now));
+        frames(&mut r, &mut most, 0.05);
+        r.book.pointer_up(r.now, false);
+        frames(&mut r, &mut most, 1.5);
+        // Keys: a second while the first leaf is on its way down, at several moments of it.
+        r.book.set_hover(None);
+        for gap in [0.2f32, 0.35, 0.5, 0.65, 0.8] {
+            r.book.flip(1);
+            frames(&mut r, &mut most, gap);
+            r.book.flip(1);
+            frames(&mut r, &mut most, 1.6);
+            r.book.flip(-1);
+            frames(&mut r, &mut most, gap);
+            r.book.flip(-1);
+            frames(&mut r, &mut most, 1.6);
+        }
+        // A riffle of quick keys, then back.
+        for dir in [1, -1] {
+            for _ in 0..6 {
+                r.book.flip(dir);
+                frames(&mut r, &mut most, 0.07);
+            }
+            frames(&mut r, &mut most, 2.0);
+        }
+        // The pointer comes onto a page, moves over it, and leaves.
+        for k in 0..30 {
+            r.book.set_hover(Some(hover(700.0 + 8.0 * k as f32, 0.3 + 0.01 * k as f32)));
+            frames(&mut r, &mut most, 0.03);
+        }
+        r.book.set_hover(None);
+        frames(&mut r, &mut most, 1.0);
+        // A riffling leaf goes 0.18 rad a frame and a dragged one follows the hand. A roll fades as
+        // its page comes down, and what a change of rule would step it by (5 rad of roll let go of
+        // over the far page, 39 of span) goes over a tenth of a second: a third of it in a 60 Hz
+        // frame at the most, where it all went in one (11 rad a 60 Hz frame at 144 Hz, 84 of span).
+        assert!(most.angle < 0.25, "{hz} Hz: a leaf's angle stepped {} rad in a 60 Hz frame", most.angle);
+        assert!(most.roll < 2.4, "{hz} Hz: a roll stepped {} rad in a 60 Hz frame", most.roll);
+        assert!(most.fold < 0.3, "{hz} Hz: a fold stepped {} rad in a 60 Hz frame", most.fold);
+        assert!(most.span < 15.0, "{hz} Hz: a span stepped {} in a 60 Hz frame", most.span);
     }
 }
 

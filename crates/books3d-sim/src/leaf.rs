@@ -46,7 +46,18 @@ pub(crate) struct Curl {
     was_dragged: bool,
     /// Whether any of it is still on its way to where it is heading.
     moving: bool,
+    /// Which rule it rolled by last frame (held, hovered, flying, and the side it heads for), what the
+    /// roll, the fold and the span were then, and what of them is carried over a change of rule.
+    rule: u8,
+    shown: [f32; 3],
+    carry: [f32; 3],
 }
+
+/// A change of rule (a page let go of, starting to fly, landing, coming under the pointer) changes
+/// the roll, its fold and its span by the rules' own difference at once, as the reference feel has it:
+/// here each starts where it was and the difference goes at this rate (1/s), most of it in a tenth of
+/// a second.
+const CARRY_RATE: f32 = 22.0;
 
 /// The tip flop after release: it relaxes as the leaf travels, not over time.
 #[derive(Clone, Copy, Debug)]
@@ -312,14 +323,32 @@ impl LiveLeaf {
         }
         let cos = ra.cos().abs();
         let facing = if c.glide && !c.was_dragged { cos } else { smoothstep(0.0, 0.17, cos) };
-        c.moving = c.curl != curl_target || c.angle != target || c.applied_vel != 0.0;
+        // The rules' values, carried over a change of rule (see `CARRY_RATE`).
+        let rules = [c.applied, c.angle, params.span * (1.0 + 1.2 * inner)];
+        let rule = u8::from(dragging) | (u8::from(hovered) << 1) | (u8::from(c.glide) << 2) | (u8::from(self.snap == Some(PI)) << 3);
+        if rule != c.rule {
+            c.rule = rule;
+            // (A leaf that has yet to roll has no span to carry.)
+            if c.shown[2] > 0.0 {
+                c.carry = [c.shown[0] - rules[0], c.shown[1] - rules[1], c.shown[2] - rules[2]];
+            }
+        }
+        let keep = (-CARRY_RATE * dt.min(0.05)).exp();
+        for ((carry, shown), (rule, least)) in c.carry.iter_mut().zip(&mut c.shown).zip(rules.into_iter().zip([0.01, 1e-3, 0.05])) {
+            *carry *= keep;
+            if carry.abs() < least {
+                *carry = 0.0;
+            }
+            *shown = rule + *carry;
+        }
+        c.moving = c.curl != curl_target || c.angle != target || c.applied_vel != 0.0 || c.carry != [0.0; 3];
         self.curl_uniforms = CurlUniforms {
-            amount: c.applied * facing,
+            amount: c.shown[0].max(0.0) * facing,
             power: params.curl_power.max(0.01),
-            angle: c.angle,
+            angle: c.shown[1],
             pivot_u: params.pivot_u,
             pivot_v: params.pivot_v,
-            span: (params.span * (1.0 + 1.2 * inner)).max(0.001),
+            span: c.shown[2].max(0.001),
             stretch: params.stretch,
             lift_sign: if ra.cos() >= 0.0 { 1.0 } else { -1.0 },
         };
