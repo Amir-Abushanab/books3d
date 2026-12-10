@@ -1709,6 +1709,14 @@ impl Book {
                 self.moving = true;
                 return true;
             }
+            // A bunch let down again is still settling for half a second after it looks down: a press
+            // then waits for it as one waits for leaves in the air (a click turns the page once the
+            // bunch is down, a held press takes the page then), where it used to be lost.
+            if c.settling() {
+                self.grip = Grip::Brake { x0: x, y0: y, t0: t, left: hit.left, max_move: 0.0 };
+                self.moving = true;
+                return true;
+            }
             return false;
         }
         let mut braked = false;
@@ -1761,7 +1769,7 @@ impl Book {
             Grip::Brake { x0, y0, t0, left, max_move } => {
                 let moved = Vec2::new(x - x0, y - y0).length().max(max_move);
                 self.grip = Grip::Brake { x0, y0, t0, left, max_move: moved };
-                if moved >= 5.0 {
+                if moved >= 5.0 && self.chunk.is_none() {
                     if let Some(i) = self.pick(hit.left, false) {
                         for (j, l) in self.leaves.iter_mut().enumerate() {
                             if j != i && l.brake_start.is_some() {
@@ -1875,7 +1883,7 @@ impl Book {
     /// A press that has braked the leaves in the air picks one after 200 ms, if one has stopped.
     fn brake_timer(&mut self) {
         let Grip::Brake { x0, y0, t0, left, .. } = self.grip else { return };
-        if self.now - t0 < 200.0 {
+        if self.now - t0 < 200.0 || self.chunk.is_some() {
             return;
         }
         if let Some(i) = self.pick(left, true) {

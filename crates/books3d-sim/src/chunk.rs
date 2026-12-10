@@ -219,6 +219,15 @@ impl Chunk {
         }
     }
 
+    /// Whether it is a gathered bunch on its way back down, or just down, having turned nothing.
+    pub fn settling(&self) -> bool {
+        match self.phase {
+            Phase::Release { target } => target < 0.5,
+            Phase::Landed { .. } => !self.turned(),
+            _ => false,
+        }
+    }
+
     /// Whether it went over (a cancelled gather lands back where it was).
     pub fn turned(&self) -> bool {
         self.progress >= 1.0

@@ -1028,6 +1028,31 @@ fn hovering_the_fore_edge_gathers_leaves_and_leaving_lets_them_down() {
 }
 
 #[test]
+fn a_click_while_a_bunch_settles_back_still_turns_the_page() {
+    // The pointer crosses the fore-edge on its way onto the page: a bunch lifts and is let down again,
+    // and for half a second after it is still settling. A click on the page then used to be lost; it
+    // waits for the bunch and turns the page.
+    for hz in [30.0f32, 60.0, 144.0] {
+        for wait in [0.12f32, 0.25, 0.4] {
+            let mut r = Run::new(120, 10, hz);
+            hover_edge(&mut r, Some(25));
+            r.seconds(0.2);
+            assert!(r.book.chunk().is_some());
+            let hit = Hit { left: false, u: 0.7, v: 0.8, edge: None };
+            r.book.set_hover(Some(Hover { ndc: Vec2::new(0.6, 0.6), hit: Some(hit) }));
+            r.seconds(wait);
+            assert!(r.book.chunk().is_some(), "{hz} Hz, {wait} s: the bunch is still settling");
+            assert!(r.book.pointer_down(900.0, 200.0, Some(hit), r.now), "{hz} Hz, {wait} s: the press is taken");
+            r.frames(2);
+            r.book.pointer_up(r.now, false);
+            r.settle(5.0);
+            assert_eq!(r.book.split(), 11, "{hz} Hz, {wait} s after leaving the edge");
+            assert!(r.book.chunk().is_none());
+        }
+    }
+}
+
+#[test]
 fn a_flick_or_a_click_on_the_gathered_edge_turns_it_over() {
     for flick in [true, false] {
         let mut r = Run::new(120, 10, 60.0);
