@@ -5,8 +5,16 @@
  * jump is heading), least recently wanted out first. Pages are drawn one at a time, the decode off
  * the main thread and the drawing and copying in the gaps after two frames (the page itself in one,
  * its smaller levels and the copies in the next), so turning never waits on them; until a page is
- * up it is blank paper, never the page that layer held before. The store is made when the book in
- * hand first opens (shut, it shows none of its pages) and freed when another book is taken.
+ * up it is drawn from a small copy of it (below), or as blank paper, never the page that layer held
+ * before. The store is made when the book in hand first opens (shut, it shows none of its pages) and
+ * freed when another book is taken.
+ *
+ * Small copies: turns can come quicker than pages can be drawn at full size (a held arrow key turns
+ * thirty leaves a second, two pages each), so the store's last layer is an atlas of small copies of the
+ * pages round the reading position, 64 of them on a 1024-wide store, sixteen leaves either way with
+ * more ahead than behind. They are drawn a sheet at a time, sixteen pages to one image (one decode, the
+ * stylesheet and its fonts read once), in the gaps between frames, and a page is drawn from its small
+ * copy until its own image is up and again once that has made room for another.
  *
  * The copy: the browser copies each level's canvas into the texture, GPU to GPU where it can
  * (Chromium's WebGPU: a tenth of a millisecond). Where that copy instead waits on the GPU (WebGL 2
@@ -30,8 +38,13 @@ import { STRIP_ACCORDION, STRIP_GOING, STRIP_OUT } from "./model.ts";
 import { pageHeight } from "./page.ts";
 import { drawLevels, giltLevels, levelCanvases, PageRaster, type Pixels } from "./raster.ts";
 
-/** Layers in the page store: the spread and its show-through, a turn either way, and the rest of what the engine draws. */
+/**
+ * Layers in the page store: the spread and its show-through, a turn either way, and the rest of what
+ * the engine draws, and one for the atlas of small copies.
+ */
 const LAYERS = 12;
+/** Pages to a sheet of small copies (one decode). */
+const SHEET = 16;
 /**
  * An accordion's strip pulled out: its store's layers (at half the reading store's width, as much
  * memory as it), the panels in view of both faces (the engine zooms out no further than this holds),
@@ -88,6 +101,23 @@ function around(s: number): number[] {
   return [2 * s - 2, 2 * s - 1, 2 * s - 3, 2 * s, 2 * s + 1, 2 * s - 4, 2 * s + 2, 2 * s - 5];
 }
 
+/**
+ * The pages (from 1, of `count`) nearest reading index `s`, nearest first, three ahead (the way reading
+ * goes) for each one behind, at most `most` of those `printed` says have print: the right-hand page of
+ * the spread is `2s − 1`, the left `2s − 2`.
+ */
+export function pagesNear(s: number, count: number, most: number, printed: (n: number) => boolean): number[] {
+  const out: number[] = [];
+  const take = (n: number) => {
+    if (n >= 1 && n <= count && out.length < most && printed(n)) out.push(n);
+  };
+  for (let k = 0, back = 0; out.length < most && (2 * s - 1 + k <= count || 2 * s - 2 - back >= 1); k++) {
+    take(2 * s - 1 + k);
+    if (k % 3 === 0) take(2 * s - 2 - back++);
+  }
+  return out;
+}
+
 /** A page drawn: its image, and for a page that may lay gold, its gold drawn white. */
 interface Drawn {
   image: HTMLImageElement | null;
@@ -121,6 +151,18 @@ export class PageTextures {
   private halves = new Map<number, ImageBitmap>();
   private stamp = 0;
   private placed = new Map<number, number>();
+  /**
+   * The atlas of small copies: its cells across and down (0: none), the page in each cell (0: none),
+   * which cell a page is in, its mip levels' canvases (kept in memory, to read cells' pixels from) and
+   * whether a sheet is being drawn.
+   */
+  private cells = 0;
+  private small: number[] = [];
+  private smallOf = new Map<number, number>();
+  private atlas: HTMLCanvasElement[] = [];
+  private sheeting = false;
+  /** Pages whose sheet could not be drawn (they do without a small copy). */
+  private unsheeted = new Set<number>();
   /** Pages with nothing to draw. */
   private blank = new Set<number>();
   private wanted: number[] = [];
@@ -150,8 +192,11 @@ export class PageTextures {
 
   /** Unmaps every page of the book in hand and empties the store's bookkeeping. */
   private forget(): void {
-    if (this.book >= 0) for (const n of this.placed.keys()) this.host.view.set_page_layer(this.book, n - 1, -1);
+    if (this.book >= 0) for (const n of [...this.placed.keys(), ...this.smallOf.keys()]) this.host.view.set_page_layer(this.book, n - 1, -1);
     this.placed.clear();
+    this.smallOf.clear();
+    this.small.fill(0);
+    this.unsheeted.clear();
     this.holds.fill(0);
     this.blank.clear();
     // What the last book wanted: a page queue still drawing would otherwise go on asking a book with no pages for them.
@@ -168,9 +213,11 @@ export class PageTextures {
   private release(): void {
     if (!this.size.width) return;
     this.forget();
-    this.host.view.make_store(false, 1, 1, 2, 1);
+    this.host.view.make_store(false, 1, 1, 2, 1, 0);
     this.size = { width: 0, height: 0 };
     this.levels = [];
+    this.atlas = [];
+    this.cells = 0;
     this.gen++;
     this.decoding.clear();
   }
@@ -187,15 +234,22 @@ export class PageTextures {
     const width = this.frieze ? Math.max(MIN_WIDTH >> 1, this.wantedWidth() >> 1) : this.wantedWidth();
     if (this.size.width && (this.frieze || width <= this.size.width * 1.3)) return;
     const layers = this.frieze ? this.friezeLayers() : LAYERS;
-    this.holds = Array.from({ length: layers }, () => 0);
-    this.stamps = Array.from({ length: layers }, () => 0);
+    // The reading store's last layer is the atlas of small copies: cells a little over a hundred
+    // pixels wide (a frieze's pages are small already, and it has none).
+    this.cells = this.frieze ? 0 : width >= 768 ? 8 : 4;
+    const own = layers - (this.cells ? 1 : 0);
+    this.holds = Array.from({ length: own }, () => 0);
+    this.stamps = Array.from({ length: own }, () => 0);
+    this.small = Array.from({ length: this.cells * this.cells }, () => 0);
+    this.smallOf.clear();
     // A top-bound book's page goes in turned a quarter round: the store's page is the reader's turned.
     const aspect = this.content?.aspect;
     this.size = { width, height: pageHeight(width, this.content?.top && aspect ? 1 / aspect : aspect) };
     this.levels = levelCanvases(this.size.width, this.size.height, this.pixels);
     this.gilt = [];
     // The engine unmaps everything when it makes a new store.
-    this.host.view.make_store(false, this.size.width, this.size.height, this.holds.length, this.levels.length);
+    this.atlas = this.cells ? levelCanvases(this.size.width, this.size.height, true) : [];
+    this.host.view.make_store(false, this.size.width, this.size.height, layers, this.levels.length, this.cells);
     this.placed.clear();
     this.holds.fill(0);
     this.gen++;
@@ -364,6 +418,116 @@ export class PageTextures {
       if (layer != null) this.stamps[layer] = this.stamp;
     }
     void this.run();
+    if (!frieze) void this.sheets();
+  }
+
+  /** What a page without its own image up is drawn from: its small copy's cell (`−2 − cell`), or blank paper (−1). */
+  private fallback(n: number): number {
+    const cell = this.smallOf.get(n);
+    return cell == null ? -1 : -2 - cell;
+  }
+
+  /**
+   * The pages that should have small copies now, nearest the reading index `s` first, three ahead
+   * (the way reading goes) for each one behind, as many as the atlas holds.
+   */
+  private nearby(s: number): number[] {
+    const pages = this.pages ?? [];
+    return pagesNear(s, pages.length, this.small.length, (n) => !!pages[n - 1]?.trim() && !this.blank.has(n) && !this.unsheeted.has(n));
+  }
+
+  /**
+   * Draws small copies of the pages round where the reading index is heading that have none, a sheet
+   * at a time, into free cells and those of pages no longer near.
+   */
+  private async sheets(): Promise<void> {
+    if (this.sheeting || !this.cells || !this.raster) return;
+    this.sheeting = true;
+    try {
+      for (;;) {
+        const gen = this.gen;
+        const near = this.nearby(this.host.view.heading());
+        const missing = near.filter((n) => !this.smallOf.has(n)).slice(0, SHEET);
+        if (!missing.length || this.destroyed || this.frieze) return;
+        const cw = this.size.width / this.cells;
+        const ch = Math.round(this.size.height / this.cells);
+        const sheet = await this.raster.sheet(missing, cw, ch, 4);
+        if (this.destroyed || gen !== this.gen) return;
+        if (!sheet) {
+          // (A sheet that can't be drawn: its pages do without, as before.)
+          for (const n of missing) this.unsheeted.add(n);
+          continue;
+        }
+        await afterFrame(this.host.busy());
+        if (this.destroyed || gen !== this.gen) return;
+        const wanted = new Set(this.nearby(this.host.view.heading()));
+        missing.forEach((n, i) => {
+          // A free cell, or that of a page no longer near.
+          let cell = this.small.indexOf(0);
+          if (cell < 0) cell = this.small.findIndex((p) => !wanted.has(p));
+          if (cell < 0) return;
+          const old = this.small[cell];
+          if (old) {
+            this.smallOf.delete(old);
+            if (!this.placed.has(old)) this.host.view.set_page_layer(this.book, old - 1, -1);
+          }
+          this.putSmall(cell, sheet, (i % 4) * cw, Math.floor(i / 4) * ch, cw, ch);
+          this.small[cell] = n;
+          this.smallOf.set(n, cell);
+          if (!this.placed.has(n)) this.host.view.set_page_layer(this.book, n - 1, -2 - cell);
+        });
+        this.host.wake();
+        await afterFrame(this.host.busy());
+        if (this.destroyed || gen !== this.gen) return;
+      }
+    } finally {
+      this.sheeting = false;
+    }
+  }
+
+  /**
+   * Puts a sheet's cell (`sw` × `sh` at `sx`, `sy`) in the atlas's cell `cell`, every mip level: drawn
+   * into the atlas's canvases (as a page is into its own, mirrored or turned with it) and its pixels
+   * written to the store.
+   */
+  private putSmall(cell: number, sheet: HTMLImageElement, sx: number, sy: number, sw: number, sh: number): void {
+    const { width, height } = this.size;
+    const k = this.cells;
+    const [col, row] = [cell % k, Math.floor(cell / k)];
+    let [x0, y0] = [(col * width) / k, Math.round((row * height) / k)];
+    let [x1, y1] = [((col + 1) * width) / k, Math.round(((row + 1) * height) / k)];
+    const mirror = this.content?.dir === "rtl" && !this.content.top;
+    this.atlas.forEach((c, level) => {
+      const g = c.getContext("2d");
+      if (!g) return;
+      g.imageSmoothingEnabled = true;
+      if (level === 0) {
+        g.imageSmoothingQuality = "high";
+        g.fillStyle = "#fff";
+        g.fillRect(x0, y0, x1 - x0, y1 - y0);
+        g.save();
+        g.beginPath();
+        g.rect(x0, y0, x1 - x0, y1 - y0);
+        g.clip();
+        if (this.content?.top) {
+          // As `drawLevels` turns a top-bound page a quarter into its layer, into this cell.
+          g.setTransform(0, -(y1 - y0), x1 - x0, 0, x0, y1);
+          g.drawImage(sheet, sx, sy, sw, sh, 0, 0, 1, 1);
+        } else {
+          if (mirror) g.setTransform(-1, 0, 0, 1, x0 + x1, 0);
+          g.drawImage(sheet, sx, sy, sw, sh, x0, y0, x1 - x0, y1 - y0);
+        }
+        g.restore();
+      } else {
+        // Each smaller level from the one before, over the cell's own texels (and the odd one it shares).
+        [x0, y0, x1, y1] = [Math.floor(x0 / 2), Math.floor(y0 / 2), Math.min(c.width, Math.ceil(x1 / 2)), Math.min(c.height, Math.ceil(y1 / 2))];
+        if (x1 <= x0 || y1 <= y0) return;
+        g.imageSmoothingQuality = "low";
+        g.drawImage(this.atlas[level - 1], 2 * x0, 2 * y0, 2 * (x1 - x0), 2 * (y1 - y0), x0, y0, x1 - x0, y1 - y0);
+      }
+      const data = g.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+      this.host.view.upload_pixels(false, this.holds.length, level, x0, y0, x1 - x0, y1 - y0, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    });
   }
 
   /** The next page to draw, and the layer it goes in (free, or the one least recently wanted that isn't wanted now). */
@@ -393,8 +557,8 @@ export class PageTextures {
         // The layer's old page goes back to blank paper before anything else is put there.
         const old = this.holds[layer];
         if (old) {
-          this.host.view.set_page_layer(this.book, old - 1, -1);
           this.placed.delete(old);
+          this.host.view.set_page_layer(this.book, old - 1, this.fallback(old));
         }
         this.holds[layer] = n;
         // A frieze's pages are small and many: the next few decode meanwhile.

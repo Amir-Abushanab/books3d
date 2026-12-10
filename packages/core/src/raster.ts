@@ -163,11 +163,41 @@ export class PageRaster {
     if (!root) return null;
     const style = root.querySelector("style");
     if (style) style.textContent = (await this.css) + (gold ? `\n.b3-page { --gold: ${gold}; }` : "");
-    await embedImages(root);
     // Laid out at the page's CSS size and scaled up to the image's by a transform: WebKit doesn't
     // scale a foreignObject's content by the SVG's viewBox.
     const k = width / this.box.width;
     root.setAttribute("style", `transform: scale(${k}); transform-origin: 0 0; width: ${this.box.width}px; height: ${this.box.height}px;`);
+    return this.decoded(root, width, height, n);
+  }
+
+  /**
+   * Pages `pages` (from 1) drawn small on one image, `cols` across, each in a cell `width` × `height`
+   * pixels, laid out in it as `image` lays a page out: one decode for the lot (the stylesheet and the
+   * fonts in it are read once), for the store's atlas of small copies. Their gold is in its own colour.
+   * Null if it fails.
+   */
+  async sheet(pages: number[], width: number, height: number, cols: number): Promise<HTMLImageElement | null> {
+    const { title, author, lang, dir } = this.content;
+    const k = width / this.box.width;
+    const cells = pages.map(
+      (n, i) =>
+        `<div style="position:absolute;left:${(i % cols) * width}px;top:${Math.floor(i / cols) * height}px;width:${width}px;height:${height}px;overflow:hidden">` +
+        `<div style="transform:scale(${k});transform-origin:0 0;width:${this.box.width}px;height:${this.box.height}px">` +
+        `${pageMarkup(this.content.pages?.[n - 1] ?? "", n, title, author, lang, dir)}</div></div>`,
+    );
+    const [w, h] = [cols * width, Math.ceil(pages.length / cols) * height];
+    const template = document.createElement("template");
+    template.innerHTML = `<div style="position:relative;width:${w}px;height:${h}px"><style></style>${cells.join("")}</div>`;
+    const root = template.content.firstElementChild;
+    if (!root) return null;
+    const style = root.querySelector("style");
+    if (style) style.textContent = `${await this.css}\n.b3-page { --gold: rgb(${GOLD.join(",")}); }`;
+    return this.decoded(root, w, h, pages[0]);
+  }
+
+  /** `root` (a page, or a sheet of them) as a decoded image `width` × `height` pixels, its pictures embedded. */
+  private async decoded(root: Element, width: number, height: number, n: number): Promise<HTMLImageElement | null> {
+    await embedImages(root);
     const svg =
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
       `<foreignObject x="0" y="0" width="${width}" height="${height}">${new XMLSerializer().serializeToString(root)}</foreignObject></svg>`;

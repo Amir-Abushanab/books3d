@@ -177,6 +177,9 @@ pub struct Renderer {
     pub(crate) transient: bool,
     /// Whether a page with gold is up (the gold's pass is drawn), until a new page store.
     pub(crate) gilt: bool,
+    /// The page store's atlas: its layer and how many cells it has across and down (see `make_store`),
+    /// or none (−1).
+    pub(crate) atlas: [f32; 2],
     pipelines: Pipelines,
     globals: wgpu::Buffer,
     main_group: wgpu::BindGroup,
@@ -621,6 +624,7 @@ impl Renderer {
             spot_group,
             targets: None,
             transient: false,
+            atlas: [-1.0, 1.0],
             gilt: false,
         }
     }
@@ -687,9 +691,14 @@ impl Renderer {
 
     /// Makes a new page store (`layers` page faces of `width` × `height`, `levels` mips, sRGB) or,
     /// with `cover`, a new cover store (title masks). What the old one held is gone.
-    pub(crate) fn make_store(&mut self, device: &wgpu::Device, cover: bool, width: u32, height: u32, layers: u32, levels: u32) {
+    /// `atlas` (the page store's): its last layer is an atlas of small copies of pages, `atlas` cells
+    /// across and down (0: none); a page is drawn from cell `c` of it as layer `−2 − c`.
+    pub(crate) fn make_store(&mut self, device: &wgpu::Device, cover: bool, width: u32, height: u32, layers: u32, levels: u32, atlas: u32) {
         let store = Store::new(device, width, height, layers, levels, if cover { COVER_FORMAT } else { PAGE_FORMAT });
         self.gilt &= cover;
+        if !cover {
+            self.atlas = if atlas > 0 { [layers as f32 - 1.0, atlas as f32] } else { [-1.0, 1.0] };
+        }
         // On the web wgpu leaves a dropped texture to the browser's garbage collector, which keeps it
         // (Chromium held 6.4 GB of dropped 268 MB textures in a test): the old store is freed now.
         std::mem::replace(if cover { &mut self.covers } else { &mut self.pages }, store).texture.destroy();

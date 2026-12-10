@@ -34,6 +34,7 @@ struct Globals {
     shadow: vec4<f32>,
     // x: radius for paper receivers, y: radius for the wall, z: wall opacity, w: 1 when shadows are on.
     shadow2: vec4<f32>,
+    // (w: the page store's atlas layer, −1 for none; and the cells it has across and down.)
     tint_mid: vec4<f32>,
     tint_dark: vec4<f32>,
     // rgb: the directional lights' hue (colour over its luma), w: 1 when the target encodes sRGB.
@@ -439,11 +440,25 @@ fn paper_colour(raw: bool, c: vec3<f32>) -> vec3<f32> {
 
 // A page's printed image from layer `layer` of the page store at texture uv `t` (y down), with its
 // gradients: what multiplies the paper, in the paper's space. White where none is up.
+// Until a page's own image is up it is drawn from a small copy in the store's atlas layer (layer
+// `−2 − cell`), kept half a texel of a 96-texel cell inside its cell, at the mip level its footprint
+// asks for and no anisotropy (one plain fetch: a riffle draws a dozen leaves of them over each other).
 fn ink(raw: bool, layer: f32, t: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
-    if (layer < 0.0) {
+    if (layer < -0.5 && (layer > -1.5 || g.tint_mid.w < 0.0)) {
         return vec3<f32>(1.0);
     }
-    let c = textureSampleGrad(page_tex, linear_sampler, t, i32(layer + 0.5), dx, dy).rgb;
+    var c: vec3<f32>;
+    if (layer < 0.0) {
+        let k = g.tint_dark.w;
+        let cell = -2.0 - layer;
+        let row = floor((cell + 0.5) / k);
+        let at = (vec2<f32>(cell - k * row, row) + clamp(t, vec2<f32>(0.006), vec2<f32>(0.994))) / k;
+        let size = vec2<f32>(textureDimensions(page_tex)) / k;
+        let level = 0.5 * log2(max(dot(dx * size, dx * size), dot(dy * size, dy * size)));
+        c = textureSampleLevel(page_tex, linear_sampler, at, i32(g.tint_mid.w + 0.5), level).rgb;
+    } else {
+        c = textureSampleGrad(page_tex, linear_sampler, t, i32(layer + 0.5), dx, dy).rgb;
+    }
     return select(c, linear_to_srgb(c), raw);
 }
 
@@ -673,7 +688,7 @@ fn vs_leaf_vellum_shadow(@location(0) a: vec4<f32>) -> @builtin(position) vec4<f
 
 // The blocks' page faces: positions from the CPU (page frame), the same page shading.
 // a0: position; a1: normal, bleed scale; a2: plane uv (x from the spine), the first thumb-index
-// notch through it, depth-bias units; a3: front id, back id, flip, and the two pages' layers packed as (front + 1) + 4096 (back + 1).
+// notch through it, depth-bias units; a3: front id, back id, flip, and the two pages' layers packed as (front + 1024) + 4096 (back + 1024).
 @vertex
 fn vs_page_face(@location(0) a0: vec4<f32>, @location(1) a1: vec4<f32>, @location(2) a2: vec4<f32>, @location(3) a3: vec4<f32>) -> PageOut {
     let bi = mesh_book(a0.w);
@@ -688,7 +703,7 @@ fn vs_page_face(@location(0) a0: vec4<f32>, @location(1) a1: vec4<f32>, @locatio
     out.page = vec4<f32>(a3.xyz, 0.0);
     out.misc = vec4<f32>(a1.w, a2.z, 0.0, f32(bi));
     let back = floor(a3.w / 4096.0);
-    out.layers = vec2<f32>(a3.w - 4096.0 * back, back) - 1.0;
+    out.layers = vec2<f32>(a3.w - 4096.0 * back, back) - 1024.0;
     return out;
 }
 
@@ -784,7 +799,8 @@ fn page(in: PageOut) -> vec4<f32> {
         let inner = saturate(p / 0.5) * 0.3 * (1.0 - saturate((p - 0.5) / 0.2)) * edge_fade;
         let bleed = mix(inner, outer, page_uv.x) * bleed_scale;
         let back_uv = vec2<f32>(1.0 - page_uv.x, page_uv.y);
-        let back = paper_colour(raw, page_art(bi, in.page.y, back_uv, fw, fw * 2.0)) * ink(raw, in.layers.y, back_t, bdx * 2.0, bdy * 2.0);
+        // (A small copy on the other side doesn't show through: `max` leaves it out.)
+        let back = paper_colour(raw, page_art(bi, in.page.y, back_uv, fw, fw * 2.0)) * ink(raw, max(in.layers.y, -1.0), back_t, bdx * 2.0, bdy * 2.0);
         albedo = mix(albedo, 0.5 * back + 0.5 * albedo, bleed);
         let ghost = paper_colour(raw, page_art(bi, in.page.y, back_uv, fw, fw * 6.0 + 0.08)) * ghost_ink(raw, in.layers.y, back_t, bdx, bdy);
         albedo = mix(albedo, ghost, (0.0672 + 0.126 * sin(PI * p)) * bleed_scale * 0.6);
@@ -926,7 +942,7 @@ fn fs_through(in: PageOut) -> @location(0) vec4<f32> {
     let raw = bk.look.z > 0.5;
     let back_t = vec2<f32>(1.0 - in.uv.x, in.uv.y);
     let art = page_art(bi, in.page.y, vec2<f32>(1.0 - page_uv.x, page_uv.y), fw, fw * 2.0);
-    let print = ink(raw, in.layers.y, back_t, vec2<f32>(-tdx.x, tdx.y) * 5.0, vec2<f32>(-tdy.x, tdy.y) * 5.0) * min(art / max(bk.paper.rgb, vec3<f32>(0.05)), vec3<f32>(1.0));
+    let print = ink(raw, max(in.layers.y, -1.0), back_t, vec2<f32>(-tdx.x, tdx.y) * 5.0, vec2<f32>(-tdy.x, tdy.y) * 5.0) * min(art / max(bk.paper.rgb, vec3<f32>(0.05)), vec3<f32>(1.0));
     let k = select(0.34 * abs(bk.more.x) * max(in.misc.x, 0.0), 0.0, in.page.y < 0.0);
     // Vellum: warm where the light comes through the skin, cockled in slow waves the light catches.
     let wave = sin(page_uv.x * 9.0 + 2.0 * sin(page_uv.y * 7.0)) * sin(page_uv.y * 11.0 + 1.5 * sin(page_uv.x * 5.0));

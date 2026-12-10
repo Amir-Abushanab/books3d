@@ -870,11 +870,12 @@ impl Stage {
     }
 
     /// Draws content page `page` (from 0: the first leaf's front after the endpaper) of book `i` from
-    /// layer `layer` of the page store, or (−1) as blank paper.
+    /// layer `layer` of the page store, from cell `c` of its atlas (`−2 − c`: a small copy, until the
+    /// page's own image is up), or (−1) as blank paper.
     pub fn set_page_layer(&mut self, i: usize, page: usize, layer: i32) {
         let Some(s) = self.slots.get_mut(i) else { return };
         if page >= s.layers.len() {
-            if layer < 0 {
+            if layer == -1 {
                 return;
             }
             s.layers.resize(page + 1, -1);
@@ -885,8 +886,8 @@ impl Stage {
     /// Makes a new page store (`cover` false: `layers` page faces of `width` × `height` with
     /// `levels` mips, sRGB) or cover store (cover art and masks, raw). Every book's pages (or covers) are
     /// unmapped: the host copies images into the new one (`store`) and maps them again.
-    pub fn make_store(&mut self, device: &wgpu::Device, cover: bool, width: u32, height: u32, layers: u32, levels: u32) {
-        self.renderer.make_store(device, cover, width, height, layers, levels);
+    pub fn make_store(&mut self, device: &wgpu::Device, cover: bool, width: u32, height: u32, layers: u32, levels: u32, atlas: u32) {
+        self.renderer.make_store(device, cover, width, height, layers, levels, atlas);
         for s in &mut self.slots {
             if cover {
                 s.cover = [-1; 2];
@@ -1904,9 +1905,9 @@ impl Stage {
             // The reference's bias is in depth units over its own range: kept the same in world units.
             shadow: [p.bias * (p.far - p.near) / range, p.normal_bias, p.radius, SHADOW_MAP as f32],
             shadow2: [page_radius, wall_radius, wall_alpha, 1.0],
-            tint_mid: [0.5, 0.452_857, 0.335, 0.0],
+            tint_mid: [0.5, 0.452_857, 0.335, self.renderer.atlas[0]],
             // Deep shadow on paper: a warm grey as light as the reference's (which leans green).
-            tint_dark: [0.31, 0.285, 0.255, 0.0],
+            tint_dark: [0.31, 0.285, 0.255, self.renderer.atlas[1]],
             hue: gpu::v4(hue, if self.renderer.srgb_target() { 1.0 } else { 0.0 }),
             page: [PAGE_WIDTH, PAGE_HEIGHT, -back, 0.0],
             bounce: [0.6, 0.52, 0.69, 0.39],

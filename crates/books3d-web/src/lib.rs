@@ -342,9 +342,11 @@ impl BookView {
     }
 
     /// Makes a new page store (`layers` pages of `width` × `height` with `levels` mips) or, with
-    /// `cover`, cover store. Whatever was mapped from the old one is unmapped.
-    pub fn make_store(&mut self, cover: bool, width: u32, height: u32, layers: u32, levels: u32) {
-        self.stage.make_store(&self.device, cover, width, height, layers, levels);
+    /// `cover`, cover store. Whatever was mapped from the old one is unmapped. With `atlas` above 0 the
+    /// page store's last layer is an atlas of `atlas` × `atlas` small copies of pages, each drawn (until
+    /// its page's own image is up) by mapping the page to `−2 − cell` (`set_page_layer`).
+    pub fn make_store(&mut self, cover: bool, width: u32, height: u32, layers: u32, levels: u32, atlas: u32) {
+        self.stage.make_store(&self.device, cover, width, height, layers, levels, atlas);
     }
 
     /// Copies `canvas` (the size of that mip level) into mip `level` of layer `layer` of the page
@@ -402,8 +404,8 @@ impl BookView {
         self.stage.set_gilt(on);
     }
 
-    /// Draws content page `page` (from 0) of book `book` from layer `layer` of the page store, or
-    /// (−1) as blank paper.
+    /// Draws content page `page` (from 0) of book `book` from layer `layer` of the page store, from
+    /// cell `c` of its atlas (`−2 − c`), or (−1) as blank paper.
     pub fn set_page_layer(&mut self, book: u32, page: u32, layer: i32) {
         self.stage.set_page_layer(book as usize, page as usize, layer);
     }

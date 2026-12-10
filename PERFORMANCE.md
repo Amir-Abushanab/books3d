@@ -15,7 +15,7 @@ three frames of the canvas, 49 MB on the desktop and 16 MB on the phone, comes o
 | --- | --- | --- |
 | MSAA colour and depth targets (4×) | 131 MB | 42 MB |
 | Cover store (11 layers, 1024 high on desktop, 512 on a touch screen) | 92 MB | 23 MB |
-| Page store, once a book is open (12 layers, 1024 wide) | 102 MB | 102 MB |
+| Page store, once a book is open (12 layers, 1024 wide: 11 pages and an atlas of 64 small copies) | 102 MB | 102 MB |
 | Key-light shadow map (2048²) | 17 MB | 17 MB |
 | Spot shadow map (2048², dark theme only) | 17 MB | 17 MB |
 
@@ -318,6 +318,7 @@ just above it:
 | A roll carried over a change of rule, a riffle gathering to its pace (no leaf steps between two frames) | main module | 122,900 / 761,831 | 123,187 / 762,034 |
 | A top-bound book's lights turn with its boards' swing | main module | 123,187 / 762,034 | 123,140 / 762,260 |
 | Paper turned from both lights takes the light thrown back at it (the page shader) | main module | 123,143 / 762,285 | 123,288 / 762,034 |
+| Small copies of the pages round the reading position, in an atlas layer of the page store (quick turns never show a blank face) | main module | 123,288 / 762,034 | 123,418 / 762,196 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split

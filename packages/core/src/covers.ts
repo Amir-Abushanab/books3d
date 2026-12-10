@@ -888,7 +888,7 @@ export class CoverStore {
     this.pending.clear();
     this.motion?.destroy();
     this.motion = null;
-    this.host.view.make_store(true, 1.5 * this.H, this.H, this.layers, levelCount(this.H));
+    this.host.view.make_store(true, 1.5 * this.H, this.H, this.layers, levelCount(this.H), 0);
     this.books.forEach((_, i) => this.map(i));
     this.plan();
   }

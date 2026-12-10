@@ -116,8 +116,12 @@ pub(crate) fn content_page(id: f32) -> Option<usize> {
 
 /// A page face's two layers in the page store (shown, under; −1 for none), packed into one float.
 pub(crate) fn pack_layers(shown: f32, under: f32) -> f32 {
-    (shown + 1.0) + 4096.0 * (under + 1.0)
+    (shown + LAYER_BASE) + 4096.0 * (under + LAYER_BASE)
 }
+
+/// What a packed layer is offset by: a layer is −1 for none, or `−2 − c` for cell `c` of the atlas
+/// (`LAYER_BASE` in book.wgsl).
+const LAYER_BASE: f32 = 1024.0;
 
 /// Rows up a gathered chunk's page height: it rolls and twists there, unlike a block.
 const CHUNK_ROWS: usize = 12;
@@ -480,7 +484,7 @@ mod tests {
         for (shown, under) in [(-1.0, -1.0), (0.0, 11.0), (255.0, -1.0), (-1.0, 3.0)] {
             let w: f32 = pack_layers(shown, under);
             let back = (w / 4096.0).floor();
-            assert_eq!((w - 4096.0 * back - 1.0, back - 1.0), (shown, under));
+            assert_eq!((w - 4096.0 * back - LAYER_BASE, back - LAYER_BASE), (shown, under));
         }
     }
 }
