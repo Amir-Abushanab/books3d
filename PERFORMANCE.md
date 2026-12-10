@@ -323,6 +323,8 @@ just above it:
 | The same along a rounded page's outline | rounded blocks' chunk | 3,734 / 3,742 | 4,062 / 4,059 |
 | Paper's highlights roll off under white (the page shader) | main module | 126,039 / 764,782 | 126,114 / 764,818 |
 | A board book's boards keep their swing as its pages start | `binding` | 9,695 / 9,709 | 9,778 / 9,796 |
+| The book in hand fitted to the view | main module | 126,114 / 764,818 | 127,372 / 766,049 |
+| Read mode measures the pages where their paper is | `read` | 3,226 / 3,228 | 3,556 / 3,564 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split

@@ -155,6 +155,8 @@ fn measure(s: &mut Stage) {
     let top = s.slots[s.active].design.details[8] > 0.5;
     let lift = if top { s.book().stack_half() } else { 0.0 };
     let (l, r, spine, mid) = s.spread_on_screen(lift);
+    // The pages' fore-edges and gutters across the screen (a top-bound book's, as its boards lie).
+    let mut pages = [l, 0.5 * (l + r), 0.5 * (l + r), r];
     let page_px = 0.5 * ((r - spine).abs() + (spine - l).abs()).max(1.0);
     // A top-bound book's spread is turned a quarter on screen, its pages one above the other: a page
     // fits whole, its height (the spread's across) in the screen's and its width (a page's height in
@@ -167,12 +169,19 @@ fn measure(s: &mut Stage) {
         let high = page_px * d.stretch * (PAGE_HEIGHT + 2.0 * crate::BOARD_SQUARE) / (PAGE_WIDTH + BOARD_OVERHANG);
         (TOP_MARGIN * s.css.y / page_px).min(s.css.x / high).min(READ_FIT_MAX)
     } else {
-        (s.css.x / page_px).clamp(1.0, READ_FIT_MAX)
+        // (Where the paper is, the wider of the two pages: away from the middle of the book the page
+        // on the thicker stack lies nearer the eye, wider on screen and further out than the boards
+        // under it, and fitted to the boards its lines began off the screen's edge.)
+        pages = s.pages_on_screen();
+        (s.css.x / (pages[3] - pages[2]).abs().max((pages[1] - pages[0]).abs()).max(1.0)).clamp(1.0, READ_FIT_MAX)
     };
+    let [le, lg, rg, re] = pages;
     s.read_cross = if top { 1.0 - 2.0 * mid / s.css.y } else { 0.0 };
-    let centre = 0.5 * (l + r);
+    // Each page's own middle is centred when the view rests on it: the pan goes as far either way
+    // from a centre half-way between the two pages' middles.
+    let centre = 0.25 * (le + lg + rg + re);
     s.read_centre = centre / s.css.x * 2.0 - 1.0;
-    let page = 0.5 * (r - l) * 0.5 * s.read_fit;
+    let page = 0.25 * (rg + re - le - lg) * s.read_fit;
     match &mut s.read {
         Some(view) => view.set_page(page),
         None => s.read = Some(ReadView::new(page, 1.0 / s.read_fit)),
