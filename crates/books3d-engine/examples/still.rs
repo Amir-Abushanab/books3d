@@ -1,7 +1,7 @@
 //! Renders the open book to a PNG without a window:
 //!
 //! ```sh
-//! cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|opening|closing|peek|spin|shelf|shelf-open] [seconds] [dark] [page=N] [at=X,Y] [zine] [rtl] [scene=stack|crate|spiral|babel]
+//! cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|opening|closing|peek|spin|shelf|shelf-open] [seconds] [dark] [page=N] [at=X,Y] [zine] [rtl] [scene=stack|crate|spiral|babel] [mixed] [select=N] [steps=N] [hover=X,Y] [size=WxH]
 //! ```
 //!
 //! `rest`: the pointer resting over the right page. `drag`: the pointer pressed on the right page and
@@ -12,11 +12,48 @@
 //! sideways, that long after letting go. `shelf`: 21 books, the middle one face-out; with `seconds`, that long
 //! after stepping to the next. `shelf-open`: that shelf with its face-out book opened, `seconds` after
 //! (3 s by default); `scene=…` lays the shelf out in one of its scenes. `rtl`: a right-to-left book (on the shelf, every other one, the one in
-//! hand among them), drawn mirrored. 1200 × 800, composited over the
-//! page background.
+//! hand among them), drawn mirrored. `mixed`: Book Studio's 31 books of every shape and binding on the
+//! shelf; `select=N`: the book in hand; `steps=N`: so many steps along it; `hover=X,Y`: the pointer
+//! there. 1200 × 800 (`size=WxH`), composited over the page background.
 
 use books3d_engine::{Design, Stage};
 use books3d_sim::Params;
+
+/// Book Studio's shelf: each book's thickness, leaves, page shape (its width over its height, 0 the
+/// reference's), binding, and whether it is bound along its top.
+const MIXED: [(f32, usize, f32, u8, bool); 31] = [
+    (2.4, 110, 0.0, 0, false),
+    (2.0, 90, 0.0, 0, false),
+    (3.3, 150, 0.0, 0, false),
+    (2.9, 120, 0.0, 0, false),
+    (2.2, 80, 0.0, 0, false),
+    (3.55, 160, 0.0, 0, false),
+    (3.4, 150, 0.0, 0, false),
+    (2.5, 100, 0.0, 0, false),
+    (3.1, 140, 0.0, 0, false),
+    (2.3, 96, 0.0, 0, false),
+    (3.0, 160, 0.0, 0, false),
+    (2.2, 90, 1.35, 0, false),
+    (1.9, 70, 1.0, 0, false),
+    (2.6, 120, 0.5, 0, false),
+    (1.2, 40, 1.0 / 1.4, 4, true),
+    (3.6, 10, 1.0, 5, false),
+    (2.4, 90, 0.0, 0, false),
+    (1.4, 70, 0.8, 4, false),
+    (1.0, 50, 0.0, 3, false),
+    (1.6, 110, 0.0, 1, false),
+    (1.3, 90, 0.0, 1, false),
+    (1.95, 70, 0.0, 0, false),
+    (3.0, 130, 0.0, 0, false),
+    (2.3, 90, 0.0, 0, false),
+    (2.7, 110, 0.0, 0, false),
+    (3.2, 140, 0.0, 0, false),
+    (1.92, 84, 0.0, 0, false),
+    (3.5, 160, 0.0, 0, false),
+    (2.6, 104, 0.0, 0, false),
+    (2.1, 88, 0.0, 0, false),
+    (2.2, 92, 0.0, 0, false),
+];
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -24,7 +61,12 @@ fn main() {
     let mode = args.get(2).map_or("rest", String::as_str);
     let at: f64 = args.get(3).and_then(|a| a.parse().ok()).unwrap_or(0.3);
     let dark = args.iter().any(|a| a == "dark");
-    let (w, h) = (1200u32, 800u32);
+    // `size=WxH`: the picture's size (1200 × 800 by default).
+    let (w, h): (u32, u32) = args
+        .iter()
+        .find_map(|a| a.strip_prefix("size=").and_then(|v| v.split_once('x')))
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        .unwrap_or((1200, 800));
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).expect("adapter");
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).expect("device");
@@ -63,7 +105,7 @@ fn main() {
     let mut stage = if shelf {
         let hex = |h: u32| [((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0];
         let covers = [0x2b_3352, 0x6b_2d2a, 0x2f_4a3a, 0xc9_a96e, 0x1d_1d22, 0x8a_5a3c, 0x3d_5a7a, 0xd8_d2c4, 0x5a_2f4f];
-        let designs = (0..21)
+        let mut designs: Vec<Design> = (0..21)
             .map(|i| Design {
                 cover: hex(covers[(i * 4) % covers.len()]),
                 thickness: 1.92 + ((i * 7) % 5) as f32 * 0.4,
@@ -74,6 +116,42 @@ fn main() {
                 ..Design::default()
             })
             .collect();
+        // `mixed`: Book Studio's shelf of 31 instead, its shapes and bindings (thickness, leaves, the
+        // page's width over its height, the binding, bound along the top).
+        if args.iter().any(|a| a == "mixed") {
+            let top = {
+                let mut d = books3d_engine::DETAILS;
+                d[8] = 1.0;
+                d
+            };
+            designs = MIXED
+                .iter()
+                .enumerate()
+                .map(|(i, &(thickness, leaves, aspect, binding, bound_top))| {
+                    let d = Design {
+                        cover: hex(covers[(i * 4) % covers.len()]),
+                        thickness,
+                        leaves,
+                        binding,
+                        dark,
+                        open: false,
+                        page: 6.min(leaves - 1),
+                        ..Design::default()
+                    };
+                    let d = if bound_top { Design { details: top, ..d } } else { d };
+                    if aspect > 0.0 {
+                        d.with_aspect(aspect)
+                    } else {
+                        d
+                    }
+                })
+                .collect();
+            for part in books3d_engine::Part::DRAWN {
+                pollster::block_on(books3d_engine::load(part)).expect("part");
+            }
+        }
+        // `select=N`: the book in hand to start with (the eleventh by default).
+        let select = num("select=").map_or(10, |n| n as usize);
         // `scene=stack|crate|spiral|babel`: one of the row's scenes.
         let scene = match args.iter().find_map(|a| a.strip_prefix("scene=")) {
             Some("stack") => books3d_engine::Part::Stack,
@@ -82,7 +160,7 @@ fn main() {
             Some("babel") => books3d_engine::Part::Babel,
             _ => books3d_engine::Part::Shelf,
         };
-        pollster::block_on(Stage::new_shelf(&device, &queue, format, designs, Params::default(), 10, scene)).expect("shelf")
+        pollster::block_on(Stage::new_shelf(&device, &queue, format, designs, Params::default(), select, scene)).expect("shelf")
     } else {
         pollster::block_on(Stage::new(&device, &queue, format, design, Params::default())).expect("book")
     };
@@ -125,9 +203,18 @@ fn main() {
             run(&mut stage, &mut t, args.get(3).and_then(|a| a.parse().ok()).unwrap_or(3.0));
         }
         "shelf" => {
+            // `steps=N`: that many steps along it (back, negative), one every 0.16 s, the last
+            // `seconds` before the picture; `hover=X,Y`: the pointer there for the last half second.
+            let steps = num("steps=").map_or(1, |n| n as i32);
             if at > 0.0 {
-                stage.step(1, false);
-                run(&mut stage, &mut t, at);
+                for k in 0..steps.abs() {
+                    stage.step(steps.signum(), false);
+                    run(&mut stage, &mut t, if k + 1 == steps.abs() { at } else { 0.16 });
+                }
+            }
+            if let Some((x, y)) = args.iter().find_map(|a| a.strip_prefix("hover=").and_then(|v| v.split_once(','))) {
+                stage.pointer_move(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0), t);
+                run(&mut stage, &mut t, 0.5);
             }
         }
         "jump" => {

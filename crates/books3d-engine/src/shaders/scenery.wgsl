@@ -1,12 +1,16 @@
 // A shelf scene's scenery: oriented boxes, instanced, lit as the books' standard materials are (the
-// key light with its shadow, the sun, the spot, the ambient), drawn in the book pass after the books.
-// Its own module and pipeline (the books' shader is untouched); its bind group is the book pass's
-// first, so `Globals` here must match book.wgsl's (a test checks it).
+// key light with its shadow, the sun, the spot, the ambient), drawn in the book pass after the books,
+// and into the shadow maps with them (`vs_cast`). Its own module and pipelines (the books' shader is
+// untouched); its bind group is the pass's first, so `Globals` here must match book.wgsl's (a test
+// checks it).
 //
 // Each box: its middle (w: its kind) and its three half-axes (w: its colour, sRGB). Kinds: 0 wood (the
 // grain along x), 1 plain, 2 stone, 3 round (a column: its sides' normals turn round y), 4 a lamp, 5 a
-// row of books' spines on a shelf (along x, their tops up y, facing +z; the colour seeds them). Far
-// off, everything fades into the dark (a library's depths; nearer than that, nothing changes).
+// row of books' spines on a shelf (along x, their tops up y, facing +z; the colour seeds them), 6 a
+// shade (`fs_shade`: its top catches the key light's shadow and is otherwise clear, as the wall
+// behind the books; x.w: how dark, of the wall's; y.w, z.w: half the footprint of what stands on it,
+// which darkens it close round), 7 a sawn plank (wood, its edges and end grain darker). Far off, everything fades into the dark (a
+// library's depths; nearer than that, nothing changes).
 
 const PI: f32 = 3.14159265;
 
@@ -44,9 +48,10 @@ struct BoxOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
-    // Where on the box, from its middle (world units along its axes).
+    // Where on the box, from its middle (world units along its axes), and half its size.
     @location(2) local: vec3<f32>,
     @location(3) @interpolate(flat) look: vec4<f32>,
+    @location(4) @interpolate(flat) half: vec3<f32>,
 };
 
 // The cube's 36 corners: face f (x−, x+, y−, y+, z−, z+), two triangles wound outward.
@@ -85,9 +90,17 @@ fn vs_box(@builtin(vertex_index) vi: u32, @location(0) c: vec4<f32>, @location(1
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
     out.world = world;
     out.normal = normalize(n);
-    out.local = p * vec3<f32>(length(x.xyz), length(y.xyz), length(z.xyz));
+    out.half = vec3<f32>(length(x.xyz), length(y.xyz), length(z.xyz));
+    out.local = p * out.half;
     out.look = vec4<f32>(x.w, y.w, z.w, c.w);
     return out;
+}
+
+// The boxes into the shadow map being drawn (the key light's, or the spot's).
+@vertex
+fn vs_cast(@builtin(vertex_index) vi: u32, @location(0) c: vec4<f32>, @location(1) x: vec4<f32>, @location(2) y: vec4<f32>, @location(3) z: vec4<f32>) -> @builtin(position) vec4<f32> {
+    let p = corner(vi);
+    return g.light_view_proj * vec4<f32>(c.xyz + x.xyz * p.x + y.xyz * p.y + z.xyz * p.z, 1.0);
 }
 
 fn saturate(x: f32) -> f32 {
@@ -162,13 +175,20 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
     var albedo = srgb_to_linear(in.look.rgb);
     let q = in.local;
     var gloss = 0.02;
-    if (kind < 0.5) {
+    if (kind < 0.5 || kind > 6.5) {
         // Wood: rings across the grain, wavering along it, and fine streaks.
         let w = noise(vec2<f32>(q.x * 0.08, q.y * 0.7 + q.z * 0.3)) * 3.0;
         let ring = fract((q.y * 0.9 + q.z * 0.6 + w) * 1.4);
         let streak = noise(vec2<f32>(q.x * 0.6, (q.y + q.z) * 18.0));
         albedo *= 0.82 + 0.16 * smoothstep(0.1, 0.9, ring) + 0.1 * streak;
         gloss = 0.06;
+        if (kind > 6.5) {
+            // Sawn: a little darker toward each face's rim, and the end grain darker still.
+            let rim = in.half - abs(q);
+            let n0 = abs(normalize(in.normal));
+            let d = min(mix(rim.x, 9.0, step(0.5, n0.x)), min(mix(rim.y, 9.0, step(0.5, n0.y)), mix(rim.z, 9.0, step(0.5, n0.z))));
+            albedo *= (0.8 + 0.2 * smoothstep(0.0, 0.14, d)) * (1.0 - 0.22 * step(0.5, n0.x));
+        }
     } else if (kind > 1.5 && kind < 2.5) {
         let s = noise(q.xz * 0.9 + q.y * 0.3) * 0.6 + noise(q.xy * 3.1 + q.z) * 0.4;
         albedo *= 0.86 + 0.22 * s;
@@ -204,4 +224,41 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
     c += light(n, v, sl, g.spot_color.rgb * cone, albedo, gloss);
     let fog = 1.0 - exp(-max(distance(g.eye.xyz, in.world) - 160.0, 0.0) / 220.0);
     return vec4<f32>(standard_out(mix(c, vec3<f32>(0.035, 0.027, 0.02), fog)), 1.0);
+}
+
+fn rand2(p: vec2<f32>) -> f32 {
+    return fract(sin(dot(p, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+}
+
+// A shade: clear but for the key light's shadow on it, exactly as the wall behind the books takes it
+// (book.wgsl's `fs_wall`: the same 16 taps, softness, darkness and grain), `look.x` times as dark.
+@fragment
+fn fs_shade(in: BoxOut) -> @location(0) vec4<f32> {
+    let p = g.light_view_proj * vec4<f32>(in.world + normalize(in.normal) * g.shadow.y, 1.0);
+    let c = p.xyz / p.w;
+    let sc = vec3<f32>(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5, c.z + g.shadow.x);
+    var lit = 1.0;
+    if (!(sc.x < 0.0 || sc.x > 1.0 || sc.y < 0.0 || sc.y > 1.0 || sc.z > 1.0 || g.shadow2.w < 0.5)) {
+        let phi = 2.0 * PI * fract(52.9829189 * fract(dot(in.clip.xy, vec2<f32>(0.06711056, 0.00583715))));
+        let r = g.shadow2.y / g.shadow.w;
+        var sum = 0.0;
+        for (var i = 0; i < 16; i++) {
+            let fi = f32(i);
+            let a = fi * 2.399963229728653 + phi;
+            sum += textureSampleCompareLevel(shadow_tex, shadow_sampler, sc.xy + sqrt((fi + 0.5) / 16.0) * vec2<f32>(cos(a), sin(a)) * r, sc.z);
+        }
+        lit = sum / 16.0;
+    }
+    var alpha = saturate(g.shadow2.z * in.look.x) * (1.0 - lit);
+    // Under a scene's scenery (`look.yz`: half its footprint, about the shade's middle): the dusk
+    // close round its foot.
+    if (in.look.y > 0.0) {
+        let d = length(max(abs(in.local.xz) - in.look.yz, vec2<f32>(0.0)));
+        let near = 1.0 - smoothstep(0.0, 4.5, d);
+        // (And only what falls near it: a shadow from high above it lands far off, on nothing.)
+        alpha = 1.0 - (1.0 - alpha * (1.0 - smoothstep(14.0, 40.0, d))) * (1.0 - saturate(0.5 * g.shadow2.z * in.look.x) * near * near);
+    }
+    let grain = rand2(in.clip.xy + fract(g.eye.w * 7.13) * 100.0);
+    let rgb = srgb_to_linear(vec3<f32>(0.039, 0.039, 0.071)) + (grain - 0.5) * 0.03 * vec3<f32>(0.824, 0.824, 0.816);
+    return vec4<f32>(standard_out(max(rgb, vec3<f32>(0.0))), alpha);
 }

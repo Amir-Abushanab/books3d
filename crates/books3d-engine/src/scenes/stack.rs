@@ -43,8 +43,9 @@ impl Scene for Piles {
         format: wgpu::TextureFormat,
         layout: &wgpu::BindGroupLayout,
         pass: &mut wgpu::RenderPass<'_>,
+        cast: bool,
     ) {
-        self.table.draw(device, queue, format, layout, pass);
+        self.table.draw(device, queue, format, layout, pass, cast);
     }
 }
 

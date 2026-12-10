@@ -156,8 +156,9 @@ impl Scene for Gallery {
         format: wgpu::TextureFormat,
         layout: &wgpu::BindGroupLayout,
         pass: &mut wgpu::RenderPass<'_>,
+        cast: bool,
     ) {
-        self.room.draw(device, queue, format, layout, pass);
+        self.room.draw(device, queue, format, layout, pass, cast);
     }
 }
 

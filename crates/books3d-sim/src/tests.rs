@@ -2501,20 +2501,20 @@ fn the_scenes_critical_spring_lands_without_overshoot_at_any_frame_rate() {
 #[test]
 fn a_scene_carries_a_book_exactly_into_the_rows_stance() {
     let b = Shelved { x: 0.11, z: ROW_Z + FACE_Z + LEAD, turn: 1.0, lead: 1.0, pop: 0.0, share: 1.0 };
-    let own = scenes::Placed { at: glam::Vec3::new(9.0, 4.0, -60.0), frame: glam::Quat::from_rotation_z(1.2), turn: 0.0, pick: true };
+    let own = scenes::Placed { at: glam::Vec3::new(9.0, 4.0, -60.0), frame: glam::Quat::from_rotation_z(1.2), turn: 0.0, pick: true, seat: 0.0 };
     let s = scenes::stance(&b);
     assert_eq!(s.at, glam::Vec3::new(0.11, ROW_Y, ROW_Z + FACE_Z + LEAD));
     assert_eq!(scenes::carry(own, s, 1.0), s);
     assert_eq!(scenes::carry(own, s, 0.0), own);
     let half = scenes::carry(own, s, 0.5);
-    assert!(half.at.distance(own.at.lerp(s.at, 0.5)) < 1e-5 && (half.turn - 0.5).abs() < 1e-6);
+    assert!(half.at.distance(own.at.lerp(s.at, 0.5)) < 1e-5 && (half.turn - 0.5).abs() < 1e-6 && (half.seat - 0.5).abs() < 1e-6);
     assert!((-1.0..=1.0).contains(&scenes::jitter(7, 3)) && scenes::jitter(7, 3) != scenes::jitter(8, 3));
 }
 
 #[test]
 fn a_stack_balances_its_piles_and_the_books_above_settle_into_a_gap_one_after_another() {
     use scenes::{stack::Stack, Dims};
-    let dims: Vec<Dims> = (0..17).map(|i| Dims { width: [2.2, 1.7, 2.9][i % 3], face: 15.0, height: 20.0, depth: 13.0 }).collect();
+    let dims: Vec<Dims> = (0..17).map(|i| Dims { width: [2.2, 1.7, 2.9][i % 3], face: 15.0, height: 20.0, depth: 13.0, ..Default::default() }).collect();
     let mut stack = Stack::new(dims.clone());
     // 17 books: piles of 6, 6 and 5, the track a little longer between piles than within one.
     let slots = stack.slots();
@@ -2558,55 +2558,236 @@ fn a_stack_balances_its_piles_and_the_books_above_settle_into_a_gap_one_after_an
     assert!(halfway[0] < halfway[1] && halfway[1] < halfway[2], "{halfway:?}");
 }
 
-#[test]
-fn a_crate_flips_the_books_before_the_one_in_hand_forward_and_a_pull_lets_go_falls_back() {
-    use scenes::{bin::Bin, Dims};
-    let dims: Vec<Dims> = (0..9).map(|i| Dims { width: [2.2, 1.7, 2.9][i % 3], face: 15.0, height: 20.0, depth: 13.0 }).collect();
-    let mut bin = Bin::new(dims.clone());
-    assert_eq!(bin.view(30.0), 1.0);
-    // Book 4 in hand: the ones before it lean forward (toward the viewer), it leans back, those behind rest.
-    let slots = bin.slots();
-    let shelved: Vec<Shelved> =
-        slots.iter().enumerate().map(|(i, s)| Shelved { x: s - slots[4], share: f32::from(u8::from(i == 4)), ..Default::default() }).collect();
-    let mut out = Vec::new();
-    bin.place(&shelved, 0.0, &mut out);
-    let tops: Vec<f32> = out.iter().map(|p| (p.frame * glam::Vec3::Y).z).collect();
-    assert!(tops[..3].windows(2).all(|w| (w[0] - w[1]).abs() < 1e-5), "{tops:?}");
-    assert!(tops[0] > tops[4] && tops[8] > tops[4], "{tops:?}");
-    // Those before it stand nearer the viewer, in order.
-    assert!(out.windows(2).all(|w| w[0].at.z > w[1].at.z - 1e-3));
-    // A pull past half way takes it out; a smaller one falls back without overshoot.
-    assert!(!bin.pull(Some(0.3)));
-    assert!(bin.pull(Some(0.7)));
-    assert!(!bin.pull(Some(0.2)));
-    for hz in [30.0f32, 60.0, 144.0] {
-        let mut b = Bin::new(dims.clone());
-        b.pull(Some(0.4));
-        b.pull(None);
-        let mut frames = 0;
-        let mut low = f32::MAX;
-        while b.update(0.0, 1.0 / hz) {
-            b.place(&shelved, 0.0, &mut out);
-            low = low.min(out[4].at.y);
-            frames += 1;
-            assert!(frames < 600);
-        }
-        let mut rest = Vec::new();
-        Bin::new(dims.clone()).place(&shelved, 0.0, &mut rest);
-        b.place(&shelved, 0.0, &mut out);
-        assert!((out[4].at - rest[4].at).length() < 1e-3 && low >= rest[4].at.y - 1e-3, "{hz}");
+/// The stage's eye and the middle of its view across, and the view at the row's plane (half its width
+/// and height) at 1280 × 800 and on a phone (390 × 844).
+const EYE: glam::Vec3 = glam::Vec3::new(0.11, -1.32, 54.0);
+const WIDE: (f32, f32) = (26.8, 16.75);
+const PHONE: (f32, f32) = (7.74, 16.75);
+/// Books and scenery may be this far into each other (a dust jacket's paper, rounding).
+const INTO: f32 = 0.03;
+
+/// A crate and its row, driven as the stage drives them, every frame checked: no book into another
+/// or into a plank.
+struct CrateRun {
+    bin: scenes::bin::Bin,
+    dims: Vec<scenes::Dims>,
+    drive: scenes::check::Drive,
+    placed: Vec<scenes::Placed>,
+    planks: Vec<scenes::Slab>,
+    frames: usize,
+}
+
+impl CrateRun {
+    fn new(dims: Vec<scenes::Dims>, selected: usize, view: (f32, f32), hz: f32) -> Self {
+        let mut bin = scenes::bin::Bin::new(dims.clone());
+        let zoom = bin.view(view.0, view.1);
+        let mut row =
+            Row::new(dims.iter().map(|d| d.width).collect(), selected).with_faces(bin.faces()).with_slots(bin.slots()).with_ends(false).with_lead_s(0.85);
+        row.view(view.1 / zoom, EYE.x, 800.0 / (2.0 * view.1) * zoom);
+        let planks = bin.planks();
+        Self { bin, dims, drive: scenes::check::Drive::new(row, hz), placed: Vec::new(), planks, frames: 0 }
     }
-    // Come forward to open, it is exactly where the row would put it.
-    let mut lead = shelved.clone();
-    lead[4].lead = 1.0;
-    bin.place(&lead, 0.0, &mut out);
-    assert_eq!(out[4], scenes::stance(&lead[4]));
+
+    /// The books' boxes and the planks' now, in the crate's own frame.
+    fn shot(&self) -> scenes::check::Shot {
+        use scenes::check::Obb;
+        let back = self.bin.world(&self.drive.shelved, EYE.x, EYE, glam::Quat::IDENTITY).inverse();
+        let home = |mut o: Obb| {
+            o.c = back.transform_point3(o.c);
+            o.r = glam::Mat3::from(back.matrix3) * o.r;
+            o
+        };
+        scenes::check::Shot {
+            books: self.placed.iter().zip(&self.dims).map(|(p, d)| home(Obb::of_book(p, d))).collect(),
+            scenery: self.planks.iter().map(Obb::of_slab).collect(),
+        }
+    }
+
+    fn run(&mut self, s: f32) {
+        let (bin, placed, dims, planks, frames) = (&mut self.bin, &mut self.placed, &self.dims, &self.planks, &mut self.frames);
+        let hz = self.drive.hz;
+        self.drive.run(s, &mut |row, shelved, dt| {
+            bin.update(row.lead(), dt);
+            bin.place(shelved, EYE.x, EYE, glam::Quat::IDENTITY, placed);
+            *frames += 1;
+            let world = bin.world(shelved, EYE.x, EYE, glam::Quat::IDENTITY);
+            let shot = scenes::check::Shot {
+                books: placed.iter().zip(dims).map(|(p, d)| scenes::check::Obb::of_book(p, d)).collect(),
+                scenery: planks.iter().map(|s| scenes::check::Obb::of_slab(&s.moved(&world))).collect(),
+            };
+            let (deep, i, j) = scenes::check::worst(&shot);
+            assert!(deep <= INTO, "{hz} Hz, frame {frames}: book {i} is {deep} into {j} (book {} in hand)", row.selected);
+        });
+    }
+
+    fn step_to(&mut self, to: usize, pace: f32) {
+        while self.drive.row.selected != to {
+            let dir = if to > self.drive.row.selected { 1 } else { -1 };
+            self.drive.row.step(dir, false);
+            self.run(pace);
+        }
+    }
+}
+
+#[test]
+fn a_crates_books_rest_face_to_face_on_its_floor_and_the_one_in_hand_stands_clear() {
+    use scenes::check::{into, studio, Obb};
+    for (rtl, view) in [(false, WIDE), (true, WIDE), (false, PHONE)] {
+        let dims = studio(rtl);
+        let n = dims.len();
+        let mut run = CrateRun::new(dims.clone(), 10, view, 60.0);
+        for sel in [10usize, 0, 14, n - 1, 17] {
+            run.step_to(sel, 0.2);
+            run.run(1.5);
+            let shot = run.shot();
+            let inside = run.bin.inside;
+            // (The floor is the first plank.)
+            let walls: Vec<&Obb> = shot.scenery.iter().skip(1).collect();
+            let up = |i: usize, o: &Obb| if dims[i].top { -o.r.x_axis } else { o.r.y_axis };
+            for (i, b) in shot.books.iter().enumerate() {
+                // On the floor, by its lower edge; inside the crate's sides.
+                let low = b.corners().iter().map(|c| c.y).fold(f32::MAX, f32::min);
+                assert!(low.abs() < 2e-3, "book {i} is {low} off the floor (book {sel} in hand)");
+                let (l, r) = b.span(glam::Vec3::X);
+                assert!(l > -0.5 * inside.x + 0.3 && r < 0.5 * inside.x - 0.3, "book {i} from {l} to {r} in a crate {} wide", inside.x);
+                if i == sel {
+                    // In hand: upright (within what it can stand at), clear of every other book and plank but the floor.
+                    assert!(up(i, b).y > 0.997, "{:?}", up(i, b));
+                    let near = shot.books.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, o)| into(b, o)).fold(f32::MIN, f32::max);
+                    assert!(near < -0.5, "book {i} in hand is {near} from the next book");
+                    continue;
+                }
+                // Resting: against its neighbour in the pack, face to face (or the end wall), touching.
+                let next = if i > sel { i + 1 } else { i.wrapping_sub(1) };
+                let lean = up(i, b).z;
+                assert!((lean.abs() - scenes::bin::LEAN.sin()).abs() < 1e-4 && (lean > 0.0) == (i < sel), "book {i} leans {lean}");
+                let on = shot.books.get(next).map_or(f32::MIN, |o| into(b, o)).max(walls.iter().map(|w| into(b, w)).fold(f32::MIN, f32::max));
+                assert!(on.abs() <= INTO, "book {i} is {on} from what it leans on (book {sel} in hand)");
+            }
+        }
+    }
+    // A crate is as long as its books need and no longer: the tightest book has the gap and its own
+    // leaning thickness between its two places; the walls come up past half the tallest book's reach.
+    let bin = scenes::bin::Bin::new(studio(false));
+    assert!(bin.inside.x > 20.0 && bin.inside.y > 8.5 && bin.inside.y < 10.0 && bin.inside.z > 100.0 && bin.inside.z < 150.0, "{}", bin.inside);
+    let few = scenes::bin::Bin::new(studio(false)[..6].to_vec());
+    assert!(few.inside.z < 50.0, "{}", few.inside);
+}
+
+#[test]
+fn a_crates_books_never_run_into_each_other_or_its_planks_flipped_hovered_pulled_or_opened() {
+    use scenes::check::{reading_room, studio, Obb};
+    for (hz, rtl, view) in [(30.0f32, false, WIDE), (60.0, false, WIDE), (144.0, false, WIDE), (60.0, true, PHONE)] {
+        let dims = studio(rtl);
+        let n = dims.len();
+        let mut run = CrateRun::new(dims.clone(), 10, view, hz);
+        run.run(0.2);
+        // The hint, then through every book both ways: one at a time, then as fast as the keys go.
+        run.drive.row.hint();
+        run.run(1.3);
+        run.step_to(0, 0.45);
+        run.step_to(n - 1, 0.16);
+        run.run(0.8);
+        run.step_to(8, 0.16);
+        run.run(0.8);
+        // A drag down the screen and a fling; a wheel gesture.
+        let mut now = run.drive.now;
+        run.drive.row.press(-400.0, 600.0, now, false);
+        for k in 0..14 {
+            now += 12.0;
+            run.drive.now = now;
+            run.drive.row.drag(-400.0 - 26.0 * k as f32, 600.0, now);
+            run.run(1.0 / hz);
+            now = run.drive.now;
+        }
+        run.drive.row.release(now);
+        run.run(1.4);
+        for k in 0..30 {
+            now = run.drive.now + 4.0;
+            run.drive.now = now;
+            run.drive.row.wheel(if k < 22 { 16.0 } else { -22.0 }, now);
+            run.run(1.0 / hz);
+        }
+        run.run(1.2);
+        // Every book hovered in turn (the one in hand takes no hover).
+        for i in 0..n {
+            run.drive.row.hover(Some(i));
+            run.run(0.25);
+        }
+        run.drive.row.hover(None);
+        run.run(0.5);
+        // A pull up on the book in hand: held, let go short of half way (it drops back, never below
+        // its place), then past it (it comes out to open).
+        let sel = run.drive.row.selected;
+        for k in 1..=10 {
+            run.bin.pull(Some(0.04 * k as f32));
+            run.run(0.03);
+        }
+        let held = run.placed[sel].at;
+        assert!(!run.bin.pull(None));
+        let rest = {
+            let mut b = scenes::bin::Bin::new(dims.clone());
+            b.view(view.0, view.1);
+            let mut out = Vec::new();
+            b.place(&run.drive.shelved, EYE.x, EYE, glam::Quat::IDENTITY, &mut out);
+            out[sel].at
+        };
+        assert!(held.y > rest.y + 1.5, "{held} {rest}");
+        let mut low = f32::MAX;
+        for _ in 0..(1.2 * hz) as usize {
+            run.run(1.0 / hz);
+            low = low.min((run.placed[sel].at - rest).dot(held - rest));
+        }
+        assert!(run.placed[sel].at.distance(rest) < 1e-3 && low > -1e-3, "{hz}: {low}");
+        // Opened and shut: the tallest, the widest, the thickest, a spiral-bound and the top-bound
+        // book, and the first and the last.
+        let by = |f: &dyn Fn(&scenes::Dims) -> f32| (0..n).max_by(|a, b| f(&dims[*a]).total_cmp(&f(&dims[*b]))).unwrap_or(0);
+        let picks = [
+            by(&|d| d.faced().size().y),
+            by(&|d| d.faced().size().x),
+            by(&|d| d.faced().size().z),
+            by(&|d| f32::from(u8::from(d.binding == 3))),
+            by(&|d| f32::from(u8::from(d.top))),
+            0,
+            n - 1,
+        ];
+        for (k, sel) in picks.into_iter().enumerate() {
+            run.step_to(sel, 0.2);
+            run.run(0.9);
+            if k == 0 {
+                for j in 1..=8 {
+                    run.bin.pull(Some(0.1 * j as f32));
+                    run.run(0.03);
+                }
+                assert!(run.bin.pull(None));
+            }
+            run.drive.row.free(true);
+            run.run(1.0);
+            // Come forward, it is exactly where the row would put it, and the crate and every other
+            // book have left the view (below it) and the room it opens in.
+            assert_eq!(run.drive.row.lead(), 1.0);
+            assert_eq!(run.placed[sel], scenes::stance(&run.drive.shelved[sel]));
+            let world = run.bin.world(&run.drive.shelved, EYE.x, EYE, glam::Quat::IDENTITY);
+            let room = reading_room(EYE.x);
+            let others = run.placed.iter().zip(&dims).enumerate().filter(|(i, _)| *i != sel).map(|(_, (p, d))| Obb::of_book(p, d));
+            for o in others.chain(run.planks.iter().map(|s| Obb::of_slab(&s.moved(&world)))) {
+                assert!(scenes::check::into(&o, &room) < -1.0);
+                let slope = view.1 / (EYE.z - ROW_Z);
+                assert!(o.corners().iter().all(|c| c.y - EYE.y < -slope * (EYE.z - c.z) - 1.0), "in view with book {sel} open");
+            }
+            run.run(1.5);
+            run.drive.row.free(false);
+            run.run(3.4);
+            assert_eq!(run.drive.row.lead(), 0.0);
+        }
+        assert!(run.frames > 1000);
+    }
 }
 
 #[test]
 fn a_spiral_bookcase_winds_its_books_up_round_the_column_and_hides_none_it_lets_be_picked() {
     use scenes::{spiral, spiral::Spiral, Dims};
-    let dims: Vec<Dims> = (0..30).map(|i| Dims { width: [2.2, 1.7, 2.9][i % 3], face: 15.0, height: 20.0, depth: 13.0 }).collect();
+    let dims: Vec<Dims> = (0..30).map(|i| Dims { width: [2.2, 1.7, 2.9][i % 3], face: 15.0, height: 20.0, depth: 13.0, ..Default::default() }).collect();
     let mut row = Row::new(dims.iter().map(|d| d.width).collect(), 10).with_ends(false);
     row.view(16.75 * 1.6, 0.11, 800.0 / 33.5);
     let spiral = Spiral::new(dims);

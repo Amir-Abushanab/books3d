@@ -7,32 +7,146 @@
 //! Pure maths, no GPU: the engine's scene parts draw what these return.
 
 use crate::shelf::{Shelved, ROW_Y};
-use glam::{Mat4, Quat, Vec3};
+use crate::{BOARD_OVERHANG, PAGE_WIDTH};
+use glam::{Affine3A, Mat4, Quat, Vec3};
+use std::f32::consts::FRAC_PI_2;
 
 pub mod babel;
 pub mod bin;
+#[cfg(test)]
+pub mod check;
 pub mod spiral;
 pub mod stack;
 
 /// One book's size on the shelf (world units): its spine's width, the room it takes face-out, its
-/// height and its depth (from the spine to the fore-edge).
+/// height and its depth (from the spine to the fore-edge), as a hardcover's boards would make them;
+/// and what its real shape departs from those by: how it is bound (the engine's `Design::binding`),
+/// whether it is bound along its top (drawn a quarter turn round, face-out) and whether it reads
+/// right to left (drawn mirrored).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Dims {
     pub width: f32,
     pub face: f32,
     pub height: f32,
     pub depth: f32,
+    pub binding: u8,
+    pub top: bool,
+    pub rtl: bool,
+}
+
+/// A box in some frame, from `lo` to `hi`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Solid {
+    pub lo: Vec3,
+    pub hi: Vec3,
+}
+
+impl Solid {
+    pub fn size(&self) -> Vec3 {
+        self.hi - self.lo
+    }
+    pub fn middle(&self) -> Vec3 {
+        0.5 * (self.lo + self.hi)
+    }
+}
+
+/// The reference book's height on the shelf (world): a book of another height is posed lower by half
+/// the difference, to stand on the row's seat.
+pub const REF_HEIGHT: f32 = 0.85 * (crate::PAGE_HEIGHT + 0.72);
+
+impl Dims {
+    /// The model's scale (world units to one of the book's own).
+    fn scale(&self) -> f32 {
+        self.depth / (PAGE_WIDTH + BOARD_OVERHANG)
+    }
+
+    /// The closed book's own box about the middle it is posed by, in its own frame: x from the spine
+    /// to the fore-edge, y up the spine, z out of the front board. Its thickness and height are the
+    /// binding's own (a paperback is thinner and shorter than its boards would be, a spiral's coil
+    /// thicker than its covers); toward the spine it is what the rounded back, the headbands or the
+    /// coil reach at most. The engine checks it against each binding's mesh.
+    pub fn solid(&self) -> Solid {
+        let s = self.scale();
+        // Half the thickness, the height as a share of the boards', and how far the spine stands out
+        // behind the block's edge (the book's own units, `w` across its boards).
+        let w = self.width / s;
+        let (thick, tall, back) = match self.binding {
+            // A paperback (and a zine): paper covers flush with the block.
+            1 | 2 => (0.5 * w - 0.17, 0.9696, 0.36),
+            // Spiral-bound: the coil, round the block.
+            3 | 4 => (0.5 * w + 0.101, if self.binding == 4 { 0.9865 } else { 0.9696 }, w + 0.181),
+            // Thread-bound, an accordion.
+            6 => (0.5 * w - 0.146, 0.9753, 0.36),
+            7 => (0.5 * w - 0.06, 0.9865, 0.36),
+            // Boards: the rounded back, with its headbands; a jacket's paper.
+            _ => (0.5 * w + 0.025, 1.0, 0.69 + 0.1875 * w),
+        };
+        let mid = 0.5 * PAGE_WIDTH;
+        let hy = 0.5 * self.height * tall;
+        Solid { lo: Vec3::new(-(back + mid) * s, -hy, -thick * s), hi: Vec3::new((PAGE_WIDTH + BOARD_OVERHANG - mid) * s, hy, thick * s) }
+    }
+
+    /// Its box as it is drawn face-out in a frame (x across, y up, z toward the viewer of its front
+    /// board), about its pose's middle: a top-bound book a quarter turn round (its binding up), a
+    /// right-to-left one mirrored (its spine to the right).
+    pub fn faced(&self) -> Solid {
+        let Solid { lo, hi } = self.solid();
+        if self.top {
+            Solid { lo: Vec3::new(lo.y, -hi.x, lo.z), hi: Vec3::new(hi.y, -lo.x, hi.z) }
+        } else if self.rtl {
+            Solid { lo: Vec3::new(-hi.x, lo.y, lo.z), hi: Vec3::new(-lo.x, hi.y, hi.z) }
+        } else {
+            Solid { lo, hi }
+        }
+    }
+
+    /// A face-out book placed by its own box: turned by `frame` (x across it, y up it, z out of its
+    /// front board, whichever way it is bound), the point `local` of its box (`faced`) at `at`.
+    pub fn facing(&self, frame: Quat, local: Vec3, at: Vec3) -> Placed {
+        // The stage turns a top-bound book a quarter about the view's axis after its pose: its pose is
+        // the frame's as seen through that turn.
+        let quarter = Quat::from_rotation_z(FRAC_PI_2);
+        let posed = if self.top { quarter * frame * quarter.inverse() } else { frame };
+        Placed { at: at - frame * local, frame: posed, turn: 1.0, pick: true, seat: 0.0 }
+    }
 }
 
 /// Where a scene puts a book: its middle (world), the frame it stands in (the row's book turned by
 /// it: identity stands it in the row), how far it is turned face-out in that frame (0 spine out … 1
-/// front board out) and whether the pointer can pick it.
+/// front board out), whether the pointer can pick it, and how far it is seated as the row seats its
+/// books (1: a book of another size is lowered to stand on the row's seat and set back to keep its
+/// spine in line; 0: `at` is its own middle, wherever the scene worked out its box goes).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placed {
     pub at: Vec3,
     pub frame: Quat,
     pub turn: f32,
     pub pick: bool,
+    pub seat: f32,
+}
+
+/// A piece of a scene's scenery: an oriented box (its middle and three half-axes), of a kind and a
+/// tint the scene's part draws by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Slab {
+    pub c: Vec3,
+    pub x: Vec3,
+    pub y: Vec3,
+    pub z: Vec3,
+    pub kind: u8,
+    pub tint: f32,
+}
+
+impl Slab {
+    /// An upright box: its middle and half its size.
+    pub fn new(c: Vec3, half: Vec3, kind: u8, tint: f32) -> Self {
+        Self { c, x: Vec3::X * half.x, y: Vec3::Y * half.y, z: Vec3::Z * half.z, kind, tint }
+    }
+
+    /// Moved by `m`.
+    pub fn moved(&self, m: &Affine3A) -> Self {
+        Self { c: m.transform_point3(self.c), x: m.transform_vector3(self.x), y: m.transform_vector3(self.y), z: m.transform_vector3(self.z), ..*self }
+    }
 }
 
 /// What a scene gives the stage each frame: the books' places, their tilt toward the pointer, the
@@ -59,7 +173,7 @@ impl Frame {
 
 /// Where the row puts a book: identity frame, on the row's seat.
 pub fn stance(b: &Shelved) -> Placed {
-    Placed { at: Vec3::new(b.x, ROW_Y, b.z), frame: Quat::IDENTITY, turn: b.turn, pick: true }
+    Placed { at: Vec3::new(b.x, ROW_Y, b.z), frame: Quat::IDENTITY, turn: b.turn, pick: true, seat: 1.0 }
 }
 
 /// `a` carried `w` of the way to `b` (exactly `b` at 1, exactly `a` at 0).
@@ -70,7 +184,13 @@ pub fn carry(a: Placed, b: Placed, w: f32) -> Placed {
     if w <= 0.0 {
         return a;
     }
-    Placed { at: a.at.lerp(b.at, w), frame: a.frame.slerp(b.frame, w), turn: a.turn + (b.turn - a.turn) * w, pick: a.pick && b.pick }
+    Placed {
+        at: a.at.lerp(b.at, w),
+        frame: a.frame.slerp(b.frame, w),
+        turn: a.turn + (b.turn - a.turn) * w,
+        pick: a.pick && b.pick,
+        seat: a.seat + (b.seat - a.seat) * w,
+    }
 }
 
 /// The exact step of a critically damped spring (angular frequency `omega`) of value `x` and speed

@@ -19,12 +19,12 @@ set -e
 cd "$(dirname "$0")"
 WASM=../../target/wasm32-unknown-unknown/web/books3d_web.wasm
 OUT=../../packages/core/wasm
-BUDGET_pkg=${BUDGET_pkg:-121500}
-BUDGET_pkg_webgl=${BUDGET_pkg_webgl:-760400}
+BUDGET_pkg=${BUDGET_pkg:-121700}
+BUDGET_pkg_webgl=${BUDGET_pkg_webgl:-760800}
 # Each chunk's budget, the same in both builds (a shared chunk_<n> takes BUDGET_chunk).
 BUDGET_split_shelf=${BUDGET_split_shelf:-7000}
 BUDGET_split_stack=${BUDGET_split_stack:-3300}
-BUDGET_split_bin=${BUDGET_split_bin:-3150}
+BUDGET_split_bin=${BUDGET_split_bin:-7300}
 BUDGET_split_spiral=${BUDGET_split_spiral:-2250}
 BUDGET_split_babel=${BUDGET_split_babel:-4300}
 BUDGET_split_spin=${BUDGET_split_spin:-2600}
@@ -37,8 +37,8 @@ BUDGET_split_scroll=${BUDGET_split_scroll:-2200}
 BUDGET_split_strip=${BUDGET_split_strip:-6600}
 # The rounded blocks, which the `binding` and `thumbs` parts share; any other shared chunk.
 BUDGET_chunk_binding_thumbs=${BUDGET_chunk_binding_thumbs:-3800}
-# The scenes' scenery (boxes, their shader and pipeline) and the scenes' shared code.
-BUDGET_chunk_babel_bin_spiral_stack=${BUDGET_chunk_babel_bin_spiral_stack:-4700}
+# The scenes' scenery (boxes and shades, their shader and pipelines) and the scenes' shared code.
+BUDGET_chunk_babel_bin_spiral_stack=${BUDGET_chunk_babel_bin_spiral_stack:-5800}
 BUDGET_chunk=${BUDGET_chunk:-1000}
 # Panic messages carry the source paths of the crates they come from: drop the machine-specific
 # prefixes, which shortens them and makes the build the same on every machine.

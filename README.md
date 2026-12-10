@@ -97,7 +97,7 @@ Each entry in `books` takes a book's design and content fields (`{ cover: "#2b33
 | --- | --- |
 | `"row"` (default) | Spine-out in one row, the book in hand turned face-out in its place. |
 | `"stack"` | Lying in piles of up to seven on a table, spines out. The track runs up each pile and on to the next; the book in hand slides out, its cover tipped up, and the books above it settle into the gap. Steps with the up and down keys and an upright drag or wheel too. |
-| `"crate"` | Face-forward in a crate seen from above, flipped through as records are: the books before the one in hand lean forward, it stands up showing its cover. A drag down flicks forward; press the book in hand and pull it up to take it out and open it. |
+| `"crate"` | Face-forward in a long wooden crate seen from a three-quarter angle (up the screen on a phone), flipped through as records are: the books behind the one in hand lean back face to face, those flipped past lean forward the same way, and the one in hand stands upright in the gap between them, turned a little to the viewer. A step tips it forward onto the front pack and stands the next one up. A drag down flicks forward; press the book in hand and pull it up to take it out and open it, the crate swinging down out of view under it. |
 | `"spiral"` | On a shelf winding up round a column. The bookcase turns, and sinks as it turns, to bring the book in hand round to the front face-out. |
 | `"babel"` | On the eye-level shelf of a hexagonal gallery of the Library of Babel: five shelves of books on its walls, a vestibule with a spiral stair, two lamps. The camera stands back to show the room and comes in as the book opens. |
 
@@ -467,8 +467,8 @@ What a book downloads of the WebGPU build's wasm, gzipped:
 | --- | --- |
 | An open hardcover | The main module, 121 KB |
 | A closed book | + `spin`, 2.6 KB |
-| A shelf | + `shelf`, 6.9 KB, and the parts its books draw |
-| A shelf's scene | + its part: `stack` 3.2 KB, `bin` (a crate) 3.0 KB, `spiral` 2.1 KB, `babel` 4.1 KB; and the scenes' scenery, 4.6 KB |
+| A shelf | + `shelf`, 7.0 KB, and the parts its books draw |
+| A shelf's scene | + its part: `stack` 3.1 KB, `bin` (a crate) 7.2 KB, `spiral` 2.1 KB, `babel` 4.2 KB; and the scenes' scenery, 5.7 KB |
 | Read mode on a phone | + `read`, 3.2 KB |
 | Ribbons, headbands, a jacket, a top binding, or a paperback | + `details`, 4.8 KB |
 | Clasps or bosses | + `metal`, 3.5 KB |

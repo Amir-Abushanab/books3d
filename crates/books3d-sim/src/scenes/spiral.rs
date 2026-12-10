@@ -58,7 +58,7 @@ impl Spiral {
             let inset = 0.5 * (d.depth + (d.width - d.depth) * b.turn);
             let r = RADIUS - inset + OUT * b.share + HOVER * b.pop;
             let at = a + Vec3::new(r * theta.sin(), ROW_Y + Self::rise(theta), r * theta.cos());
-            let own = Placed { at, frame: Quat::from_rotation_y(theta), turn: b.turn, pick: theta.cos() > HIDDEN };
+            let own = Placed { at, frame: Quat::from_rotation_y(theta), turn: b.turn, pick: theta.cos() > HIDDEN, seat: 1.0 };
             out.push(carry(own, stance(b), b.lead));
         }
     }

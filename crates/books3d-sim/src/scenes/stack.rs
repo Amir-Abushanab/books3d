@@ -149,7 +149,7 @@ impl Stack {
             let x = centre + self.piles[self.pile[i]] - px + 0.3 * jitter(i, 1);
             let y = TABLE_Y - py + self.lift[i] - self.drop[i] + RISE * s;
             let frame = Quat::from_rotation_y(0.05 * jitter(i, 2)) * Quat::from_rotation_z(FRAC_PI_2) * Quat::from_rotation_y(-TIP * s);
-            let own = Placed { at: Vec3::new(x, y, PILE_Z + slide), frame, turn: 0.0, pick: true };
+            let own = Placed { at: Vec3::new(x, y, PILE_Z + slide), frame, turn: 0.0, pick: true, seat: 1.0 };
             out.push(carry(own, stance(b), b.lead));
         }
     }

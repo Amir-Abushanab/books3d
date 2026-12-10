@@ -143,7 +143,8 @@ pub(crate) trait Shelf {
     /// How far the selected book has come forward to open (1: its boards may swing).
     fn lead(&self) -> f32;
     /// A book's pose where the scene put it (`b`): its middle and rotation, lowered by `drop` in its
-    /// frame and set back by `recess` while it stands spine-out, turned face-out as far as it is and
+    /// frame and set back by `recess` while it stands spine-out (as far as it is seated as the row's
+    /// books are, `Placed::seat`), turned face-out as far as it is and
     /// tilted after the pointer. The stage draws a right-to-left (`rtl`) book mirrored in x through
     /// its middle; in a frame other than the row's it should be mirrored in that frame's own plane,
     /// so it is posed in the frame's mirror image instead (a book only comes into hand in the row's
@@ -151,10 +152,11 @@ pub(crate) trait Shelf {
     fn pose(&self, b: &scenes::Placed, f: &scenes::Frame, drop: f32, recess: f32, rtl: bool) -> (glam::Vec3, glam::Quat) {
         let rot = glam::Quat::from_rotation_y(0.5 * std::f32::consts::PI * (1.0 - b.turn));
         let frame = if rtl && b.frame.w < 1.0 { glam::Quat::from_xyzw(b.frame.x, -b.frame.y, -b.frame.z, b.frame.w) } else { b.frame };
-        (b.at + b.frame * glam::Vec3::new(0.0, -drop, -recess * (1.0 - b.turn)), frame * f.tilt * rot)
+        (b.at + b.frame * glam::Vec3::new(0.0, -drop, -recess * (1.0 - b.turn)) * b.seat, frame * f.tilt * rot)
     }
     /// Draws its scenery in the book pass, after the books, making its pipelines the first time (for
-    /// a target of `format`, the pass's first bind group, bound, of `layout`).
+    /// a target of `format`, the pass's first bind group, bound, of `layout`); or, `cast`, into the
+    /// shadow map a shadow pass is drawing, after the books.
     fn draw(
         &mut self,
         _device: &wgpu::Device,
@@ -162,6 +164,7 @@ pub(crate) trait Shelf {
         _format: wgpu::TextureFormat,
         _layout: &wgpu::BindGroupLayout,
         _pass: &mut wgpu::RenderPass<'_>,
+        _cast: bool,
     ) {
     }
 }

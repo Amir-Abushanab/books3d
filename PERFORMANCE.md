@@ -307,6 +307,11 @@ just above it:
 | | `shelf` | 6,888 / 6,902 | 6,938 / 6,946 |
 | | `babel` (new) | | 4,144 / 4,141 |
 | | shared: the scenes' scenery (now with rows of spines and a far fog) and adapter (`babel`, `bin`, `spiral`, `stack`) | 4,210 / 4,249 | 4,587 / 4,614 |
+| The crate made a rigid long box whose books rest on each other by their real shapes; scenery casts shadows, and has shades that catch them | main module | 121,431 / 760,329 | 121,607 / 760,753 |
+| | `shelf` | 6,938 / 6,946 | 6,954 / 6,965 |
+| | `bin` | 3,013 / 3,016 | 7,208 / 6,943 |
+| | `spiral`, `babel` (their draw's new argument) | 2,114 / 2,102, 4,144 / 4,141 | 2,142 / 2,131, 4,201 / 4,202 |
+| | shared: the scenes' scenery (now casting shadows, with shades) and what the scenes place books by | 4,587 / 4,614 | 5,722 / 5,738 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split
@@ -331,6 +336,17 @@ the float functions' large-argument reduction (1,081 raw bytes, shared with the 
 and cosine), and its placing repeated the row's (a `Vec` extend both parts then shared). Its zoom is a
 constant scale now, and the row's own placing stands; the main module took 54 B with it.
 
+The crate's second pass was for how it looks and moves, not its size: the lazy parts were let grow
+(the `bin` part's budget from 3,150 to 7,300, the scenes' shared chunk's from 4,700 to 5,800). The
+`bin` part now works out a rigid crate from its books' real boxes (each binding's own thickness and
+height, a spiral's coil, a top-bound or right-to-left book's turn), each book's two resting places and
+its stand in hand, the flip between them, the view that follows the gap, the swing out of view as a
+book comes out, and its planks; the shared chunk gained the boxes' shadow-casting pipeline, the
+shades (a second, blended pipeline and fragment shader) and the books' boxes. The main module took
+176 B (WebGPU; its budget from 121,500 to 121,700, the WebGL one's from 760,400 to 760,800): a scene's
+scenery is drawn into the shadow passes too (one more call, with the pass), and each book's binding
+and whether it is top-bound or right to left go to its scene with its size.
+
 Frame times while the shelf steps (Book Studio's 21 books, 1280 × 800, DPR 2, Chromium on an Apple
 Silicon Mac with a 120 Hz screen, an arrow key every 250 ms for 6 s), median (p95), ms:
 
@@ -338,12 +354,14 @@ Silicon Mac with a 120 Hz screen, an arrow key every 250 ms for 6 s), median (p9
 | --- | --- | --- |
 | Row | 8.3 (10.3) | 16.6 (41.6) |
 | Stack | 8.3 (10.2) | 8.4 (25.0) |
-| Crate | 8.3 (10.2) | 8.4 (25.1) |
+| Crate | 8.3 (10.4) | 10.4 (33.3) |
 | Spiral bookcase | 8.3 (10.2) | 25.0 (84 to 92) |
 | Library of Babel | 8.3 (10.0) | 8.4 (24.4) |
 
 WebGPU keeps up with the screen in every scene. On WebGL the stack, the crate and Babel show their
-books smaller than the row does, so less of the cover shading, the WebGL frame's largest cost; the
+books smaller than the row does, so less of the cover shading, the WebGL frame's largest cost (the
+crate, measured again after it was rebuilt with its books nearer and its scenery in the shadow pass,
+is the one that shows the most cover); the
 spiral bookcase shows nearly every book's boards at an angle as well as its spine, and is GPU-bound at
 25 ms. Not its scenery (drawn or not, the same) nor the books behind the column (moved out of view,
 23.7 ms): the boards' shading. Its p95 frames are the book coming into hand, as the row's are.

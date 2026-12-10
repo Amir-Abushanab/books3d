@@ -470,6 +470,23 @@ struct Slot {
 }
 
 impl Slot {
+    /// Its size on a shelf (world units), and what a scene needs to know of its shape.
+    fn dims(&self) -> books3d_sim::scenes::Dims {
+        let (size, stretch) = (self.design.size * MODEL_SCALE, self.design.stretch);
+        let top = self.design.details[8] > 0.5;
+        // A top-bound book face-out is turned a quarter: as wide as its page is tall.
+        let turned = if top { stretch * PAGE_HEIGHT / PAGE_WIDTH } else { 1.0 };
+        books3d_sim::scenes::Dims {
+            width: 2.0 * (self.book.stack_half() + BOARD_GAP + BOARD) * size,
+            face: books3d_sim::FACE_WIDTH * self.design.size * turned,
+            height: (PAGE_HEIGHT + 2.0 * BOARD_SQUARE) * stretch * size,
+            depth: (PAGE_WIDTH + BOARD_OVERHANG) * size,
+            binding: if self.design.zine { 2 } else { self.design.binding },
+            top,
+            rtl: self.design.rtl,
+        }
+    }
+
     fn new(design: Design, params: Params, reduced: bool) -> Self {
         let book = Stage::make_book(&design, design.page, params, reduced);
         Self {
@@ -613,22 +630,8 @@ impl Stage {
         }
         let slots: Vec<Slot> = designs.into_iter().map(|d| Slot::new(Design { open: false, clasp_open: 0.0, ..d }, params, false)).collect();
         // Packed by their spines' widths; a scene lays them out by their whole size.
-        let (mut widths, mut faces, mut dims) = (Vec::new(), Vec::new(), Vec::new());
-        for s in &slots {
-            let (size, stretch) = (s.design.size * MODEL_SCALE, s.design.stretch);
-            let width = 2.0 * (s.book.stack_half() + BOARD_GAP + BOARD) * size;
-            widths.push(width);
-            // A top-bound book face-out is turned a quarter: as wide as its page is tall.
-            let turned = if s.design.details[8] > 0.5 { stretch * PAGE_HEIGHT / PAGE_WIDTH } else { 1.0 };
-            let face = books3d_sim::FACE_WIDTH * s.design.size * turned;
-            faces.push(face);
-            dims.push(books3d_sim::scenes::Dims {
-                width,
-                face,
-                height: (PAGE_HEIGHT + 2.0 * BOARD_SQUARE) * stretch * size,
-                depth: (PAGE_WIDTH + BOARD_OVERHANG) * size,
-            });
-        }
+        let dims: Vec<_> = slots.iter().map(Slot::dims).collect();
+        let (widths, faces) = (dims.iter().map(|d| d.width).collect(), dims.iter().map(|d| d.face).collect());
         let row = parts::shelf().map(|k| (k.new)(scene, widths, faces, dims, selected));
         Ok(Self::with(device, queue, format, slots, row, selected))
     }

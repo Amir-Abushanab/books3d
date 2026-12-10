@@ -74,8 +74,9 @@ impl Scene for Case {
         format: wgpu::TextureFormat,
         layout: &wgpu::BindGroupLayout,
         pass: &mut wgpu::RenderPass<'_>,
+        cast: bool,
     ) {
-        self.wood.draw(device, queue, format, layout, pass);
+        self.wood.draw(device, queue, format, layout, pass, cast);
     }
 }
 

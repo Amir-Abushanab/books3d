@@ -17,7 +17,7 @@ const SAMPLES: u32 = 4;
 /// The live leaves' polygon-offset slope factor (their units come per leaf, in the vertex shader).
 const LEAF_SLOPE: f32 = -1.5;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
+pub(crate) const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 /// The leaf mesh: 48 × 73 segments (49 × 74 vertices) per face.
 pub(crate) const COLS: u32 = 48;
 const SPOT_SHADOW_SIZE: u32 = 2048;
@@ -75,7 +75,7 @@ pub(crate) struct BookData {
 
 /// Books drawn at once (`MAX_BOOKS` in book.wgsl).
 pub(crate) const MAX_BOOKS: usize = 32;
-const BOOKS_SIZE: u64 = (MAX_BOOKS * size_of::<BookData>()) as u64;
+pub(crate) const BOOKS_SIZE: u64 = (MAX_BOOKS * size_of::<BookData>()) as u64;
 
 /// What a range of mesh vertices is drawn with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -748,7 +748,7 @@ impl Renderer {
         width: u32,
         height: u32,
         frame: &Frame<'_>,
-        scenery: Option<&mut (dyn crate::parts::Shelf + 'static)>,
+        mut scenery: Option<&mut (dyn crate::parts::Shelf + 'static)>,
     ) {
         let (width, height) = (width.max(1), height.max(1));
         if frame.shadow_size != self.shadow_size {
@@ -832,6 +832,10 @@ impl Renderer {
             if self.fixed_len > 0 {
                 pass.set_vertex_buffer(0, self.fixed.slice(..fixed_bytes));
                 pass.draw(0..self.fixed_len, 0..1);
+            }
+            // A shelf's scene's scenery casts its shadow too.
+            if let Some(s) = &mut scenery {
+                s.draw(device, queue, self.format, &self.main_layout, &mut pass, true);
             }
             pass.set_pipeline(if frame.vellum { &p.vellum[4] } else { &p.leaf_shadow });
             pass.set_vertex_buffer(0, self.grid.slice(..));
@@ -920,7 +924,7 @@ impl Renderer {
             }
             // A shelf's scene's scenery, after the books.
             if let Some(s) = scenery {
-                s.draw(device, queue, self.format, &self.main_layout, &mut pass);
+                s.draw(device, queue, self.format, &self.main_layout, &mut pass, false);
             }
             if frame.wall {
                 pass.set_pipeline(&p.wall);

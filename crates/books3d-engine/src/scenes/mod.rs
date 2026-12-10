@@ -40,7 +40,7 @@ pub(crate) trait Scene: 'static {
     /// Places the books (from `f.shelved`), and sets the camera and the wall; `centre`: the view's
     /// middle across.
     fn place(&mut self, f: &mut scenes::Frame, centre: f32);
-    /// Draws its scenery (`parts::Shelf::draw`).
+    /// Draws its scenery, or casts its shadow (`parts::Shelf::draw`).
     fn draw(
         &mut self,
         _device: &wgpu::Device,
@@ -48,6 +48,7 @@ pub(crate) trait Scene: 'static {
         _format: wgpu::TextureFormat,
         _layout: &wgpu::BindGroupLayout,
         _pass: &mut wgpu::RenderPass<'_>,
+        _cast: bool,
     ) {
     }
 }
@@ -178,7 +179,65 @@ impl<S: Scene> Shelf for Shown<S> {
         format: wgpu::TextureFormat,
         layout: &wgpu::BindGroupLayout,
         pass: &mut wgpu::RenderPass<'_>,
+        cast: bool,
     ) {
-        self.scene.draw(device, queue, format, layout, pass);
+        self.scene.draw(device, queue, format, layout, pass, cast);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{mesh, Design, Part, Slot, ACCORDION, BOARD_BOOK, DETAILS, MODEL_SCALE, PAPERBACK, SPIRAL, SPIRAL_BOARDS, STAB};
+    use books3d_sim::{Params, PAGE_WIDTH};
+    use glam::Vec3;
+
+    /// The scenes place the books by their boxes (`Dims::solid`): every binding's closed mesh must
+    /// lie inside its box, and fill it through its thickness and up its height, where books rest on
+    /// each other and on what they stand on.
+    #[test]
+    fn a_books_box_on_the_shelf_holds_its_mesh_whatever_its_binding() {
+        for p in Part::DRAWN {
+            pollster::block_on(crate::load(p)).expect("part");
+        }
+        let base = Design { open: false, page: 6, ..Design::default() };
+        let with = |i: usize, v: f32| {
+            let mut d = DETAILS;
+            d[i] = v;
+            d
+        };
+        let list: Vec<(&str, Design)> = vec![
+            ("a hardcover", Design { thickness: 2.4, leaves: 110, ..base.clone() }),
+            ("a thick one", Design { thickness: 3.55, leaves: 160, ..base.clone() }),
+            ("a thin one", Design { thickness: 1.0, leaves: 40, ..base.clone() }),
+            ("a flat back", Design { thickness: 3.4, leaves: 150, details: with(6, 0.0), ..base.clone() }),
+            ("headbands", Design { thickness: 2.4, leaves: 110, details: with(5, 5.0), ..base.clone() }),
+            ("a ribbon", Design { thickness: 2.4, leaves: 110, details: with(4, 5.0), ..base.clone() }),
+            ("a jacket", Design { thickness: 2.4, leaves: 90, details: with(7, 1.0), ..base.clone() }),
+            ("a paperback", Design { thickness: 1.6, leaves: 110, binding: PAPERBACK, ..base.clone() }),
+            ("a spiral", Design { thickness: 1.0, leaves: 50, binding: SPIRAL, ..base.clone() }),
+            ("a spiral in boards", Design { thickness: 1.4, leaves: 70, binding: SPIRAL_BOARDS, ..base.clone() }.with_aspect(0.8)),
+            ("a top-bound pad", Design { thickness: 1.2, leaves: 40, binding: SPIRAL_BOARDS, details: with(8, 1.0), ..base.clone() }.with_aspect(1.0 / 1.4)),
+            ("a board book", Design { thickness: 3.6, leaves: 10, binding: BOARD_BOOK, ..base.clone() }.with_aspect(1.0)),
+            ("a landscape book", Design { thickness: 2.2, leaves: 90, ..base.clone() }.with_aspect(1.35)),
+            ("a tall book", Design { thickness: 2.6, leaves: 120, ..base.clone() }.with_aspect(0.5)),
+            ("a thread-bound book", Design { thickness: 1.5, leaves: 60, binding: STAB, ..base.clone() }),
+            ("an accordion", Design { thickness: 1.5, leaves: 20, binding: ACCORDION, ..base.clone() }),
+            ("a zine", Design { thickness: 0.35, leaves: 12, zine: true, ..base }),
+        ];
+        for (name, design) in list {
+            let slot = Slot::new(design, Params::default(), false);
+            let mut m = Vec::new();
+            mesh::book_mesh(&slot.book, &slot.design, &|_| -1.0, &mut m);
+            // The mesh as it is posed: about the closed book's middle, at its scale.
+            let s = slot.design.size * MODEL_SCALE;
+            let posed = |v: &mesh::Vertex| Vec3::new((v.a0[0] - 0.5 * PAGE_WIDTH) * s, v.a0[1] * s * slot.design.stretch, v.a0[2] * s);
+            let (lo, hi) = m.iter().map(posed).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
+            let b = slot.dims().solid();
+            assert!(lo.cmpge(b.lo - 0.03).all() && hi.cmple(b.hi + 0.03).all(), "{name}: its mesh from {lo} to {hi}, its box from {} to {}", b.lo, b.hi);
+            // Through its thickness and up its height the box is the mesh's own (a ribbon's tail aside).
+            for (got, want) in [(b.hi.z, hi.z), (-b.lo.z, -lo.z), (b.hi.y, hi.y), (-b.lo.y, -lo.y)] {
+                assert!(got - want < 0.05, "{name}: its box reaches {got} where its mesh reaches {want}");
+            }
+        }
     }
 }
