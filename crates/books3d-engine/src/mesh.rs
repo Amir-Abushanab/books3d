@@ -157,7 +157,7 @@ fn chunk_grid(book: &Book) -> Option<[Vec<Vec3>; 3]> {
 /// page store (`layer_of` a page id). The chunk is drawn in front of the stacks it leaves (a
 /// stronger depth bias: factor −1.5, −160 units, against the blocks' 1, 4). Its faces come last;
 /// returns how many vertices they are, as the slope factor is its own pipeline's.
-pub(crate) fn block_faces(book: &Book, _: &crate::Design, layer_of: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> u32 {
+pub(crate) fn block_faces(book: &Book, design: &crate::Design, layer_of: &dyn Fn(f32) -> f32, out: &mut Vec<Vertex>) -> u32 {
     let h = PAGE_HEIGHT;
     let leaves = book.leaf_count();
     let zine = book.paper_covers();
@@ -177,6 +177,12 @@ pub(crate) fn block_faces(book: &Book, _: &crate::Design, layer_of: &dyn Fn(f32)
             let prof = &b.layers[layer];
             let leaf = if back { b.hi - 1 } else { b.lo };
             let (shown, under) = (page_id(leaf, leaves, !back, zine), page_id(leaf, leaves, back, zine));
+            // A pad's card cover turning over with the leaves under it is under its board (the
+            // `binding` part's): its own outside, drawn in front of the stacks as a chunk's faces are,
+            // came through the board in ragged streaks.
+            if side == 2 && shown < -1.5 && design.binding == crate::SPIRAL_BOARDS {
+                continue;
+            }
             let bleed = if shown < 0.0 { 0.0 } else { 1.0 };
             let page = [shown, under, if back { 1.0 } else { 0.0 }, pack_layers(layer_of(shown), layer_of(under))];
             let s = if back { -1.0 } else { 1.0 };

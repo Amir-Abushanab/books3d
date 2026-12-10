@@ -179,9 +179,14 @@ fn coil(book: &Book, out: &mut Vec<Vertex>) {
 /// turn rigidly, the front board lying under the left-hand stack), else away from the book's middle.
 fn cover_boards(book: &Book, thick: f32, faces: bool, out: &mut Vec<Vertex>) {
     let last = book.leaf_count() - 1;
-    let centre = middle(book);
+    let chunk = book.block(2);
     for (leaf, kind) in [(0usize, 0.0), (last, 4.0)] {
         let Some(profile) = face_of(book, leaf, faces) else { continue };
+        // Its outside faces away from the book's middle, or from the middle of the chunk it turns over
+        // in. (A cover turning over with the leaves under it had no board: the book opened at a page
+        // further in showed its cover's cloth and foil turn to bare printed card the frame the pages
+        // started, until they landed.)
+        let centre = if chunk.hi > chunk.lo && (chunk.lo..chunk.hi).contains(&leaf) { chunk.layers[1][BLOCK_NODES / 2] } else { middle(book) };
         let n = profile.len();
         let t = (profile[n - 1] - profile[0]).normalize_or(Vec2::X);
         let mut nrm = Vec2::new(-t.y, t.x);
@@ -207,7 +212,7 @@ fn middle(book: &Book) -> Vec2 {
 }
 
 /// Where the first or last leaf lies this frame, from the spine to the fore-edge: live, or the outer
-/// face of the block it is in (none while it is hidden in a chunk). `shown`: a live leaf only while the
+/// face of the block it is in, or of the chunk it is turning over in. `shown`: a live leaf only while the
 /// leaves are drawn (shut, the halves of the block hold them all).
 fn face_of(book: &Book, leaf: usize, shown: bool) -> Option<Vec<Vec2>> {
     let (l, r) = (book.block(0), book.block(1));
@@ -218,7 +223,9 @@ fn face_of(book: &Book, leaf: usize, shown: bool) -> Option<Vec<Vec2>> {
     } else if r.hi > r.lo && (r.lo == leaf || r.hi == leaf + 1) {
         Some(r.layers[if r.hi == leaf + 1 { 2 } else { 0 }].to_vec())
     } else {
-        None
+        // Turning over with others: the outer face of their chunk (its first leaf's is its first layer).
+        let c = book.block(2);
+        (c.hi > c.lo && (c.lo == leaf || c.hi == leaf + 1)).then(|| c.layers[if c.lo == leaf { 0 } else { 2 }].to_vec())
     }
 }
 
