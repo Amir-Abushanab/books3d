@@ -46,7 +46,8 @@ struct Globals {
     bounce2: vec4<f32>,
     // Page Blinn-Phong: rgb specular colour, w shininess.
     page_spec: vec4<f32>,
-    // x: page reflectiveness; y, z: cloth weave counts across and up a board.
+    // x: page reflectiveness; y, z: cloth weave counts across and up a board; w: paper's exposure
+    // (1 with the book open: the browsing lights alone would burn white paper out).
     misc: vec4<f32>,
     // The spot's shadow (dark theme): its camera, and bias (depth units), normal bias, PCF radius,
     // 1 when on.
@@ -839,6 +840,9 @@ fn page(in: PageOut) -> vec4<f32> {
     let bot = smoothstep(eb, 0.0, in.uv.y) * max(0.0, -dot(v, edge_b));
     let e = max(fore, max(topm, bot));
     c = mix(c, c * mix(1.4, 0.7, abs(dot(n, v))), e);
+    // Paper's exposure while the boards swing (`g.misc.w`); a paper cover's outside and a scroll's
+    // sheet, which show while the book is shut, take the lights as the boards do.
+    c *= select(g.misc.w, 1.0, in.page.x < -1.5 || sheet);
 
     return vec4<f32>(raw_out(c), 1.0);
 }
@@ -894,7 +898,7 @@ fn fs_gold(in: PageOut) -> @location(0) vec4<f32> {
     let spine = select(mix(page_uv.x, 1.0 - page_uv.x, in.page.z), 1.0, in.misc.x < 0.0);
     let band = 1.0 - smoothstep(0.0, 0.14, spine);
     let core = 1.0 - smoothstep(0.0, 0.045, spine);
-    c *= 1.0 - min(0.6, 0.18 * band * band + 0.34 * core * core * core);
+    c *= (1.0 - min(0.6, 0.18 * band * band + 0.34 * core * core * core)) * g.misc.w;
     return vec4<f32>(raw_out(c), gold);
 }
 

@@ -399,6 +399,19 @@ fn mix_lights(a: &Preset, b: &Preset, t: f32) -> Lights {
     }
 }
 
+/// How bright lights make white paper facing `n` at its brightest (its luma, but for π): the ambient
+/// light, the spot's pool, and the key and the sun at `gain`, their places moved by `shift`, each
+/// with its sheen toward a viewer in front (the page shader's Blinn-Phong: 0.44 is π times its
+/// strength at the peak).
+#[inline(never)]
+fn paper_light(l: &Lights, n: Vec3, shift: Vec3, gain: f32) -> f32 {
+    let on = |at: Vec3| {
+        let d = (at + shift).normalize();
+        n.dot(d).max(0.0) * (1.0 + 0.44 * n.dot((d + Vec3::Z).normalize()).max(0.0).powi(12))
+    };
+    (l.ambient + l.spot + gain * (l.key * on(l.key_pos) + l.sun * on(l.sun_pos))).dot(Vec3::new(0.2126, 0.7152, 0.0722))
+}
+
 fn linear(hex: u32) -> Vec3 {
     let c = |v: u32| {
         let c = (v & 255) as f32 / 255.0;
@@ -458,6 +471,8 @@ struct Slot {
     view_rot: Mat4,
     /// Whether it is drawn turned a quarter.
     turned: bool,
+    /// Which way its pages face, lying flat in it (the world's; its page frame's yaw left out).
+    facing: Vec3,
     /// Its mesh while at rest, built once.
     mesh: Option<(Vec<Vertex>, [u32; 5])>,
     /// Whether it has pages of its own (else the placeholder art), each content page's layer in the
@@ -497,6 +512,7 @@ impl Slot {
             view: Mat4::IDENTITY,
             view_rot: Mat4::IDENTITY,
             turned: false,
+            facing: Vec3::Z,
             mesh: None,
             content: false,
             layers: Vec::new(),
@@ -1151,6 +1167,7 @@ impl Stage {
                 * Mat4::from_translation(centre)
                 * yaw;
             slot.rot = Mat4::from_quat(pose.rot) * yaw;
+            slot.facing = pose.rot * Vec3::Z;
         }
     }
 
@@ -1767,8 +1784,12 @@ impl Stage {
 
     /// The presets for this frame: browsing blended into look-inside as the boards swing.
     fn lights(&self) -> Lights {
+        self.lights_at(self.book().cover_progress())
+    }
+
+    /// The presets with the boards `v` of the way open.
+    fn lights_at(&self, v: f32) -> Lights {
         let (base, inside) = if self.design().dark { (&BROWSE_DARK, &LOOK_DARK) } else { (&BROWSE, &LOOK) };
-        let v = self.book().cover_progress();
         mix_lights(base, inside, if v > 0.001 { books3d_sim::smoothstep01(v) } else { 0.0 })
     }
 
@@ -1803,6 +1824,28 @@ impl Stage {
         let key_color = p.key * gain;
         let sun_dir = (p.sun_pos + Vec3::new(px * lift, py * lift, z_push)).normalize();
         let sun_color = p.sun * gain;
+        // Paper's exposure. The browsing lights are set for a board's cloth: white paper under them is
+        // a third brighter than under the look-inside lights and burns out, its print with it, so a
+        // book opening or closing flashed white. Paper takes this frame's lights scaled so that a page
+        // lying flat in the book, as the book stands this frame, is at its brightest (in the spot's
+        // pool, with the lights' sheen) as bright as a page of the open book is under the look-inside
+        // lights alone, all the way through the swing: 1 exactly with the book open, about three
+        // quarters with it shut (where only a page a flapping or peeking board uncovers shows).
+        let slot = &self.slots[self.active];
+        let swing = slot.book.cover_progress();
+        let exposure = if swing < 1.0 {
+            let shift = Vec3::new(px * lift, py * lift, z_push);
+            let (sin, cos) = self.lean.sin_cos();
+            let open = Vec3::new(0.0, sin, cos);
+            // (A closed book turned in the hand shows its last pages from behind: whichever way round
+            // its pages take more light. The lights are only ever turned down.)
+            let now = paper_light(&p, slot.facing, shift, gain).max(paper_light(&p, -slot.facing, shift, gain));
+            // A tenth under that with the boards shut, coming up as they swing: a page in the spot's
+            // pool is at white's edge at rest, and on its way there keeps its print.
+            (paper_light(&self.lights_at(1.0), open, shift, gain) / now).min(1.0) * (0.9 + 0.1 * books3d_sim::smoothstep01(swing))
+        } else {
+            1.0
+        };
         // Behind the shelf the wall stands further back, its shadow half as dark.
         let back = if self.row.is_some() { ROW_WALL_BACK } else { 0.0 };
         // The shadow camera looks along the key's direction at the wall's centre.
@@ -1861,7 +1904,7 @@ impl Stage {
             bounce: [0.6, 0.52, 0.69, 0.39],
             bounce2: [0.29, 1.87, 0.116, 0.0505],
             page_spec: [0.59, 0.63, 0.62, 12.5],
-            misc: [0.39, 90.0, 140.0, 0.0],
+            misc: [0.39, 90.0, 140.0, exposure],
             spot_view_proj: gpu::cols(spot_proj * spot_view),
             // The spot casts a shadow in the dark theme only.
             spot_shadow: [-0.000_04, 0.0165, 3.2, if d.dark { 1.0 } else { 0.0 }],
