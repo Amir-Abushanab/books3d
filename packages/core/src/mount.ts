@@ -584,11 +584,19 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   canvas.addEventListener("pointerleave", onLeave);
   canvas.addEventListener("wheel", onWheel, { passive: false });
   canvas.addEventListener("keydown", onKey);
+  // Whether the frame loop has started (the observer below first fires while the book is still loading).
+  let started = false;
   const resize = new ResizeObserver(() => {
     size();
     view.resize(canvas.width, canvas.height, css.width, css.height);
     covers.refresh();
-    wake();
+    // Setting a canvas's size clears it. It is drawn again here, in the same task (the observer runs
+    // after layout and before the paint), so it never shows empty for a frame, as it did all through
+    // a window's resize when the redraw waited for the next animation frame.
+    if (started && !destroyed) {
+      cancelAnimationFrame(frame);
+      tick();
+    } else wake();
   });
   resize.observe(canvas);
 
@@ -675,6 +683,7 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     },
   };
   settled();
+  started = true;
   wake();
   // Covers are drawn once the frame loop is in place (they ask for frames as they go up).
   covers.setAll(contents, looks, selected);
