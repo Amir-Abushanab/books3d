@@ -806,6 +806,12 @@ fn page(in: PageOut) -> vec4<f32> {
     c += blinn_phong(n, v, Light(g.key_dir.xyz, g.key_color.rgb * tint), albedo, spec, shin, refl, 0.0);
     c += blinn_phong(n, v, paper_sun(), albedo, spec, shin, refl, 0.0);
     c += blinn_phong(n, v, shadowed_spot(in.world, n_geo, in.clip.xy), albedo, spec, shin, refl, 0.0);
+    // A face turned from the key and the sun both (the underside of leaves lifted together, seen from
+    // the side) takes the light the pages round it throw back: with the ambient light alone it was a
+    // flat near-black slab. Nothing for a face either light reaches, nor for a paper cover's outside
+    // (on a shelf it stands in its neighbours' shade as a board does).
+    let away = smoothstep(0.0, 0.35, -dot(n_geo, g.key_dir.xyz)) * smoothstep(0.0, 0.35, -dot(n_geo, g.sun_dir.xyz));
+    c += select(away, 0.0, in.page.x < -1.5) * 0.3 * (g.key_color.rgb + paper_sun().color) * albedo / PI;
     // Silver foil takes its swatch's colours where it glints in the key light.
     if (coated && bk.mat[2].x > 0.0) {
         let kh = saturate(dot(n, normalize(g.key_dir.xyz + v)));
