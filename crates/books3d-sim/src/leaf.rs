@@ -156,6 +156,11 @@ impl LiveLeaf {
         self.handoff.is_some()
     }
 
+    /// Where it sits in the stack, in leaves: its own index, less how far it is seated off its place.
+    pub fn place(&self) -> f32 {
+        self.leaf as f32 - self.seat
+    }
+
     /// Whether the leaf is drawn this frame.
     pub fn visible(&self) -> bool {
         self.hide_frames == 0 && !self.chunked

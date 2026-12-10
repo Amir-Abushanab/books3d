@@ -19,8 +19,8 @@ set -e
 cd "$(dirname "$0")"
 WASM=../../target/wasm32-unknown-unknown/web/books3d_web.wasm
 OUT=../../packages/core/wasm
-BUDGET_pkg=${BUDGET_pkg:-123500}
-BUDGET_pkg_webgl=${BUDGET_pkg_webgl:-762350}
+BUDGET_pkg=${BUDGET_pkg:-126100}
+BUDGET_pkg_webgl=${BUDGET_pkg_webgl:-764900}
 # Each chunk's budget, the same in both builds (a shared chunk_<n> takes BUDGET_chunk).
 BUDGET_split_shelf=${BUDGET_split_shelf:-7000}
 BUDGET_split_stack=${BUDGET_split_stack:-3300}
@@ -36,7 +36,7 @@ BUDGET_split_metal=${BUDGET_split_metal:-3550}
 BUDGET_split_scroll=${BUDGET_split_scroll:-2200}
 BUDGET_split_strip=${BUDGET_split_strip:-6600}
 # The rounded blocks, which the `binding` and `thumbs` parts share; any other shared chunk.
-BUDGET_chunk_binding_thumbs=${BUDGET_chunk_binding_thumbs:-3800}
+BUDGET_chunk_binding_thumbs=${BUDGET_chunk_binding_thumbs:-4100}
 # The scenes' scenery (boxes and shades, their shader and pipelines) and the scenes' shared code.
 BUDGET_chunk_babel_bin_spiral_stack=${BUDGET_chunk_babel_bin_spiral_stack:-5800}
 BUDGET_chunk=${BUDGET_chunk:-1000}

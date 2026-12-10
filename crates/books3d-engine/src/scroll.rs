@@ -52,7 +52,9 @@ pub(crate) fn faces(book: &Book, _: &Design, layer_of: &dyn Fn(f32) -> f32, out:
 }
 
 /// A scroll's blocks' edges: none.
-pub(crate) fn edges(_: &Book, _: &Design, _: &mut Vec<Vertex>) {}
+pub(crate) fn edges(_: &Book, _: &Design, _: &mut Vec<Vertex>) -> u32 {
+    0
+}
 
 /// The sheet between the rollers (page faces, for the page shader: each content page's part of it,
 /// with its layer in the page store).

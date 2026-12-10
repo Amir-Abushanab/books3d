@@ -556,12 +556,14 @@ pub(crate) fn rounded_faces(book: &Book, design: &Design, layer_of: &dyn Fn(f32)
 }
 
 /// Their edges, as `mesh::block_edges` draws them square.
-pub(crate) fn rounded_edges(book: &Book, design: &Design, out: &mut Vec<Vertex>) {
-    rounded(book, design, None, out);
+/// The live leaves' edges come first (`mesh::leaf_edges`): returns how many vertices they are.
+pub(crate) fn rounded_edges(book: &Book, design: &Design, out: &mut Vec<Vertex>) -> u32 {
+    rounded(book, design, None, out)
 }
 
 /// A book's blocks with their corners rounded (a board book's, straight; any other's along their
-/// curves): their faces (given the page store's layers), or their edges.
+/// curves): their faces (given the page store's layers; returns how many vertices a turning chunk's
+/// are), or their edges (returns how many the live leaves' are, which come first).
 fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out: &mut Vec<Vertex>) -> u32 {
     let h = 0.5 * PAGE_HEIGHT;
     let curved = design.binding != BOARD_BOOK;
@@ -576,6 +578,24 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
     let thumbs = kit.and_then(|k| (k.of)(design, book.leaf_count()));
     let leaves = book.leaf_count();
     let mut chunk = 0;
+    // The live leaves' edges, along the same outline (a board book's leaves have rims of their own): a
+    // point every twelfth of the way down the fore-edge, where a leaf's corner lifts off the next; a
+    // thumb index's fore-edge, notched, is left bare.
+    if faces.is_none() && curved {
+        let mut line: Vec<crate::mesh::Outline> = Vec::new();
+        for (k, &(x, y, n)) in path.iter().enumerate().filter(|(_, p)| thumbs.is_none() || p.2.x.abs() < 1e-3) {
+            let point = |at: Vec2, start: bool| crate::mesh::Outline { at, n, v: k as f32 / path.len() as f32, ends: [PAGE_HEIGHT, 0.0], start };
+            let was = line.last().map_or(Vec2::new(x, y), |l| l.at);
+            let down = if thumbs.is_some() { 0 } else { ((was.y - y) / PAGE_HEIGHT * 12.0) as usize };
+            for i in 1..down {
+                line.push(point(was.lerp(Vec2::new(x, y), i as f32 / down as f32), false));
+            }
+            line.push(point(Vec2::new(x, y), k == 0 || was.y * y < 0.0 && thumbs.is_some()));
+        }
+        let from = out.len();
+        crate::mesh::leaf_edges(book, &line, out);
+        chunk = (out.len() - from) as u32;
+    }
     for side in 0..3 {
         let start = out.len();
         let b = book.block(side);
@@ -611,12 +631,11 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
                 }
             }
         } else {
-            let f = 0.125 + 0.875 * ((b.hi - b.lo) as f32 / leaves as f32).clamp(0.0, 1.0);
             let thick = (b.layers[0][0] - b.layers[2][0]).length();
             let occ = if side < 2 { 1.0 - books3d_sim::smoothstep01(book.board_angles()[side] / 0.12) } else { 0.0 };
             // Round the outline (lit as the head and foot are, without their ends' shade), then the
             // spine side: between the layers, the edge texture across the sheets.
-            let tex = |l: usize| if left { f - l as f32 * 0.5 * f } else { l as f32 * 0.5 * f };
+            let tex = |l: usize| crate::mesh::edge_u(b, left, l, leaves as f32);
             let lines = [line(0), line(1), line(2)];
             let n = path.len();
             let v = |k: usize, l: usize| {
@@ -638,7 +657,7 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
                 }
             }
         }
-        if side == 2 {
+        if side == 2 && faces.is_some() {
             chunk = (out.len() - start) as u32;
         }
     }

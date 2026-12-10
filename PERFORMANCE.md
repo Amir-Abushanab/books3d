@@ -319,6 +319,8 @@ just above it:
 | A top-bound book's lights turn with its boards' swing | main module | 123,187 / 762,034 | 123,140 / 762,260 |
 | Paper turned from both lights takes the light thrown back at it (the page shader) | main module | 123,143 / 762,285 | 123,288 / 762,034 |
 | Small copies of the pages round the reading position, in an atlas layer of the page store (quick turns never show a blank face) | main module | 123,288 / 762,034 | 123,418 / 762,196 |
+| The live leaves' edges, drawn as the blocks' are (a stack's edge is one band; nothing changes where a chunk lands) | main module | 123,418 / 762,196 | 126,039 / 764,782 |
+| The same along a rounded page's outline | rounded blocks' chunk | 3,734 / 3,742 | 4,062 / 4,059 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split

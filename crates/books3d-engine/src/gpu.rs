@@ -86,6 +86,9 @@ pub(crate) enum Pipe {
     Board,
     /// A book's finished page edges (gilt, sprayed or deckled).
     Finished,
+    /// The live leaves' edges, lying on their faces (plain, finished): the leaves' depth slope.
+    LeafEdge,
+    LeafFinished,
     /// Page faces cut by a thumb index's notches.
     FaceCut,
     ChunkFaceCut,
@@ -159,6 +162,7 @@ struct Pipelines {
     leaf_shadow: wgpu::RenderPipeline,
     mesh_shadow: wgpu::RenderPipeline,
     finished: wgpu::RenderPipeline,
+    leaf_edge: [wgpu::RenderPipeline; 2],
     /// The gold laid on the pages, drawn over the leaves, the block faces and a chunk's faces.
     gold: [wgpu::RenderPipeline; 3],
     /// Thin paper's other side showing through, multiplied over the same.
@@ -476,6 +480,10 @@ impl Renderer {
             edge: main("block edges", "vs_mesh", "fs_edge", MESH_LAYOUT, None, true, 0.0, &opaque),
             board: main("boards", "vs_mesh", "fs_cover", MESH_LAYOUT, None, true, 0.0, &opaque),
             finished: main("finished edges", "vs_mesh", "fs_edge_finished", MESH_LAYOUT, None, true, 0.0, &opaque),
+            leaf_edge: [
+                main("leaf edges", "vs_mesh", "fs_edge", MESH_LAYOUT, None, true, LEAF_SLOPE, &opaque),
+                main("leaf edges", "vs_mesh", "fs_edge_finished", MESH_LAYOUT, None, true, LEAF_SLOPE, &opaque),
+            ],
             wall: main("wall", "vs_wall", "fs_wall", MESH_LAYOUT, None, false, 0.0, &blended),
             leaf_shadow: shadow("leaf shadow", "vs_leaf_shadow", GRID_LAYOUT),
             mesh_shadow: shadow("mesh shadow", "vs_mesh_shadow", MESH_LAYOUT),
@@ -888,6 +896,8 @@ impl Renderer {
                     Pipe::Edge => &p.edge,
                     Pipe::Board => &p.board,
                     Pipe::Finished => &p.finished,
+                    Pipe::LeafEdge => &p.leaf_edge[0],
+                    Pipe::LeafFinished => &p.leaf_edge[1],
                     Pipe::FaceCut => &p.cut[1],
                     Pipe::ChunkFaceCut => &p.cut[2],
                     Pipe::Metal => &p.metal,

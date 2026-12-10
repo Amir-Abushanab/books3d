@@ -472,10 +472,10 @@ fn read_part() -> Result<&'static dyn crate::read::Reader, ChunkUnavailable> {
 pub(crate) type Turn = fn(glam::Vec3, f32) -> (glam::Mat4, glam::Mat4);
 
 /// A book's blocks' page faces (returning how many vertices a turning chunk's are, last), and their
-/// edges: square in the main module (`mesh`), rounded in the `binding` and `thumbs` parts, a scroll's
+/// edges (returning how many the live leaves' are, first): square in the main module (`mesh`), rounded in the `binding` and `thumbs` parts, a scroll's
 /// sheet in the `scroll` part.
 pub(crate) type Faces = fn(&books3d_sim::Book, &crate::Design, &dyn Fn(f32) -> f32, &mut Vec<crate::mesh::Vertex>) -> u32;
-pub(crate) type Edges = fn(&books3d_sim::Book, &crate::Design, &mut Vec<crate::mesh::Vertex>);
+pub(crate) type Edges = fn(&books3d_sim::Book, &crate::Design, &mut Vec<crate::mesh::Vertex>) -> u32;
 
 /// An accordion's strip pulled out: its whole mesh, returning `mesh::book_mesh`'s counts.
 pub(crate) type Frieze = fn(&books3d_sim::Book, &crate::Design, &dyn Fn(f32) -> f32, &mut Vec<crate::mesh::Vertex>) -> [u32; 5];

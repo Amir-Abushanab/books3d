@@ -476,7 +476,7 @@ struct Slot {
     /// Which way its pages face, lying flat in it (the world's; its page frame's yaw left out).
     facing: Vec3,
     /// Its mesh while at rest, built once.
-    mesh: Option<(Vec<Vertex>, [u32; 5])>,
+    mesh: Option<(Vec<Vertex>, [u32; 6])>,
     /// Whether it has pages of its own (else the placeholder art), each content page's layer in the
     /// page store (−1: blank paper until it is up), its cover art's slot and whole layer in the cover
     /// store (−1: none), and the cover's material.
@@ -1951,20 +1951,7 @@ impl Stage {
                 let t = (b - a).normalize_or(Vec2::X);
                 [l.nodes[i].x, l.nodes[i].y, t.x, t.y]
             });
-            // Depth bias: the leaf nearest the split always wins against the stack under it.
-            let left = l.leaf < split;
-            let c = if left { split - 1 - l.leaf } else { l.leaf - split }.min(14) as f32;
-            let mut d = -2.0 - (14.0 - c) * 8.0;
-            if left {
-                d -= 0.5;
-            }
-            if l.angle > 0.0 && l.angle < PI {
-                d -= if c == 0.0 { 24.0 } else { 6.0 } * l.angle.cos().abs();
-            }
-            // A gathered chunk's top leaf, turning on it, in front of it.
-            if l.is_handoff() {
-                d = d.min(-220.0);
-            }
+            let d = mesh::leaf_units(l, split);
             let paper = book.paper_covers();
             let front = mesh::page_id(l.leaf, leaves, true, paper);
             let back = mesh::page_id(l.leaf, leaves, false, paper);
