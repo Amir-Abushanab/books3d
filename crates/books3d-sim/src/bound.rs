@@ -210,9 +210,16 @@ fn repose(r: f32, hole: f32, book: &mut Book) {
             // The front board goes over to lie under the left-hand stack (its first leaf), turning
             // about a root that moves there from the top of the stack as the book opens.
             let under = -split * n + off - 0.5 * n - crate::BOARD_GAP - 0.5 * crate::BOARD;
-            let root = half + (under - half) * smoothstep01(book.open);
-            book.covers[0] = board(root, front, yaw, true, len);
-            book.covers[1] = board(-half, 0.0, yaw, false, len);
+            let root = half + (under - half) * over;
+            // They start from where the boards' own swing has them when the pages start (shut, and as
+            // the stage begins to open the book, they are hinged boards in the page frame, not turned
+            // back by its turn: `Book::pose`) and give that up as the sides fold over. (They started
+            // flat: the frame the pages started, a front board the opening had lifted a hundred degrees
+            // dropped back, and its cloth's light with it.)
+            let swing = |side: usize| crate::bone_angles(book.alpha[side]).iter().sum::<f32>() * (1.0 - over);
+            let turned = yaw * (1.0 - over);
+            book.covers[0] = board(root, front + swing(0) + turned, yaw, true, len);
+            book.covers[1] = board(-half, turned - swing(1), yaw, false, len);
         }
         if let Some(a) = book.chunk.as_ref().map(crate::Chunk::angle) {
             let b = &mut book.blocks[2];

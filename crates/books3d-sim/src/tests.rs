@@ -3146,3 +3146,49 @@ fn the_library_of_babels_camera_stands_back_and_comes_back_to_the_stages_own() {
     // A wall long enough for every book, 32 to a shelf at least.
     assert!(Babel::new(40.0).side >= 100.0 && Babel::new(300.0).side > 300.0);
 }
+
+#[test]
+fn rigid_books_boards_turn_without_a_step_as_their_pages_start() {
+    // A spiral-bound pad and a board book opened and shut: the boards are hinged boards while shut
+    // and as the stage begins to open the book, and lie with the sides they hold from the frame its
+    // pages start. Each board's turn from one frame to the next stays what its swing and the
+    // fold-over move it (0.13 rad at 60 Hz at their quickest), through that frame too: the front
+    // board used to drop flat on it, from the hundred degrees the opening had lifted it (1.77 rad in
+    // one frame), then set off again (a board book's front board swung open, snapped shut and
+    // opened a second time).
+    for hz in [30.0f32, 60.0, 144.0] {
+        for (split, card) in [(1usize, false), (4, false), (12, false), (4, true)] {
+            let mut r = Run::new(24, split, hz);
+            // (A board book's boards are laid out by the same rules, and are what it draws.)
+            r.book.set_binding(if card { Binding::Board } else { Binding::Spiral });
+            r.book.set_bound(Some(if card { &BOARDS } else { &SPIRAL }));
+            r.book.set_open(false);
+            r.settle(5.0);
+            let lie = |b: &Book, side: usize| {
+                let c = b.cover(side);
+                let d = c.inner[COVER_NODES - 1] - c.inner[c.hinge_end];
+                // (In the world: the page frame is turned by its own turn, which the reading sets, and
+                // the hinged boards' swing with it, so that the two go together.)
+                d.to_angle() + b.frame_yaw()
+            };
+            for open in [true, false] {
+                r.book.set_open(open);
+                let mut was = [lie(&r.book, 0), lie(&r.book, 1)];
+                let mut mode = r.book.blocks_mode();
+                let mut switched = false;
+                for frame in 0..(4.0 * hz) as usize {
+                    r.frame();
+                    for (side, was) in was.iter_mut().enumerate() {
+                        let is = lie(&r.book, side);
+                        let turn = shortest(*was, is).abs();
+                        assert!(turn < 0.16 * 60.0 / hz, "{hz} Hz, at leaf {split}, open {open}, frame {frame}: board {side} turned {turn} in a frame");
+                        *was = is;
+                    }
+                    switched |= (mode == Blocks::Halves) != (r.book.blocks_mode() == Blocks::Halves);
+                    mode = r.book.blocks_mode();
+                }
+                assert!(switched && !r.book.moving(), "{hz} Hz, open {open}: the pages started or stopped, and it settled");
+            }
+        }
+    }
+}
