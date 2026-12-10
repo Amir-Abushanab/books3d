@@ -455,7 +455,7 @@ fn paper_colour(raw: bool, c: vec3<f32>) -> vec3<f32> {
 // A page's printed image from layer `layer` of the page store at texture uv `t` (y down), with its
 // gradients: what multiplies the paper, in the paper's space. White where none is up.
 // Until a page's own image is up it is drawn from a small copy in the store's atlas layer (layer
-// `−2 − cell`), kept half a texel of a 96-texel cell inside its cell, at the mip level its footprint
+// `−2 − cell`), kept half a texel of a 64-texel cell inside its cell, at the mip level its footprint
 // asks for and no anisotropy (one plain fetch: a riffle draws a dozen leaves of them over each other).
 fn ink(raw: bool, layer: f32, t: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
     if (layer < -0.5 && (layer > -1.5 || g.tint_mid.w < 0.0)) {
@@ -466,7 +466,7 @@ fn ink(raw: bool, layer: f32, t: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec
         let k = g.tint_dark.w;
         let cell = -2.0 - layer;
         let row = floor((cell + 0.5) / k);
-        let at = (vec2<f32>(cell - k * row, row) + clamp(t, vec2<f32>(0.006), vec2<f32>(0.994))) / k;
+        let at = (vec2<f32>(cell - k * row, row) + clamp(t, vec2<f32>(0.008), vec2<f32>(0.992))) / k;
         let size = vec2<f32>(textureDimensions(page_tex)) / k;
         let level = 0.5 * log2(max(dot(dx * size, dx * size), dot(dy * size, dy * size)));
         c = textureSampleLevel(page_tex, linear_sampler, at, i32(g.tint_mid.w + 0.5), level).rgb;

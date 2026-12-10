@@ -234,9 +234,11 @@ export class PageTextures {
     const width = this.frieze ? Math.max(MIN_WIDTH >> 1, this.wantedWidth() >> 1) : this.wantedWidth();
     if (this.size.width && (this.frieze || width <= this.size.width * 1.3)) return;
     const layers = this.frieze ? this.friezeLayers() : LAYERS;
-    // The reading store's last layer is the atlas of small copies: cells a little over a hundred
-    // pixels wide (a frieze's pages are small already, and it has none).
-    this.cells = this.frieze ? 0 : width >= 768 ? 8 : 4;
+    // The reading store's last layer is the atlas of small copies: 64 of them, 64 to 128 pixels wide
+    // (36 in the smallest store; a frieze's pages are small already, and it has none). A riffle has a
+    // dozen leaves in the air behind where it is heading as well as those ahead: with 16 cells, as a
+    // store under 768 wide had, the leaves still flying lost their copies to the ones coming up.
+    this.cells = this.frieze ? 0 : width >= 512 ? 8 : 6;
     const own = layers - (this.cells ? 1 : 0);
     this.holds = Array.from({ length: own }, () => 0);
     this.stamps = Array.from({ length: own }, () => 0);
