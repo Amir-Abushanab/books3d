@@ -9,9 +9,11 @@
 # scripts/version-pr-guard.sh skips a run whose checkout main has since moved past.
 #
 # `pnpm run version` is `changeset version` (@books3d/core's bump, its CHANGELOG with PR links through
-# @changesets/changelog-github) and scripts/sync-versions.mjs (the same version for the root and Book
-# Studio's package.json, the Cargo workspace, Cargo.lock and the agent skill the package ships, its
-# metadata.library_version), so the whole workspace's version rides the same PR.
+# @changesets/changelog-github) and scripts/sync-versions.mjs (the same version for the root
+# package.json, the Cargo workspace, Cargo.lock and the agent skill the package ships, its
+# metadata.library_version), so the workspace's version rides the same PR. Book Studio keeps its own:
+# changesets/action reads the CHANGELOG.md of every workspace package whose version changed, and an
+# app has none.
 #
 # The PR is opened with GITHUB_TOKEN, which starts no workflows: CI doesn't run on it by itself
 # (DEPLOY.md: close and reopen it to run CI). The publish that merging it leads to waits for CI on the

@@ -4,7 +4,9 @@
  * releases (packages/core/package.json), so `pnpm run version` runs this after it to carry the new
  * version to everything else that states one:
  *
- * - the root package.json and Book Studio's (both private, never published);
+ * - the root package.json (private, never published). Not Book Studio's: it is a workspace package, and
+ *   changesets/action reads the CHANGELOG.md of every workspace package whose version changed, which
+ *   an app has none of (the Version workflow failed on it). The Studio keeps a version of its own;
  * - the Cargo workspace (`[workspace.package] version` in Cargo.toml, which the crates inherit);
  * - Cargo.lock's entries for those crates, so `cargo … --locked` (CI, build-web.sh) still passes;
  * - the agent skill the package ships (packages/core/skills/books3d/SKILL.md): its
@@ -87,7 +89,6 @@ function skill(file, text) {
 
 const FILES = [
   ["package.json", packageJson],
-  ["apps/studio/package.json", packageJson],
   ["Cargo.toml", cargoToml],
   ["Cargo.lock", cargoLock],
   ["packages/core/skills/books3d/SKILL.md", skill],

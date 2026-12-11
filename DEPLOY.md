@@ -31,7 +31,7 @@ Hosting it elsewhere, and `STUDIO_BASE`: the README's [Hosting](README.md#hostin
 
 ## Publish the package to npm
 
-`@books3d/core` is the one published package. It is versioned with [Changesets](https://github.com/changesets/changesets) and published from CI with npm **trusted publishing** (OIDC, with provenance; no npm token is stored). The whole workspace carries its version: the root and Book Studio's `package.json`, the Cargo workspace, `Cargo.lock` and the agent skill's `library_version` follow it (`scripts/sync-versions.mjs`, and `pnpm check` fails when they differ).
+`@books3d/core` is the one published package. It is versioned with [Changesets](https://github.com/changesets/changesets) and published from CI with npm **trusted publishing** (OIDC, with provenance; no npm token is stored). The workspace carries its version: the root `package.json`, the Cargo workspace, `Cargo.lock` and the agent skill's `library_version` follow it (`scripts/sync-versions.mjs`, and `pnpm check` fails when they differ).
 
 **Day to day.** A pull request that changes the package adds a changeset: `pnpm changeset` (pick the bump, write the summary, commit the `.changeset/*.md`). `pnpm changeset --empty` says a change needs no release. CI's `changeset` job warns when one is missing.
 
