@@ -1,6 +1,6 @@
 # How books3d works
 
-What a contributor needs to know about the engine's insides. The public API is in the [README](README.md). Memory, download sizes and measurements are in [PERFORMANCE.md](PERFORMANCE.md).
+What a contributor needs to know about the engine's insides. The public API is in the [package's README](packages/core/README.md). Memory, download sizes and measurements are in [PERFORMANCE.md](PERFORMANCE.md).
 
 - [Layout](#layout)
 - [The frame loop](#the-frame-loop)
