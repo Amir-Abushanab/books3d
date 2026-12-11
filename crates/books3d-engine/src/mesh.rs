@@ -369,6 +369,11 @@ pub(crate) struct Rim<'a> {
 const RIM_IN: f32 = 3.0;
 
 impl Rim<'_> {
+    /// The earlier of the two leaves the edge lies between.
+    pub(crate) fn earlier(&self) -> usize {
+        self.ends[usize::from(self.left)] - 1
+    }
+
     /// Where the outline passes `(x, y)` on the page, facing `n` in it: the point on the one
     /// underneath, the edge's other end further in on the same face, and how much of the edge is
     /// there (1 with the one above lying on it … 0 once that has lifted off). The edge lies on the
@@ -492,6 +497,9 @@ fn square() -> Vec<Outline> {
     out
 }
 
+/// What of an edge's outline is its own, given the earlier of its two leaves (`leaf_edges`).
+pub(crate) type More<'a> = &'a dyn Fn(usize, &mut Vec<Outline>);
+
 /// The edges of the live leaves lying on the stacks, drawn as a block's are: on each leaf (or block
 /// face) with a leaf lying on it, what shows of it past that leaf, along `outline`, in the edge
 /// material with the edge texture's sheets where a block would have them. So the top of a stack reads
@@ -500,13 +508,19 @@ fn square() -> Vec<Outline> {
 /// showed as white steps above the block's band, and a landing chunk's edge turned into them in one
 /// frame.) They lie on the leaves' own faces, so they are drawn with the leaves' depth slope, a
 /// little in front of the leaf each is on.
-pub(crate) fn leaf_edges(book: &Book, outline: &[Outline], out: &mut Vec<Vertex>) {
+pub(crate) fn leaf_edges(book: &Book, outline: &[Outline], more: Option<More<'_>>, out: &mut Vec<Vertex>) {
     let (leaves, step) = (book.leaf_count() as f32, book.leaf_step());
     let grid = chunk_grid(book);
     for rim in rims(book, grid.as_ref()) {
         let occ = 1.0 - books3d_sim::smoothstep01(book.board_angles()[usize::from(!rim.left)] / 0.12);
         let mut prev: Option<([Vertex; 2], f32)> = None;
-        for o in outline {
+        // What of the outline is this edge's own (`more`, given the earlier of its two leaves: a thumb
+        // index's fore-edge, left out where a notch is cut through either).
+        let mut own = Vec::new();
+        if let Some(more) = more {
+            more(rim.earlier(), &mut own);
+        }
+        for o in outline.iter().chain(&own) {
             let (low, high, c) = rim.at(o.at.x, o.at.y, o.n, step);
             let t = rim.lower.across(o.at.x);
             let vertex = |p: Vec3, u: f32| {
@@ -534,7 +548,7 @@ pub(crate) fn leaf_edges(book: &Book, outline: &[Outline], out: &mut Vec<Vertex>
 /// A square book's leaves' edges, then its blocks': returns how many vertices the leaves' are.
 pub(crate) fn edges(book: &Book, design: &crate::Design, out: &mut Vec<Vertex>) -> u32 {
     let start = out.len();
-    leaf_edges(book, &square(), out);
+    leaf_edges(book, &square(), None, out);
     let n = (out.len() - start) as u32;
     block_edges(book, design, out);
     n

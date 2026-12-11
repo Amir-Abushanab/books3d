@@ -419,6 +419,7 @@ fn thumbs_part() -> Result<ThumbKit, ChunkUnavailable> {
         first: crate::thumbs::first,
         of: crate::thumbs::Thumbs::of,
         draw: crate::thumbs::draw,
+        fore: crate::thumbs::fore,
         extras: crate::thumbs::extras,
         blocks: (crate::extras::rounded_faces, crate::extras::rounded_edges),
         pick: crate::thumbs::pick,
@@ -570,6 +571,8 @@ pub(crate) struct ThumbKit {
     pub(crate) first: fn(&crate::Design, usize, usize) -> f32,
     pub(crate) of: fn(&crate::Design, usize) -> Option<crate::thumbs::Thumbs>,
     pub(crate) draw: Draw,
+    /// `thumbs::fore`: a leaf's fore-edge round the notches cut through it, for its edge.
+    pub(crate) fore: fn(&crate::thumbs::Thumbs, usize, f32, &mut Vec<crate::mesh::Outline>),
     pub(crate) extras: Extras,
     blocks: (Faces, Edges),
     /// The section under a point on the canvas, and the one a key goes to (`thumbs::pick`, `keyed`).

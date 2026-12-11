@@ -6,7 +6,7 @@
 //! cut leaves' edges), their floors and the tabs, and a section's first page's tab where it lies open.
 
 use crate::extras::{along, DETAIL};
-use crate::mesh::{at, on_leaf, quad, vtx, Vertex};
+use crate::mesh::{at, edge_u, on_leaf, quad, vtx, Outline, Vertex};
 use crate::Design;
 use books3d_sim::{Book, PAGE_HEIGHT, PAGE_WIDTH};
 use glam::{Vec2, Vec3};
@@ -217,7 +217,13 @@ pub(crate) fn draw(book: &Book, design: &Design, thumbs: &Thumbs, corner: f32, e
             continue;
         }
         let f = |leaf: usize| depth(b, side, leaf);
-        let tex = |f: f32| 0.125 + 0.875 * ((b.hi - b.lo) as f32 / leaves as f32) * f;
+        // The edge texture across the sheets, each leaf's where the leaf is in the book, and the shade
+        // toward the board, as the rest of the block's edges have them (`extras::rounded`): a leaf
+        // going live off the block, or back onto it, takes its part of the edge with it (`fore`).
+        let (u0, u1) = (edge_u(b, side == 0, 0, leaves as f32), edge_u(b, side == 0, 2, leaves as f32));
+        let tex = |f: f32| u0 + (u1 - u0) * f;
+        let thick = (b.layers[0][0] - b.layers[2][0]).length();
+        let occ = if side < 2 { 1.0 - books3d_sim::smoothstep01(book.board_angles()[side] / 0.12) } else { 0.0 };
         let (_, t) = in_block(b, PAGE_WIDTH, 0.5);
         // The notches through this block: each from the block's first leaf down to its section's.
         let cuts: Vec<(usize, f32, f32)> =
@@ -236,8 +242,9 @@ pub(crate) fn draw(book: &Book, design: &Design, thumbs: &Thumbs, corner: f32, e
             }
             fs.push(f1);
             for w in fs.windows(2) {
-                let v =
-                    |y: f32, f: f32| vtx(at(in_block(b, PAGE_WIDTH, f).0, y), 0.0, n3, 0.0, Vec2::new(tex(f), 0.5 + y / PAGE_HEIGHT), [0.5, PAGE_WIDTH, h, h]);
+                let v = |y: f32, f: f32| {
+                    vtx(at(in_block(b, PAGE_WIDTH, f).0, y), 0.0, n3, occ, Vec2::new(tex(f), 0.5 + y / PAGE_HEIGHT), [(1.0 - f) * thick, PAGE_WIDTH, h, h])
+                };
                 quad(out, v(y0, w[0]), v(y1, w[0]), v(y0, w[1]), v(y1, w[1]));
             }
         };
@@ -252,6 +259,16 @@ pub(crate) fn draw(book: &Book, design: &Design, thumbs: &Thumbs, corner: f32, e
             } else {
                 face(edges, w[0], w[1], 0.0, 1.0);
             }
+        }
+        // A section that starts with this block's first leaf: its page shows in the notch through the
+        // leaves lying on it, with its tab (which was left off: the tab of whichever section began at
+        // the top of the right-hand stack was missing, and came and went as leaves went live), as far
+        // off the page as a live leaf's is at rest.
+        if let Some(j) = thumbs.starts.iter().position(|s| *s == b.lo).filter(|_| side != 0) {
+            let (_, t) = in_block(b, PAGE_WIDTH, 0.0);
+            let n = Vec2::new(-t.y, t.x);
+            let on = |x: f32, y: f32, d: f32| at(in_block(b, x, 0.0).0 + n * (d + LIVE_LIFT), y);
+            tab(design, thumbs, j, &on, Vec3::new(n.x, 0.0, n.y), 0.0, out);
         }
         for (j, a, e) in cuts {
             let yj = thumbs.y(j);
@@ -285,14 +302,17 @@ pub(crate) fn draw(book: &Book, design: &Design, thumbs: &Thumbs, corner: f32, e
             for k in 0..SEG {
                 quad(out, rim(k, 0.0), rim(k + 1, 0.0), rim(k, 0.035), rim(k + 1, 0.035));
             }
-            let sheets = (thumbs.starts[j].min(b.hi).abs_diff(if side == 0 { b.hi } else { b.lo })).max(1);
-            let bands = (sheets / 2).clamp(3, 40);
-            let mut rows = vec![a, a + 0.02 * (e - a)];
-            rows.extend((1..=bands).map(|i| a + (e - a) * (0.02 + 0.98 * i as f32 / bands as f32)));
+            // The bands are the book's leaves', the same few whichever block they are in (forty through
+            // the notch at most), so they stay where they are as leaves leave the block or come back.
+            let per = (thumbs.starts[j] / 40).max(2);
+            let mut rows = vec![(a, 0), (a + 0.02 * (e - a), b.lo / per)];
+            let cut = b.lo + 1..thumbs.starts[j].min(b.hi);
+            rows.extend(cut.filter(|l| l % per == 0 && (f(*l) - a).abs() > 0.02 * (e - a).abs()).map(|l| (f(l), l / per)));
+            rows.push((e, 0));
             for (i, w) in rows.windows(2).enumerate() {
-                let band = if i == 0 { 1.0 } else { 0.84 + 0.16 / 255.0 * ((i as u32 + j as u32 * 31).wrapping_mul(2_246_822_519) >> 24) as f32 };
+                let band = if i == 0 { 1.0 } else { 0.84 + 0.16 / 255.0 * ((w[0].1 as u32 + j as u32 * 31).wrapping_mul(2_246_822_519) >> 24) as f32 };
                 for k in 0..SEG {
-                    quad(out, wall(k, w[0], band), wall(k + 1, w[0], band), wall(k, w[1], band), wall(k + 1, w[1], band));
+                    quad(out, wall(k, w[0].0, band), wall(k + 1, w[0].0, band), wall(k, w[1].0, band), wall(k + 1, w[1].0, band));
                 }
             }
             // Its floor: the section's first page, where the notch stops inside this block, and its tab.
@@ -344,6 +364,29 @@ pub(crate) fn draw(book: &Book, design: &Design, thumbs: &Thumbs, corner: f32, e
         let on = |x: f32, y: f32, d: f32| on_leaf(l, x, y) + n * (d + lift);
         tab(design, thumbs, j, &on, n, leaf_units(book, l) - 6.0, out);
     }
+}
+
+/// The fore-edge between two leaves, one lying on the other at the top of a stack, for its edge
+/// (`mesh::leaf_edges`; `leaf`, the earlier of the two, which every notch through either is cut
+/// through): down from the head's corner (`corner`, its radius up the page) to the foot's, left out
+/// at those notches (where both are cut there is no edge; where one is, its neighbour's page shows in
+/// the notch, with its tab), as a block's is (`draw`), a point every twelfth of the page's height,
+/// where a leaf's corner lifts off the next.
+pub(crate) fn fore(thumbs: &Thumbs, leaf: usize, corner: f32, out: &mut Vec<Outline>) {
+    let h = 0.5 * PAGE_HEIGHT;
+    let mut run = |y0: f32, y1: f32| {
+        let n = ((y0 - y1) / PAGE_HEIGHT * 12.0).ceil().max(1.0) as usize;
+        for i in 0..=n {
+            let y = y0 + (y1 - y0) * i as f32 / n as f32;
+            out.push(Outline { at: Vec2::new(PAGE_WIDTH, y), n: Vec2::X, v: 0.5 + y / PAGE_HEIGHT, ends: [h; 2], start: i == 0 });
+        }
+    };
+    let mut y0 = h - corner;
+    for j in thumbs.first_cut(leaf)..thumbs.len() {
+        run(y0, thumbs.y(j) + thumbs.r.y);
+        y0 = thumbs.y(j) - thumbs.r.y;
+    }
+    run(y0, -h + corner);
 }
 
 /// A live leaf's depth bias toward the eye, in depth units, as the stage gives it (`Stage::leaf_slots`).
@@ -456,6 +499,27 @@ mod tests {
         assert!(t.y(0) - t.y(1) > 2.0 * t.r.y);
         assert!((radius(4, 1.3).y * 1.3 - radius(4, 1.3).x).abs() < 1e-6);
         assert_eq!(uniform(&d), [4.0, t.r.x, 1.0]);
+    }
+
+    #[test]
+    fn a_live_leaf_has_its_fore_edge_round_the_notches_cut_through_it() {
+        let t = Thumbs::of(&design(&["A", "B", "C", "D"]), 82).expect("a thumb index");
+        // Between leaf 20 and the next (the second section's first), the third notch on is cut through
+        // both and the second through leaf 20 alone (the next leaf's page shows there, with its tab):
+        // the edge runs in four pieces, and none of it lies in those notches.
+        for (leaf, runs) in [(0, 5), (20, 4), (21, 3), (81, 1)] {
+            let mut line = Vec::new();
+            fore(&t, leaf, 0.05, &mut line);
+            assert_eq!(line.iter().filter(|o| o.start).count(), runs, "leaf {leaf}");
+            assert!(line[0].start && line.iter().all(|o| o.at.x == PAGE_WIDTH && o.n == Vec2::X));
+            for j in 0..t.len() {
+                let inside = line.iter().any(|o| (o.at.y - t.y(j)).abs() < 0.99 * t.r.y);
+                assert_eq!(inside, j < t.first_cut(leaf), "leaf {leaf}, notch {j}");
+            }
+            // From the head's corner to the foot's, a point at least every twelfth of the height.
+            assert!((line[0].at.y - (0.5 * PAGE_HEIGHT - 0.05)).abs() < 1e-5 && (line[line.len() - 1].at.y + 0.5 * PAGE_HEIGHT - 0.05).abs() < 1e-5);
+            assert!(line.windows(2).all(|w| w[1].start || w[0].at.y - w[1].at.y <= PAGE_HEIGHT / 12.0 + 1e-5));
+        }
     }
 
     #[test]

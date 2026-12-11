@@ -587,7 +587,7 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
     let mut chunk = 0;
     // The live leaves' edges, along the same outline (a board book's leaves have rims of their own): a
     // point every twelfth of the way down the fore-edge, where a leaf's corner lifts off the next; a
-    // thumb index's fore-edge, notched, is left bare.
+    // thumb index's fore-edge is each leaf's own, round the notches cut through it (`thumbs::fore`).
     if faces.is_none() && curved {
         let mut line: Vec<crate::mesh::Outline> = Vec::new();
         for (k, &(x, y, n)) in path.iter().enumerate().filter(|(_, p)| thumbs.is_none() || p.2.x.abs() < 1e-3) {
@@ -600,7 +600,12 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
             line.push(point(Vec2::new(x, y), k == 0 || was.y * y < 0.0 && thumbs.is_some()));
         }
         let from = out.len();
-        crate::mesh::leaf_edges(book, &line, out);
+        let fore = |leaf: usize, line: &mut Vec<crate::mesh::Outline>| {
+            if let (Some(t), Some(k)) = (&thumbs, kit) {
+                (k.fore)(t, leaf, r.y, line);
+            }
+        };
+        crate::mesh::leaf_edges(book, &line, Some(&fore), out);
         chunk = (out.len() - from) as u32;
     }
     for side in 0..3 {

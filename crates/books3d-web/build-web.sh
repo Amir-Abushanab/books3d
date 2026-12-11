@@ -31,12 +31,12 @@ BUDGET_split_spin=${BUDGET_split_spin:-2600}
 BUDGET_split_read=${BUDGET_split_read:-3650}
 BUDGET_split_binding=${BUDGET_split_binding:-9950}
 BUDGET_split_details=${BUDGET_split_details:-4800}
-BUDGET_split_thumbs=${BUDGET_split_thumbs:-6900}
+BUDGET_split_thumbs=${BUDGET_split_thumbs:-7450}
 BUDGET_split_metal=${BUDGET_split_metal:-3550}
 BUDGET_split_scroll=${BUDGET_split_scroll:-2200}
 BUDGET_split_strip=${BUDGET_split_strip:-6600}
 # The rounded blocks, which the `binding` and `thumbs` parts share; any other shared chunk.
-BUDGET_chunk_binding_thumbs=${BUDGET_chunk_binding_thumbs:-4100}
+BUDGET_chunk_binding_thumbs=${BUDGET_chunk_binding_thumbs:-4150}
 # The scenes' scenery (boxes, shades and mists, their shader and pipelines) and the scenes' shared code.
 BUDGET_chunk_babel_bin_spiral_stack=${BUDGET_chunk_babel_bin_spiral_stack:-8600}
 BUDGET_chunk=${BUDGET_chunk:-1000}
