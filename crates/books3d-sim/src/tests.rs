@@ -3732,3 +3732,66 @@ fn the_stacks_do_not_step_on_the_frame_the_reading_index_does() {
         }
     }
 }
+
+#[test]
+fn a_leaf_handed_between_a_block_and_the_window_keeps_its_face_in_place() {
+    // A block's face is its top leaf's own (half a leaf off the leaf's middle); a live leaf is drawn
+    // along its middle. On the frame a block takes a lying leaf in, or gives one to the window, the
+    // face there moves no further than the rest of the stack does plus a small share of a leaf: the
+    // newcomer starts seated where the face was and settles. (Without the seats it moved half a
+    // leaf's offset at once: 0.11 against 0.065 allowed in a 21-leaf book, 0.3 against 0.13 in a
+    // thick one of 26.)
+    for (count, thick) in [(21usize, 1.0f32), (26, 5.4)] {
+        for dir in [1, -1] {
+            let mut book = Book::new(count, count / 2, thick, Params::default());
+            let mut now = 0.0;
+            let mut step = |b: &mut Book| {
+                now += 1000.0 / 60.0;
+                b.step(1.0 / 60.0, now);
+            };
+            for _ in 0..300 {
+                step(&mut book);
+            }
+            let n = book.leaf_step();
+            let e = BLOCK_NODES - 1;
+            book.flip(dir);
+            let (mut taken, mut given, mut block_run, mut leaf_run) = (0, 0, 0, 0);
+            for f in 0..240 {
+                let was = [book.block(0).clone(), book.block(1).clone()];
+                let leaves: Vec<(usize, Vec2)> = book.live().iter().map(|l| (l.leaf, l.nodes[NODES - 1])).collect();
+                step(&mut book);
+                let allowed =
+                    (book.block(0).layers[2][e] - was[0].layers[2][e]).length().max((book.block(1).layers[2][e] - was[1].layers[2][e]).length()) + 0.15 * n;
+                for (side, w) in was.iter().enumerate() {
+                    let b = book.block(side);
+                    // The leaf a block's face is, and the one it was.
+                    let face = |b: &Block| if side == 0 { b.hi - 1 } else { b.lo };
+                    if b.hi <= b.lo || w.hi <= w.lo || face(b) == face(w) {
+                        continue;
+                    }
+                    // The block took the leaf its face now is from the window: the face is where that leaf lay.
+                    if let Some((_, at)) = leaves.iter().find(|(l, _)| *l == face(b)) {
+                        let d = (b.layers[0][e] - *at).length();
+                        assert!(d <= allowed, "{count} leaves, {dir}, frame {f}: a block's face {d} from the leaf it took in ({allowed} allowed)");
+                        taken += 1;
+                    }
+                    // The block gave the leaf its face was to the window: the leaf lies where the face was.
+                    if let Some(l) = book.live().iter().find(|l| l.leaf == face(w)) {
+                        let d = (l.nodes[NODES - 1] - w.layers[0][e]).length();
+                        assert!(d <= allowed, "{count} leaves, {dir}, frame {f}: a leaf gone live {d} from the face it was ({allowed} allowed)");
+                        given += 1;
+                    }
+                }
+                // A seat lasts its settle and no longer (half a leaf to a hundredth of one in 0.18 s; a
+                // leaf gone live is hidden its first three frames), so it is gone long before the turning
+                // leaf lands and keeps nothing awake after it.
+                block_run = if book.block(0).seat + book.block(1).seat == 0.0 { 0 } else { block_run + 1 };
+                leaf_run = if book.live().iter().all(|l| l.seat == 0.0) { 0 } else { leaf_run + 1 };
+                assert!(block_run <= 12 && leaf_run <= 15, "{count} leaves, {dir}, frame {f}: seated for {block_run} and {leaf_run} frames");
+                assert!(f < 20 || block_run + leaf_run == 0, "{count} leaves, {dir}, frame {f}: a seat after the hand-over");
+            }
+            assert!(taken >= 1 && given >= 1, "{count} leaves, {dir}: {taken} taken, {given} given");
+            assert!(!book.moving());
+        }
+    }
+}

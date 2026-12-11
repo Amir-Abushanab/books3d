@@ -212,6 +212,11 @@ enum Grip {
 pub struct Block {
     pub lo: usize,
     pub hi: usize,
+    /// How far its reader's face is seated in off its place, in leaves: a block that has just taken a
+    /// live leaf in shows its face where the leaf's was, along the leaf's middle, and settles out to
+    /// the leaf's own face (half a leaf on). What is anchored to the leaves (the edge's sheets) goes
+    /// by it.
+    pub seat: f32,
     /// The surface facing the reader when the block lies flat, its middle, and the one on the board.
     pub layers: [[Vec2; BLOCK_NODES]; 3],
 }
@@ -315,7 +320,7 @@ impl Book {
     pub fn new(leaf_count: usize, split: usize, thickness: f32, params: Params) -> Self {
         let leaf_count = leaf_count.max(2);
         let split = split.min(leaf_count - 1);
-        let empty_block = Block { lo: 0, hi: 0, layers: [[Vec2::ZERO; BLOCK_NODES]; 3] };
+        let empty_block = Block { lo: 0, hi: 0, seat: 0.0, layers: [[Vec2::ZERO; BLOCK_NODES]; 3] };
         let empty_cover = Cover::hinged(0.0, 0.0, true, PAGE_WIDTH);
         let mut book = Self {
             params,
@@ -849,21 +854,32 @@ impl Book {
     fn place_window(&mut self, force: bool) {
         let first = self.window_first();
         let last = first + self.window() - 1;
+        // A leaf handed over between a block and the window keeps its face where it was. A block's
+        // face is its top leaf's own, half a leaf off the leaf's middle, and a live leaf is drawn along
+        // its middle: so a leaf going live starts seated half a leaf off (at the block's face it was),
+        // a block taking one in starts half a leaf in (at the leaf's middle), and both settle. (They
+        // changed places at once: on a thick-leaved book the page's end moved three or four pixels on
+        // that frame.) Not when the window is placed at once: nothing was showing where it lands.
+        let seat = if force || !self.leaves_shown() { 0.0 } else { 0.5 };
         while self.leaves.first().is_some_and(|l| l.leaf < first && (force || l.rests_on(PI))) {
             self.leaves.remove(0);
+            self.blocks[0].seat = seat;
         }
         while self.leaves.last().is_some_and(|l| l.leaf > last && (force || l.rests_on(0.0))) {
             self.leaves.pop();
+            self.blocks[1].seat = seat;
         }
         if self.leaves.is_empty() {
             self.leaves.push(self.fresh(first));
         }
         while let Some(next) = self.leaves.last().map(|l| l.leaf + 1).filter(|&n| n <= last) {
-            let l = self.fresh(next);
+            let mut l = self.fresh(next);
+            l.seat = seat;
             self.leaves.push(l);
         }
         while let Some(prev) = self.leaves[0].leaf.checked_sub(1).filter(|&p| p >= first) {
-            let l = self.fresh(prev);
+            let mut l = self.fresh(prev);
+            l.seat = -seat;
             self.leaves.insert(0, l);
         }
         while self.leaves.len() > LIVE_MAX {
@@ -1066,11 +1082,18 @@ impl Book {
         self.update_cursor_lift(raw.min(0.25));
         self.pose();
         // A leaf seated off its place settles from the frame after it first shows.
-        for l in self.leaves.iter_mut().filter(|l| l.seat != 0.0 && l.visible()) {
-            l.seat *= (-SEAT_RATE * dt).exp();
+        let k = (-SEAT_RATE * dt).exp();
+        for l in self.leaves.iter_mut().filter(|l| l.visible()) {
+            l.seat *= k;
             if l.seat.abs() < 0.01 {
                 l.seat = 0.0;
             }
+        }
+        // A block's face settles at a steady pace, half a leaf in a sixth of a second: the page on it is
+        // in view, and easing out from full speed (as a leaf's seat does) showed as the page holding
+        // back for a frame while the stack rolled on.
+        for b in &mut self.blocks {
+            b.seat = (b.seat - 3.0 * dt).max(0.0);
         }
         let w = self.leaves.len();
         let drop_running = self.drop_start.is_some_and(|t| now_ms - t < (50.0 * w as f64 + 450.0));
@@ -1089,6 +1112,7 @@ impl Book {
             || (self.zine.is_some() && !self.frame.settled(frame_target))
             || self.fans.iter().zip(fan_targets).any(|(s, t)| !s.settled(t))
             || self.leaves.iter().any(|l| l.unsettled() || l.brake_start.is_some() || l.easing())
+            || self.blocks[0].seat + self.blocks[1].seat != 0.0
             // The tip fold only spaces out leaves in the air: its slow tail (a leaf creeping the last
             // degree onto its stack) doesn't keep frames coming.
             || (self.tip_easing && self.leaves.iter().any(|l| l.angle > 0.01 && l.angle < PI - 0.01));
@@ -1612,13 +1636,13 @@ impl Book {
         for (side, (lo, hi)) in [(0usize, (0, cut.0)), (1, (cut.1, count))] {
             let left = side == 0;
             let c = if self.blocks_mode == Blocks::Halves { self.half_curve(left) } else { self.block_curve(left) };
-            let mut b = Block { lo, hi, layers: [[Vec2::ZERO; BLOCK_NODES]; 3] };
+            let mut b = Block { lo, hi, seat: self.blocks[side].seat, layers: [[Vec2::ZERO; BLOCK_NODES]; 3] };
             if hi > lo {
                 // Surface offsets: half a leaf above the top leaf and below the bottom one.
                 let (top_leaf, bottom_leaf) = if left { (hi - 1, lo) } else { (lo, hi - 1) };
                 let dir = if left { -1.0 } else { 1.0 };
                 let at = |leaf: usize| (pivot - leaf as f32) * n;
-                let top = at(top_leaf) + dir * 0.5 * n;
+                let top = at(top_leaf) + dir * (0.5 - b.seat) * n;
                 let bottom = at(bottom_leaf) - dir * 0.5 * n;
                 for (layer, o) in b.layers.iter_mut().zip([top, 0.5 * (top + bottom), bottom]) {
                     integrate(|u| c.theta(u), PAGE_WIDTH, o, layer);
@@ -1630,7 +1654,7 @@ impl Book {
             self.blocks[side] = b;
         }
         // The chunk: one block posed like a single leaf at its angle, lifted at the spine.
-        self.blocks[2] = Block { lo: 0, hi: 0, layers: [[Vec2::ZERO; BLOCK_NODES]; 3] };
+        self.blocks[2] = Block { lo: 0, hi: 0, seat: 0.0, layers: [[Vec2::ZERO; BLOCK_NODES]; 3] };
         if let Some(c) = self.chunk.as_ref().filter(|_| self.blocks_mode != Blocks::Halves) {
             let k = smoothstep(0.03, 0.9, c.angle() / PI);
             let fill = (1.0 - k) * pushed + k * (1.0 - pushed);
@@ -1645,7 +1669,7 @@ impl Book {
                 live_curl,
             );
             curve.lift = c.spine_lift(open2);
-            let mut b = Block { lo: c.lo, hi: c.hi, layers: [[Vec2::ZERO; BLOCK_NODES]; 3] };
+            let mut b = Block { lo: c.lo, hi: c.hi, seat: 0.0, layers: [[Vec2::ZERO; BLOCK_NODES]; 3] };
             // Seated under its place at first (see `Chunk::seat`), toward the face it shows.
             let seat = if c.forward { -c.seat } else { c.seat } * n;
             let top = (split - c.lo as f32) * n + 0.5 * n + seat;

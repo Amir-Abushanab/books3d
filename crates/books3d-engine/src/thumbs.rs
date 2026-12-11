@@ -160,9 +160,10 @@ fn in_block(b: &books3d_sim::Block, x: f32, f: f32) -> (Vec2, Vec2) {
 }
 
 /// Leaf `leaf`'s depth in block `side` (0 its top layer, 1 its bottom; the left block lies turned
-/// over: its top is its last leaf).
+/// over: its top is its last leaf), the top layer where the block's face is seated.
 fn depth(b: &books3d_sim::Block, side: usize, leaf: usize) -> f32 {
-    (if side == 0 { b.hi - leaf.min(b.hi) } else { leaf.max(b.lo) - b.lo }) as f32 / (b.hi - b.lo) as f32
+    let through = (if side == 0 { b.hi - leaf.min(b.hi) } else { leaf.max(b.lo) - b.lo }) as f32;
+    ((through - b.seat) / ((b.hi - b.lo) as f32 - b.seat)).max(0.0)
 }
 
 /// The section whose notch is under `at` on the canvas (`screen` puts a point of the page frame

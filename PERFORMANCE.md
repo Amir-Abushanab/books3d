@@ -343,6 +343,7 @@ just above it:
 | A thumb index's leaves keep their fore-edge when they go live, round their own notches | main module, `thumbs`, its chunk with `binding` | 127,322 / 766,362, 6,841 / 6,852, 4,058 / 4,062 | 127,491 / 766,388, 7,385 / 7,387, 4,112 / 4,116 |
 | The stacks are laid out about a level that rolls with the turning leaves (no step on the frame the reading index steps) | main module | 127,491 / 766,388 | 127,520 / 766,351 |
 | The loader's `preload` names each part as its loads do, so an app's bundler rewrites them together | chunk loader (JS) | 1,804 / 1,763 | 1,872 / 1,830 |
+| A leaf handed between a block and the window keeps its face in place (the newcomer seated where the face was, then settling). 207 bytes of code, 262 after brotli; the gzipped figure moves by about 700 of itself between builds a few bytes apart (GNU gzip's block boundaries: this change written two ways 17 bytes apart measured 127,586 and 128,289; zlib -9 puts it at 211 over 128,318) | main module | 127,509 / 766,458 | 128,258 / 767,111 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split

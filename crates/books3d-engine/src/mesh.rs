@@ -290,9 +290,10 @@ fn block_edges(book: &Book, _: &crate::Design, out: &mut Vec<Vertex>) {
 
 /// Where across the edge texture (its sheets) a block's layer is: the texture spans the book's leaves,
 /// so a leaf keeps its sheets whichever block it lies in, and as a live leaf (`leaf_edges`). A block's
-/// first layer is the surface of its last leaf on the left, of its first on the right.
+/// first layer is the surface of its last leaf on the left, of its first on the right, less how far
+/// it is seated in (a block that has just taken a leaf in: its face settles out through that leaf).
 pub(crate) fn edge_u(b: &books3d_sim::Block, left: bool, layer: usize, leaves: f32) -> f32 {
-    let through = (b.hi - b.lo) as f32 * 0.5 * layer as f32;
+    let through = b.seat + ((b.hi - b.lo) as f32 - b.seat) * 0.5 * layer as f32;
     if left {
         (b.hi as f32 - through) / leaves
     } else {
@@ -409,7 +410,9 @@ pub(crate) fn rims<'a>(book: &'a Book, grid: Option<&'a [Vec<Vec3>; 3]>) -> Vec<
             (2, Some(c)) => ([first, last], c.angle(), CHUNK_UNITS),
             _ => ([first, last], 0.0, 0.0),
         };
-        (b.hi > b.lo).then_some(Stacked { lo: b.lo, hi: b.hi, faces, u: [b.lo as f32, b.hi as f32], angle, units, leaf: false })
+        // (Its face toward the reader where it is seated, as its own edge has it: `edge_u`.)
+        let u = if side == 0 { [b.lo as f32, b.hi as f32 - b.seat] } else { [b.lo as f32 + b.seat, b.hi as f32] };
+        (b.hi > b.lo).then_some(Stacked { lo: b.lo, hi: b.hi, faces, u, angle, units, leaf: false })
     };
     // The stack in leaf order: the left block, the live leaves drawn (the chunk among them), the
     // right block.
