@@ -342,6 +342,7 @@ just above it:
 | The shelf's hint at the start taken out | main module, `shelf` | 127,376 / 766,418, 6,947 / 6,963 | 127,322 / 766,362, 6,748 / 6,760 |
 | A thumb index's leaves keep their fore-edge when they go live, round their own notches | main module, `thumbs`, its chunk with `binding` | 127,322 / 766,362, 6,841 / 6,852, 4,058 / 4,062 | 127,491 / 766,388, 7,385 / 7,387, 4,112 / 4,116 |
 | The stacks are laid out about a level that rolls with the turning leaves (no step on the frame the reading index steps) | main module | 127,491 / 766,388 | 127,520 / 766,351 |
+| The loader's `preload` names each part as its loads do, so an app's bundler rewrites them together | chunk loader (JS) | 1,804 / 1,763 | 1,872 / 1,830 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split

@@ -4,7 +4,11 @@
 // takes its download instead of starting one (a retried load downloads again). The page calls it with
 // the parts a book or shelf will need while the main module is still downloading
 // (packages/core/src/mount.ts), so a build doesn't wait for each part in turn. build-web.sh runs it
-// before fingerprinting, so the file names in the table are renamed with the rest.
+// before fingerprinting, so the file names in the table are renamed with the rest. The table names
+// each file as the loader's own loads do, `new URL("./file", import.meta.url)`: an app's bundler
+// gives the files names of its own and rewrites those expressions, and only those. (The table held
+// the bare names and built the URLs when asked: in a bundled app every preload asked for a name that
+// was not there, a 404 for each part, and the part was then downloaded again by its load.)
 //   node crates/books3d-web/split-preload.mjs <package-dir>
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -26,8 +30,12 @@ if (!Object.keys(parts).length || Object.values(parts).flat().some((f) => !f) ||
 }
 js = js.replaceAll(FETCH, "const src = fetchPart(new URL(");
 js += `
-/** Each part's file, then the chunks it loads first. */
-const PARTS = ${JSON.stringify(parts)};
+/** Each part's file, then the chunks it loads first: each written as the loads above write theirs, so a bundler that moves or renames the files rewrites these with them. */
+const PARTS = {
+${Object.entries(parts)
+  .map(([name, files]) => `    ${JSON.stringify(name)}: [${files.map((f) => `new URL(${JSON.stringify(f)}, import.meta.url)`).join(", ")}],`)
+  .join("\n")}
+};
 /** Downloads \`preload\` started, by URL, until a load takes them. */
 const prefetched = new Map();
 /** Files a load has fetched (\`preload\` leaves them be). */
@@ -41,8 +49,7 @@ function fetchPart(url) {
 /** Starts downloading the lazily loaded parts \`names\` (split point names) for their first load. */
 export function preload(names) {
     for (const name of names) {
-        for (const f of PARTS[name] ?? []) {
-            const url = new URL(f, import.meta.url);
+        for (const url of PARTS[name] ?? []) {
             if (taken.has(url.href) || prefetched.has(url.href)) continue;
             const p = fetch(url);
             p.catch(() => prefetched.get(url.href) === p && prefetched.delete(url.href));

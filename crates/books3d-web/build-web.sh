@@ -56,19 +56,47 @@ build() { # out-dir cargo-feature-args...
   # model folds a shared chunk under about 400 to 900 bytes into the main module (a request costing
   # 4,000 bytes, a part loaded one time in twenty) and keeps the rounded blocks' chunk.
   wasm-split-cli "$WASM" "$split" --target web --out-name books3d_web --cost-model binary --request-cost 4000 --load-probability 0.05
-  rm -rf "$OUT/$out"
+  # The package is put together in a directory of its own and moved into place when it is whole
+  # (`place`). (It was built where it is served from, over half a minute: a dev server watching the
+  # package reloaded its pages into whatever was there, an entry whose loader had not been written
+  # yet or had just been renamed, one without `preload`, parts not yet fingerprinted, and the page
+  # failed with a 404 for the loader or "m.preload is not a function" until the build was done.)
+  stage=$(mktemp -d)
   # The chunks import the main module's function table: keep the linker's exports.
-  wasm-bindgen --target web --keep-lld-exports --out-dir "$OUT/$out" "$split/books3d_web.wasm"
-  rm "$split/books3d_web.wasm" "$OUT/$out/books3d_web_bg.wasm.d.ts"
-  cp "$split"/* "$OUT/$out/"
+  wasm-bindgen --target web --keep-lld-exports --out-dir "$stage" "$split/books3d_web.wasm"
+  rm "$split/books3d_web.wasm" "$stage/books3d_web_bg.wasm.d.ts"
+  cp "$split"/* "$stage/"
   rm -rf "$split"
   # --low-memory-unused: Rust puts the stack first, so the low 1 KB of memory is only touched by a
   # nearly overflowing stack; wasm-opt may then fold constant offsets into loads and stores.
-  for f in "$OUT/$out"/*.wasm; do
+  for f in "$stage"/*.wasm; do
     wasm-opt -Oz --low-memory-unused --converge --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
       --enable-reference-types --enable-multivalue "$f" -o "$f"
   done
-  fingerprint "$OUT/$out"
+  fingerprint "$stage"
+  place "$stage" "$OUT/$out"
+}
+# place STAGE DIR: moves a finished package into the directory it is served from so that the entry
+# there (books3d_web.js) never names a file that is missing: the files it loads first (their names
+# carry their content's hash, so none takes the place of different bytes), then the entry and its
+# types, each in one rename, and last what the build before left behind. A file that hasn't changed is
+# left alone (nothing watching the directory sees a build that changed nothing).
+place() {
+  mkdir -p "$2"
+  for f in "$1"/*; do
+    name=${f##*/}
+    case $name in
+      books3d_web.js | books3d_web.d.ts) ;;
+      *) cmp -s "$f" "$2/$name" || cp "$f" "$2/$name" ;;
+    esac
+  done
+  for name in books3d_web.d.ts books3d_web.js; do
+    cmp -s "$1/$name" "$2/$name" || { cp "$1/$name" "$2/.$name.new" && mv "$2/.$name.new" "$2/$name"; }
+  done
+  for f in "$2"/*; do
+    [ -e "$1/${f##*/}" ] || rm -f "$f"
+  done
+  rm -rf "$1"
 }
 
 hash() { { command -v sha256sum >/dev/null && sha256sum "$1" || shasum -a 256 "$1"; } | cut -c1-12; }
