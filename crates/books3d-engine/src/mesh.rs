@@ -543,7 +543,9 @@ pub(crate) fn leaf_edges(book: &Book, outline: &[Outline], more: Option<More<'_>
             };
             // Out past the leaf it is on, along its own line, the texture with it.
             let d = low - high;
-            let lap = if rim.on && c > 0.0 { (RIM_LAP / d.length().max(RIM_LAP)).min(1.0) } else { 0.0 };
+            // (Not along the head, which the reader sees from the pages' side: there the lap stood a
+            // third of a pixel proud of the leaf on top, a broken grey line over the page's far edge.)
+            let lap = if rim.on && c > 0.0 { (RIM_LAP / d.length().max(RIM_LAP)).min(1.0) * (1.0 - o.n.y.max(0.0)) } else { 0.0 };
             let now = [vertex(low + d * lap, rim.u[0] + (rim.u[0] - rim.u[1]) * lap), vertex(high, rim.u[1])];
             if let Some((was, _)) = prev.filter(|(_, c0)| !o.start && c0.max(c) > 0.0) {
                 quad(out, was[0], was[1], now[0], now[1]);
@@ -831,5 +833,23 @@ mod tests {
             let back = (w / 4096.0).floor();
             assert_eq!((w - 4096.0 * back - LAYER_BASE, back - LAYER_BASE), (shown, under));
         }
+    }
+
+    #[test]
+    fn the_lying_leaves_edges_lap_past_the_foot_and_the_fore_edge_and_not_the_head() {
+        let mut book = Book::new(120, 60, 1.0, books3d_sim::Params::default());
+        for _ in 0..300 {
+            book.step(1.0 / 60.0, 16.0);
+        }
+        let mut out = Vec::new();
+        leaf_edges(&book, &square(), None, &mut out);
+        assert!(!out.is_empty());
+        // Out past the leaf each lies on, over the edge under it, at the foot and the fore-edge; at the
+        // head, where the reader looks from the pages' side, nothing stands proud of the leaves (it
+        // showed as a broken grey line over the top page's far edge).
+        let (h, ys) = (0.5 * PAGE_HEIGHT, out.iter().map(|v| v.a0[1]));
+        let (top, foot) = (ys.clone().fold(f32::MIN, f32::max), ys.fold(f32::MAX, f32::min));
+        assert!(top <= h + 1e-6, "{top} over the head at {h}");
+        assert!(foot < -h - 0.5 * RIM_LAP, "{foot} at the foot, {h}");
     }
 }
