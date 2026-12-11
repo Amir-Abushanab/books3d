@@ -73,7 +73,7 @@ dependencies = [
 
 [[package]]
 name = "books3d-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "books3d-sim",
  "bytemuck",
@@ -87,14 +87,14 @@ dependencies = [
 
 [[package]]
 name = "books3d-sim"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "glam",
 ]
 
 [[package]]
 name = "books3d-web"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "books3d-engine",
  "books3d-sim",

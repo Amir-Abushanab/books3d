@@ -1,6 +1,6 @@
 {
   "name": "books3d-workspace",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Book Studio and the @books3d packages that power it",
   "license": "MIT",
