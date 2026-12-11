@@ -2361,20 +2361,22 @@ fn a_wheel_landing_exactly_on_a_step_back_takes_it_once_and_returns() {
     assert_eq!(got, (9, 11, 10));
 }
 
-/// Over a turn back of the first leaf (the cover, on a paperback): its largest bend (the turn of
-/// its tangent from spine to fore-edge) and its largest curl.
+/// Over a turn back of the first leaf (the cover, on a paperback): its bend half way over (the turn
+/// of its tangent from spine to fore-edge, where it stands nearest upright) and its largest curl.
 fn first_leaf_turn(binding: Binding) -> (f32, f32) {
     let mut r = Run::new(40, 1, 60.0);
     r.book.set_binding(binding);
     r.seconds(2.0);
     assert!(r.book.flip(-1));
-    let (mut bend, mut curl) = (0.0f32, 0.0f32);
+    let (mut bend, mut upright, mut curl) = (0.0f32, f32::MAX, 0.0f32);
     for _ in 0..180 {
         r.frame();
         let l = r.leaf(0);
         let n = &l.nodes;
         let (a, b) = (n[1] - n[0], n[NODES - 1] - n[NODES - 2]);
-        bend = bend.max(a.angle_to(b).abs());
+        if (l.render_angle - 0.5 * PI).abs() < upright {
+            (upright, bend) = ((l.render_angle - 0.5 * PI).abs(), a.angle_to(b).abs());
+        }
         curl = curl.max(l.curl_uniforms.amount);
     }
     assert_eq!(r.book.split(), 0);
@@ -2423,7 +2425,7 @@ fn a_thread_bound_books_paper_cover_turns_softer_than_a_paperbacks() {
     let mut b = Book::new(40, 1, 0.8, Params::default());
     b.set_binding(Binding::Stab);
     assert!(b.paper_covers());
-    // Turned and at rest, the cover lies on its stack as a page does (a paperback's card stands off it).
+    // Turned and at rest, the cover lies on its stack as a page does, and a paperback's card too.
     let rest = |binding: Binding| {
         let mut r = Run::new(40, 1, 60.0);
         r.book.set_binding(binding);
@@ -2431,7 +2433,7 @@ fn a_thread_bound_books_paper_cover_turns_softer_than_a_paperbacks() {
         r.leaf(0).nodes
     };
     assert_eq!(rest(Binding::Stab), rest(Binding::Case));
-    assert_ne!(rest(Binding::Paperback), rest(Binding::Case));
+    assert_eq!(rest(Binding::Paperback), rest(Binding::Case));
 }
 
 #[test]
@@ -3794,4 +3796,34 @@ fn a_leaf_handed_between_a_block_and_the_window_keeps_its_face_in_place() {
             assert!(!book.moving());
         }
     }
+}
+
+#[test]
+fn a_soft_cover_at_rest_lies_on_its_stack_as_a_page_does() {
+    // A paperback's cover kept its stiffness at rest: turned, it stood 78° up at the spine while the
+    // leaves turned after it lay down, through them, as long as it was among the live leaves (the
+    // first three openings; and its back cover the same at the end of the book). At rest a soft
+    // cover lies exactly as the same leaf of a hardcover does, on either side, in a thin book and a
+    // thick one of few leaves.
+    let mut seen = 0;
+    for (count, thick) in [(8usize, 2.4f32), (21, 1.0), (74, 2.4)] {
+        for at in [1, 2, 3, count - 3, count - 2, count - 1] {
+            let rest = |binding: Binding| {
+                let mut r = Run { book: Book::new(count, at, thick, Params::default()), now: 1000.0, hz: 60.0 };
+                r.book.set_binding(binding);
+                r.seconds(3.0);
+                assert!(!r.book.moving());
+                let covers: Vec<_> = r.book.live().iter().filter(|l| l.leaf == 0 || l.leaf == count - 1).map(|l| (l.leaf, l.nodes)).collect();
+                covers
+            };
+            let page = rest(Binding::Case);
+            seen += page.len();
+            for binding in [Binding::Paperback, Binding::Stab] {
+                assert_eq!(rest(binding), page, "{binding:?}, {count} leaves at {at}");
+            }
+            // (Out to its fore-edge, not on end: the paperback's stood with its end 3 across and 15 up.)
+            assert!(page.iter().all(|(_, n)| n[NODES - 1].x.abs() > 0.4 * PAGE_WIDTH), "{count} leaves at {at}: {page:?}");
+        }
+    }
+    assert!(seen >= 12, "{seen} covers among the live leaves");
 }

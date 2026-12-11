@@ -108,7 +108,8 @@ pub enum Binding {
     #[default]
     Case,
     /// A paperback: its first and last leaves are a soft cover glued to the block's spine, turning
-    /// as leaves do but stiffer (`COVER_BEND` of a page's bend, `COVER_CURL` of its curl).
+    /// as leaves do but stiffer on their way over (down to `COVER_BEND` of a page's bend half way, none
+    /// at rest, where they lie on their stack as a page does; `COVER_CURL` of its curl).
     Paperback,
     /// Spiral-bound: its leaves (its first and last its covers) turn rigidly round a coil, by the
     /// rules `Book::set_bound` gives it (`SPIRAL`), and fold all the way back behind the book.
@@ -137,7 +138,7 @@ const FOLD_PULL: f32 = 0.12;
 /// over flatter and lift less under the hand.
 pub const VELLUM: [f32; 2] = [0.72, 0.5];
 
-/// A paperback's cover bends this share of a page's bend, and curls this share of its curl.
+/// A paperback's cover bends this share of a page's bend half way over, and curls this share of its curl.
 pub const COVER_BEND: f32 = 0.45;
 pub const COVER_CURL: f32 = 0.4;
 /// A thread-bound book's paper cover bends this share of a page's bend, and curls this share of its
@@ -1572,9 +1573,11 @@ impl Book {
             };
             let mut c = Curve::new(
                 if l.leaf == 0 || l.leaf == last {
-                    // A thread-bound book's soft cover bends less only on its way over: at rest it lies
-                    // down on its stack as a page does.
-                    sweep * if self.binding == Binding::Stab { 1.0 - (1.0 - cover_bend) * (pa * PI).sin() } else { cover_bend }
+                    // A soft cover (a paperback's card, a thread-bound book's paper) bends less only on
+                    // its way over: at rest it lies down on its stack as a page does. (A paperback's
+                    // kept its stiffness at rest: turned, it stood nearly upright at the spine, 78° up,
+                    // through the leaves turned onto it, until its block took it in three leaves on.)
+                    sweep * (1.0 - (1.0 - cover_bend) * (pa * PI).sin())
                 } else {
                     sweep
                     // Vellum bends less only on its way over: at rest it lies on its stack as paper does.
