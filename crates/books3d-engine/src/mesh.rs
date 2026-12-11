@@ -355,12 +355,12 @@ pub(crate) struct Rim<'a> {
     upper: Face<'a>,
     /// Where across the edge texture each is, in leaves.
     pub(crate) u: [f32; 2],
-    left: bool,
+    pub(crate) left: bool,
     near: f32,
-    units: f32,
+    pub(crate) units: f32,
     /// The leaves the two are, or begin at, and whether the one underneath is a leaf.
-    ends: [usize; 2],
-    leaf: bool,
+    pub(crate) ends: [usize; 2],
+    pub(crate) leaf: bool,
     /// Whether more edge is drawn under the one underneath (the block's own, or its edge to the next).
     on: bool,
 }
@@ -383,13 +383,18 @@ impl Rim<'_> {
     /// from the head and the foot. As the leaf above lifts (more than a leaf and a quarter off) the
     /// edge draws back to the rim, gone by two and a half leaves: a leaf in the air has no edge.
     pub(crate) fn at(&self, x: f32, y: f32, n: Vec2, step: f32) -> (Vec3, Vec3, f32) {
+        let (l, e, up, c) = self.gap(x, y, step);
+        let along = (e - up * e.dot(up)).clamp_length_max(6.0 * step) - Vec3::Y * (RIM_IN * step * n.y);
+        (l, l + along * c, c)
+    }
+
+    /// Between the two at `(x, y)` on the page: the point on the one underneath, from it to the one
+    /// above's, the way off the one underneath toward the reader, and how much of an edge is there (`at`).
+    pub(crate) fn gap(&self, x: f32, y: f32, step: f32) -> (Vec3, Vec3, Vec3, f32) {
         let l = self.lower.at(x, y);
         let e = self.upper.at(x, y) - l;
         let up = left_normal(self.lower.across(x)) * if self.left { -1.0 } else { 1.0 };
-        let gap = e.dot(up);
-        let c = self.near * (1.0 - books3d_sim::smoothstep(1.25 * step, 2.5 * step, gap));
-        let along = (e - up * gap).clamp_length_max(6.0 * step) - Vec3::Y * (RIM_IN * step * n.y);
-        (l, l + along * c, c)
+        (l, e, up, self.near * (1.0 - books3d_sim::smoothstep(1.25 * step, 2.5 * step, e.dot(up))))
     }
 }
 
