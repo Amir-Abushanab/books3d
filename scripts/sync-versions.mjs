@@ -6,7 +6,9 @@
  *
  * - the root package.json and Book Studio's (both private, never published);
  * - the Cargo workspace (`[workspace.package] version` in Cargo.toml, which the crates inherit);
- * - Cargo.lock's entries for those crates, so `cargo … --locked` (CI, build-web.sh) still passes.
+ * - Cargo.lock's entries for those crates, so `cargo … --locked` (CI, build-web.sh) still passes;
+ * - the agent skill the package ships (packages/core/skills/books3d/SKILL.md): its
+ *   `metadata.library_version`, the version of the package its guidance is written for.
  *
  * Only the version strings are rewritten, in place: no reformatting, no cargo needed (the Version
  * workflow has no Rust toolchain set up).
@@ -74,11 +76,21 @@ function cargoLock(file, text) {
   return next;
 }
 
+/** A SKILL.md with its frontmatter's `library_version` set (TanStack Intent's `metadata.library_version`). */
+function skill(file, text) {
+  const end = text.indexOf("\n---", 4);
+  if (!text.startsWith("---\n") || end === -1) throw new Error(`${file}: no YAML frontmatter`);
+  const field = /^(\s*library_version:\s*)"?[^"\n]*"?$/m;
+  if (!field.test(text.slice(0, end))) throw new Error(`${file}: no metadata.library_version in the frontmatter`);
+  return text.slice(0, end).replace(field, `$1"${version}"`) + text.slice(end);
+}
+
 const FILES = [
   ["package.json", packageJson],
   ["apps/studio/package.json", packageJson],
   ["Cargo.toml", cargoToml],
   ["Cargo.lock", cargoLock],
+  ["packages/core/skills/books3d/SKILL.md", skill],
 ];
 
 const stale = [];

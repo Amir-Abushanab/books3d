@@ -10,8 +10,8 @@
 #
 # `pnpm run version` is `changeset version` (@books3d/core's bump, its CHANGELOG with PR links through
 # @changesets/changelog-github) and scripts/sync-versions.mjs (the same version for the root and Book
-# Studio's package.json, the Cargo workspace and Cargo.lock), so the whole workspace's version rides the
-# same PR.
+# Studio's package.json, the Cargo workspace, Cargo.lock and the agent skill the package ships, its
+# metadata.library_version), so the whole workspace's version rides the same PR.
 #
 # The PR is opened with GITHUB_TOKEN, which starts no workflows: CI doesn't run on it by itself
 # (DEPLOY.md: close and reopen it to run CI). The publish that merging it leads to waits for CI on the
@@ -28,6 +28,7 @@ on:
       - ".changeset/**"
       - ".github/workflows/version.yml"
       - "scripts/sync-versions.mjs"
+      - "scripts/skill-references.mjs"
       - "scripts/version-pr-guard.sh"
   workflow_dispatch: {}
 
@@ -67,7 +68,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
-      # Versioning needs @changesets/cli, no build: no lifecycle scripts.
+      # Versioning needs @changesets/cli and @tanstack/intent, no build: no lifecycle scripts.
       - run: pnpm install --frozen-lockfile --ignore-scripts
       # skip=true when there is nothing to version (no changesets in this checkout), or when main has
       # since changed under packages/ or .changeset/: this checkout is stale, and the run for that push is
@@ -101,3 +102,13 @@ jobs:
           OUTCOME: ${{ steps.changesets.outcome }}
           STARTED: ${{ steps.started.outputs.at }}
         run: bash scripts/version-pr-guard.sh ensure
+
+      # The checkout now holds the versioned tree the PR carries, and CI doesn't run on a PR opened with
+      # GITHUB_TOKEN: check here that everything took the new version, the shipped agent skill included,
+      # and that the skill is still valid (its references current, `intent validate`). Neither needs the
+      # engine's wasm builds.
+      - name: Check the versioned tree's versions and agent skill
+        if: steps.changesets.outcome == 'success'
+        run: |
+          pnpm check:versions
+          pnpm check:skills

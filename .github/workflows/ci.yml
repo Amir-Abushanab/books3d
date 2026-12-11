@@ -113,7 +113,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # format:check + lint + typecheck + knip + depcruise + check:notices + check:versions + unit tests
+      # format:check + lint + typecheck + knip + depcruise + check:notices + check:versions + check:skills
+      # (the shipped agent skill: references current, names exist, `intent validate`) + unit tests
       - run: pnpm check
       # The package and Studio (the wasm builds come from the web job).
       - run: pnpm -r build

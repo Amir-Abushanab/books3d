@@ -7,6 +7,7 @@
     "book",
     "page-turn",
     "physics",
+    "tanstack-intent",
     "wasm",
     "webgl",
     "webgpu"
@@ -23,6 +24,7 @@
   "files": [
     "dist",
     "wasm",
+    "skills",
     "THIRD_PARTY_NOTICES.md"
   ],
   "type": "module",
@@ -44,10 +46,13 @@
   "scripts": {
     "build": "tsdown",
     "prepack": "node ../../scripts/package-notices.mjs --notices",
+    "skill:stale": "intent stale skills",
+    "skill:validate": "intent validate skills",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@tanstack/intent": "0.5.6",
     "@types/node": "^26.6.6",
     "happy-dom": "^21.0.4",
     "tsdown": "^0.23.7",

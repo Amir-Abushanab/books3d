@@ -7,6 +7,8 @@
  *   rewritten;
  * - the required files are there (LICENSE, README, the dist entry, both engine builds,
  *   THIRD_PARTY_NOTICES.md identical to the repository's, with its generated Rust crates section);
+ * - every file of the package's agent skill (`skills/`, TanStack Intent) ships, with the
+ *   `tanstack-intent` keyword;
  * - nothing workspace-only is: sources, tests, .reference/, docs/, build configs, tarballs;
  * - no packed text file contains a denylisted term (.denylist: one per line, local only);
  * - then publint (--strict) and Are the Types Wrong (attw, ESM-only profile) on the same tarball.
@@ -30,6 +32,8 @@ const REQUIRED = {
     "THIRD_PARTY_NOTICES.md",
     "dist/index.js",
     "dist/index.d.ts",
+    "skills/books3d/SKILL.md",
+    "skills/books3d/references/options.md",
     // The Rust engine's two builds (crates/books3d-web/build-web.sh), beside dist/: each an entry, a
     // fingerprinted main module and chunk loader, and a fingerprinted chunk per lazily loaded part.
     "wasm/pkg/books3d_web.js",
@@ -88,6 +92,12 @@ try {
 
     for (const f of REQUIRED[pkg]) if (typeof f === "string" ? !files.includes(f) : !files.some((x) => f.test(x))) fail(pkg, `missing ${f}`);
     for (const f of files) if (FORBIDDEN.some((re) => re.test(f))) fail(pkg, `ships ${f}`);
+    // The agent skill (packages/<pkg>/skills/<name>/SKILL.md and references/): every file ships.
+    const skillsDir = join(dir, "skills");
+    if (existsSync(skillsDir)) {
+      for (const f of walk(skillsDir, "skills/")) if (!files.includes(f)) fail(pkg, `agent skill file ${f} is not in the tarball`);
+      if (!manifest.keywords?.includes("tanstack-intent")) fail(pkg, "ships an agent skill without the tanstack-intent keyword");
+    }
     if (files.includes("THIRD_PARTY_NOTICES.md")) {
       const notices = readFileSync(join(pkgDir, "THIRD_PARTY_NOTICES.md"), "utf8");
       if (notices !== readFileSync(join(root, "THIRD_PARTY_NOTICES.md"), "utf8")) fail(pkg, "THIRD_PARTY_NOTICES.md differs from the repository's");

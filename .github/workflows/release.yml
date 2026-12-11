@@ -3,9 +3,10 @@
 # GitHub Release. It never versions.
 #
 # It runs after CI finishes on a push to main, and only when that run passed: everything CI checks (Rust,
-# the web builds' size budgets, format, lints, typecheck, unit tests, pack) gates the one step that
-# can't be taken back. It publishes exactly the commit CI tested, with the engine's wasm builds CI built
-# (the engine-wasm artifact; packages/core/wasm/pkg* is gitignored), so nothing is rebuilt from Rust here.
+# the web builds' size budgets, format, lints, typecheck, the agent skill, unit tests, pack) gates the
+# one step that can't be taken back. It publishes exactly the commit CI tested, with the engine's wasm
+# builds CI built (the engine-wasm artifact; packages/core/wasm/pkg* is gitignored), so nothing is
+# rebuilt from Rust here.
 # To retry a failed publish, re-run this run's failed jobs (same commit, same artifact, kept 14 days): the
 # gate's answer is kept, so a version that reached npm before the run died still gets its tag and GitHub
 # Release. Re-running CI's run for that commit starts a new Release run, whose gate publishes only if npm
@@ -137,6 +138,10 @@ jobs:
             echo "::notice::$f is pending; the next Version PR versions it"
             rm "$f"
           done
+      # The agent skill about to ship (packages/core/skills): its generated references are current, every
+      # name it gives exists, and `intent validate` passes with its examples typechecked against this
+      # commit's sources (CI ran it too, in pnpm check).
+      - run: pnpm check:skills
       - name: Publish
         id: changesets
         uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
