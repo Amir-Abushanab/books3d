@@ -4,6 +4,9 @@
 #   web (wasm builds → artifact engine-wasm) ── typescript (check, build, pack)
 #   changeset (pull requests: warns when a package changed without a changeset)
 #
+# Versioning and npm publishing are version.yml and release.yml. Release runs after this workflow passes
+# on main (it names it: `workflows: [CI]`) and publishes with its engine-wasm artifact, so keep both names.
+#
 # The README's "Checks" section has the same commands for running locally.
 name: CI
 
@@ -81,9 +84,9 @@ jobs:
 
   # Formatting (oxfmt), lints (oxlint), typecheck, unused files / exports / dependencies (knip), the
   # module boundaries (dependency-cruiser), the Rust crates' notices (which read the crates' licence
-  # files from Cargo's registry: hence Rust and `cargo fetch`), unit tests, the builds, and what
-  # @books3d/core would publish (scripts/check-pack.mjs, with publint and attw). The tools come from the
-  # lockfile.
+  # files from Cargo's registry: hence Rust and `cargo fetch`), one version across the workspace
+  # (scripts/sync-versions.mjs), unit tests, the builds, and what @books3d/core would publish
+  # (scripts/check-pack.mjs, with publint and attw). The tools come from the lockfile.
   typescript:
     name: TypeScript (check, build, pack)
     needs: web
@@ -110,7 +113,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # format:check + lint + typecheck + knip + depcruise + check:notices + unit tests
+      # format:check + lint + typecheck + knip + depcruise + check:notices + check:versions + unit tests
       - run: pnpm check
       # The package and Studio (the wasm builds come from the web job).
       - run: pnpm -r build

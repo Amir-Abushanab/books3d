@@ -558,13 +558,18 @@ More in [ARCHITECTURE.md](ARCHITECTURE.md).
 ### Checks
 
 ```sh
-pnpm check                     # format, lint, typecheck, knip, dependency-cruiser, notices, tests
+pnpm check                     # format, lint, typecheck, knip, dependency-cruiser, notices, versions, tests
 pnpm check:rust                # rustfmt, taplo, typos, crate layering, cargo shear, cargo deny, tests, clippy
 pnpm build && pnpm pack:check  # what @books3d/core would publish, with publint and attw (publishes nothing)
 pnpm notices                   # regenerate THIRD_PARTY_NOTICES.md after a Cargo.lock change
 ```
 
-CI runs all of these on pushes to `main` and on pull requests. `build-web.sh` fails if a module grows past its size budget ([ARCHITECTURE.md](ARCHITECTURE.md#size-budgets)).
+CI runs all of these on pushes to `main` and on pull requests ([DEPLOY.md](DEPLOY.md)). `build-web.sh` fails if a module grows past its size budget ([ARCHITECTURE.md](ARCHITECTURE.md#size-budgets)).
+
+### Changes and releases
+
+- A pull request that changes `@books3d/core` adds a changeset: `pnpm changeset` (CI warns when one is missing; `pnpm changeset --empty` when the change needs no release).
+- Merged changesets collect in a "chore: version packages" pull request. Merging it publishes the new version to npm from CI once CI passes on `main` (trusted publishing, with provenance). [DEPLOY.md](DEPLOY.md) has the flow and the one-time setup.
 
 ## Licence and third-party notices
 

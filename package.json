@@ -17,11 +17,14 @@
     "build:packages": "pnpm -r --filter \"@books3d/*\" build",
     "pack:check": "node scripts/check-pack.mjs",
     "changeset": "changeset",
+    "version": "changeset version && node scripts/sync-versions.mjs",
+    "release": "pnpm build:packages && pnpm pack:check && node scripts/publish-if-needed.mjs",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "check:rust": "sh scripts/check-rust.sh",
     "notices": "node scripts/third-party-rust.mjs",
     "check:notices": "node scripts/third-party-rust.mjs --check",
+    "check:versions": "node scripts/sync-versions.mjs --check",
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
@@ -29,7 +32,7 @@
     "depcruise": "depcruise packages apps scripts",
     "deps:outdated": "ncu",
     "deps:update": "ncu -u && pnpm install",
-    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm knip && pnpm depcruise && pnpm check:notices && pnpm -r test"
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm knip && pnpm depcruise && pnpm check:notices && pnpm check:versions && pnpm -r test"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",
