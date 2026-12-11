@@ -674,7 +674,7 @@ fn rounded(book: &Book, design: &Design, faces: Option<&dyn Fn(f32) -> f32>, out
         }
     }
     if let (Some(t), Some(k), None) = (&thumbs, kit, faces) {
-        (k.draw)(book, design, t, r.y, out, &mut Vec::new());
+        (k.draw)(book, design, t, r.y, Some(out), None);
     }
     chunk
 }

@@ -584,7 +584,8 @@ pub(crate) struct ThumbKit {
 pub(crate) type Pick = fn(&books3d_sim::Book, &crate::Design, &dyn Fn(glam::Vec3) -> glam::Vec2, glam::Vec2) -> Option<usize>;
 
 /// `thumbs::draw`: a block's fore-edge round a thumb index's notches, and the rest of it.
-pub(crate) type Draw = fn(&books3d_sim::Book, &crate::Design, &crate::thumbs::Thumbs, f32, &mut Vec<crate::mesh::Vertex>, &mut Vec<crate::mesh::Vertex>);
+pub(crate) type Draw =
+    fn(&books3d_sim::Book, &crate::Design, &crate::thumbs::Thumbs, f32, Option<&mut Vec<crate::mesh::Vertex>>, Option<&mut Vec<crate::mesh::Vertex>>);
 
 pub(crate) fn thumbs() -> Option<ThumbKit> {
     THUMBS.get().copied()
