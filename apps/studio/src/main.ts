@@ -606,6 +606,10 @@ const clearPanel = (open: boolean) => {
   document.documentElement.style.setProperty("--b3-top", beside ? "0px" : "44px");
 };
 clearPanel(pane.expanded);
+// And of the bar of buttons, which wraps onto a second row where one is too narrow for them (a phone
+// with the shelf's scene picker in it): the canvas ends where the bar starts.
+const bar = document.querySelector<HTMLElement>(".nav");
+if (bar) new ResizeObserver(() => document.documentElement.style.setProperty("--b3-bar", `${bar.offsetHeight}px`)).observe(bar);
 pane.on("fold", (e) => clearPanel(e.expanded));
 addEventListener("resize", () => clearPanel(pane.expanded));
 
