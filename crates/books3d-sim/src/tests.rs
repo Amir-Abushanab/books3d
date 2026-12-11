@@ -2686,83 +2686,334 @@ fn vellum_bends_less_as_it_turns_and_curls_less_than_paper() {
     assert_eq!(b.live()[3].nodes, before);
 }
 
+/// One frame of a row's trace: whether it was still moving, the book in hand, and what it drew (each
+/// book's x, z and turn, then the tilt's yaw and pitch, the lead and the row's offset).
+struct RowFrame {
+    moving: bool,
+    selected: usize,
+    values: Vec<f32>,
+}
+
 /// A fixed script of input through a row (keys, a sideways wheel, a mouse drag and fling, a click, the
-/// hover and the pointer's tilt, opening and shutting), hashing every frame's places, tilt,
-/// selection and lead bit for bit (FNV-1a).
-fn row_trace(hz: f32) -> u64 {
+/// hover and the pointer's tilt, opening and shutting), every frame. `pace` is 1 (more runs the row's
+/// own clock fast by as much). `jitter` is 0, or a seed that moves each frame's step by up to two units
+/// in the last place and the row's offset by up to four, either way: rougher than what another
+/// platform's `exp` and `powf` do to them, which is a last bit of some of their results.
+fn row_trace(hz: f32, pace: f32, jitter: u32) -> Vec<RowFrame> {
+    let mut row = shelf(21, 10);
+    let mut now = 1000.0;
+    let dt = pace / hz;
+    let mut out = Vec::new();
+    let mut trace = Vec::new();
+    let mut noise = jitter;
+    let mut ulps = |v: f32, most: u32| {
+        if jitter == 0 || v == 0.0 {
+            return v;
+        }
+        noise ^= noise << 13;
+        noise ^= noise >> 17;
+        noise ^= noise << 5;
+        f32::from_bits(v.to_bits().wrapping_add_signed((noise % (2 * most + 1)) as i32 - most as i32))
+    };
+    let mut frames = |row: &mut Row, now: &mut f64, s: f32, trace: &mut Vec<RowFrame>| {
+        for _ in 0..(s * hz).round() as usize {
+            *now += 1000.0 / f64::from(hz);
+            let moving = row.update(ulps(dt, 2), *now);
+            row.layout(&mut out);
+            let mut values: Vec<f32> = out.iter().flat_map(|b| [b.x, b.z, b.turn]).collect();
+            let (yaw, pitch) = row.tilt();
+            values.extend([yaw, pitch, row.lead(), row.offset]);
+            trace.push(RowFrame { moving, selected: row.selected, values });
+            row.offset = ulps(row.offset, 4);
+        }
+    };
+    frames(&mut row, &mut now, 1.5, &mut trace);
+    for dir in [1, 1, 1, -1, 1] {
+        row.step(dir, false);
+        frames(&mut row, &mut now, 0.1, &mut trace);
+    }
+    frames(&mut row, &mut now, 1.0, &mut trace);
+    for k in 0..40 {
+        now += 12.0;
+        row.wheel(if k < 30 { 14.0 } else { 14.0 * 0.85f32.powi(k - 29) }, now);
+        frames(&mut row, &mut now, 0.0 + 1.0 / hz, &mut trace);
+    }
+    frames(&mut row, &mut now, 1.0, &mut trace);
+    row.press(600.0, 400.0, now, false);
+    for k in 0..12 {
+        now += 10.0;
+        row.drag(600.0 - 22.0 * k as f32, 400.0 + k as f32, now);
+        frames(&mut row, &mut now, 1.0 / hz, &mut trace);
+    }
+    row.release(now);
+    frames(&mut row, &mut now, 1.2, &mut trace);
+    row.select(3, now);
+    frames(&mut row, &mut now, 0.5, &mut trace);
+    row.hover(Some(5));
+    row.pointer(0.4, -0.3);
+    frames(&mut row, &mut now, 0.6, &mut trace);
+    row.hover(None);
+    row.free(true);
+    frames(&mut row, &mut now, 1.0, &mut trace);
+    row.free(false);
+    frames(&mut row, &mut now, 3.0, &mut trace);
+    row.free(true);
+    frames(&mut row, &mut now, 0.3, &mut trace);
+    row.free(false);
+    frames(&mut row, &mut now, 3.0, &mut trace);
+    trace
+}
+
+/// A trace hashed bit for bit (FNV-1a): every frame's moving flag, places, tilt, selection, lead and
+/// offset, in the order they were first recorded in.
+fn row_hash(trace: &[RowFrame]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut mix = |v: u32| {
         for b in v.to_le_bytes() {
             h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
         }
     };
-    let mut row = shelf(21, 10);
-    let mut now = 1000.0;
-    let dt = 1.0 / hz;
-    let mut out = Vec::new();
-    let frames = |row: &mut Row, now: &mut f64, s: f32, mix: &mut dyn FnMut(u32), out: &mut Vec<Shelved>| {
-        for _ in 0..(s * hz).round() as usize {
-            *now += 1000.0 / f64::from(hz);
-            mix(u32::from(row.update(dt, *now)));
-            row.layout(out);
-            for b in out.iter() {
-                mix(b.x.to_bits());
-                mix(b.z.to_bits());
-                mix(b.turn.to_bits());
-            }
-            let (yaw, pitch) = row.tilt();
-            mix(yaw.to_bits());
-            mix(pitch.to_bits());
-            mix(row.selected as u32);
-            mix(row.lead().to_bits());
-            mix(row.offset.to_bits());
-        }
-    };
-    frames(&mut row, &mut now, 1.5, &mut mix, &mut out);
-    for dir in [1, 1, 1, -1, 1] {
-        row.step(dir, false);
-        frames(&mut row, &mut now, 0.1, &mut mix, &mut out);
+    for f in trace {
+        let n = f.values.len() - 4;
+        mix(u32::from(f.moving));
+        f.values[..n + 2].iter().for_each(|v| mix(v.to_bits()));
+        mix(f.selected as u32);
+        f.values[n + 2..].iter().for_each(|v| mix(v.to_bits()));
     }
-    frames(&mut row, &mut now, 1.0, &mut mix, &mut out);
-    for k in 0..40 {
-        now += 12.0;
-        row.wheel(if k < 30 { 14.0 } else { 14.0 * 0.85f32.powi(k - 29) }, now);
-        frames(&mut row, &mut now, 0.0 + 1.0 / hz, &mut mix, &mut out);
-    }
-    frames(&mut row, &mut now, 1.0, &mut mix, &mut out);
-    row.press(600.0, 400.0, now, false);
-    for k in 0..12 {
-        now += 10.0;
-        row.drag(600.0 - 22.0 * k as f32, 400.0 + k as f32, now);
-        frames(&mut row, &mut now, 1.0 / hz, &mut mix, &mut out);
-    }
-    row.release(now);
-    frames(&mut row, &mut now, 1.2, &mut mix, &mut out);
-    row.select(3, now);
-    frames(&mut row, &mut now, 0.5, &mut mix, &mut out);
-    row.hover(Some(5));
-    row.pointer(0.4, -0.3);
-    frames(&mut row, &mut now, 0.6, &mut mix, &mut out);
-    row.hover(None);
-    row.free(true);
-    frames(&mut row, &mut now, 1.0, &mut mix, &mut out);
-    row.free(false);
-    frames(&mut row, &mut now, 3.0, &mut mix, &mut out);
-    row.free(true);
-    frames(&mut row, &mut now, 0.3, &mut mix, &mut out);
-    row.free(false);
-    frames(&mut row, &mut now, 3.0, &mut mix, &mut out);
     h
 }
+
+/// A frame of a trace in brief: the book in hand and the seven numbers `ROW_MARKS` names.
+type RowMark = (usize, [f32; 7]);
+
+const ROW_MARKS: [&str; 7] =
+    ["offset", "lead", "tilt's yaw", "tilt's pitch", "parting (the books' x less the offset, summed)", "books' z, summed", "books' turns, summed"];
+
+/// How near each of a checkpoint's numbers must be to the recorded one (world units for the offset, the
+/// parting and z; radians for the tilt). One platform's `exp` and `powf` differ from another's in the
+/// last bit of some results, and the row is damped, so those bits never grow: run through correctly
+/// rounded ones (which gives the hash CI's Linux machine had at 30 Hz) no checkpoint moved by more
+/// than 1e-7, and the jitter, far rougher, moved none by 2e-4. What a last bit can do is bring on a
+/// frame sooner or later the snap that ends each motion, and a snap is no larger than its threshold:
+/// 1e-3 for the offset and for a pop (3.8e-3 of z), 1e-4 for a book's turn (1.3e-2 of parting at the
+/// worst, at the row's end; 2e-3 of z), 1e-5 for the tilt, and none for the lead, a plain clock. Each
+/// of these is two to four times its threshold's worth. Of the changes tried against them, a fiftieth
+/// more or less to one of the row's rates and a two hundredth to one of its sizes each went past one
+/// (where the script reaches that rate or size at all: it never comes to an end of the row).
+const ROW_NEAR: [f32; 7] = [4e-3, 5e-4, 4e-5, 4e-5, 3e-2, 1.5e-2, 1e-3];
+
+fn row_brief(f: &RowFrame) -> RowMark {
+    let n = f.values.len() - 4;
+    let offset = f.values[n + 3];
+    let sum = |k: usize, less: f32| f.values[..n].iter().skip(k).step_by(3).map(|v| f64::from(v - less)).sum::<f64>() as f32;
+    (f.selected, [offset, f.values[n + 2], f.values[n], f.values[n + 1], sum(0, offset), sum(1, 0.0), sum(2, 0.0)])
+}
+
+/// A trace's checkpoints: every half second of it, and its last frame.
+fn row_marks(trace: &[RowFrame], hz: f32) -> Vec<RowMark> {
+    let every = (0.5 * hz).round() as usize;
+    let last = trace.len() - 1;
+    (every - 1..last).step_by(every).chain([last]).map(|i| row_brief(&trace[i])).collect()
+}
+
+/// A row's trace as it was recorded at one frame rate: its hash bit for bit (on an Apple silicon Mac),
+/// the frames it was moving for, and its checkpoints.
+struct RowGolden {
+    hz: f32,
+    hash: u64,
+    moving: usize,
+    marks: &'static [RowMark],
+}
+
+/// How a trace has left the recorded one, if it has: a checkpoint's book in hand is another, one of its
+/// numbers is further off than `ROW_NEAR`, the row was moving for a twentieth of a second more or less
+/// in all (each motion's last frame may come one sooner or later), or it never came to rest.
+fn row_differs(trace: &[RowFrame], want: &RowGolden) -> Option<String> {
+    let got = row_marks(trace, want.hz);
+    if got.len() != want.marks.len() {
+        return Some(format!("{} checkpoints, {} recorded", got.len(), want.marks.len()));
+    }
+    for (i, (g, w)) in got.iter().zip(want.marks).enumerate() {
+        if g.0 != w.0 {
+            return Some(format!("checkpoint {i}: book {} is in hand, {} recorded", g.0, w.0));
+        }
+        for ((g, w), (near, name)) in g.1.iter().zip(w.1).zip(ROW_NEAR.iter().zip(ROW_MARKS)) {
+            let off = (g - w).abs();
+            if !off.is_finite() || off > *near {
+                return Some(format!("checkpoint {i}: the {name} is {g}, {w} recorded ({off:e} off, {near:e} allowed)"));
+            }
+        }
+    }
+    let moving = trace.iter().filter(|f| f.moving).count();
+    if moving.abs_diff(want.moving) > (0.05 * want.hz).round() as usize {
+        return Some(format!("moving for {moving} frames, {} recorded", want.moving));
+    }
+    trace.last().is_some_and(|f| f.moving).then(|| "still moving at its end".to_owned())
+}
+
+const ROW_GOLDEN: [RowGolden; 3] = [
+    RowGolden {
+        hz: 30.0,
+        hash: 0xf358_95e4_0316_8c9e,
+        moving: 361,
+        marks: &[
+            (10, [-32.115, 0.0, 0.0, 0.0, 681.125, -1118.75, 1.0]),
+            (10, [-32.115, 0.0, 0.0, 0.0, 681.125, -1118.75, 1.0]),
+            (10, [-32.115, 0.0, 0.0, 0.0, 681.125, -1118.75, 1.0]),
+            (11, [-36.554333, 0.0, 0.0, 0.0, 666.282, -1118.75, 0.65382177]),
+            (12, [-38.763454, 0.0, 0.0, 0.0, 656.1712, -1118.75, 0.91282815]),
+            (12, [-39.02928, 0.0, 0.0, 0.0, 655.34125, -1118.75, 0.99206454]),
+            (13, [-42.124977, 0.0, 0.0, 0.0, 641.28326, -1118.75, 0.9383581]),
+            (13, [-42.608063, 0.0, 0.0, 0.0, 639.9815, -1118.75, 0.87080294]),
+            (13, [-41.9275, 0.0, 0.0, 0.0, 640.7585, -1118.75, 0.98585415]),
+            (13, [-41.9275, 0.0, 0.0, 0.0, 640.8315, -1118.75, 0.99880046]),
+            (14, [-44.441742, 0.0, 0.0, 0.0, 636.975, -1118.75, 0.6600627]),
+            (17, [-50.3545, 0.0, 0.0, 0.0, 590.4934, -1118.75, 0.8069005]),
+            (17, [-50.3545, 0.0, 0.0, 0.0, 587.39874, -1118.75, 0.981572]),
+            (3, [-49.85131, 0.0, 0.0, 0.0, 594.9059, -1118.75, 0.7943093]),
+            (3, [-15.0755005, 0.0, 0.0037451466, 0.0017555375, 754.2915, -1116.9108, 0.49248114]),
+            (3, [-15.0755005, 0.0, 0.014341487, 0.006722571, 768.2773, -1114.983, 0.9434241]),
+            (3, [-10.342235, 0.71794873, 0.015775546, 0.0073947865, 769.4528, -1115.1407, 0.99557]),
+            (3, [-9.679692, 1.0, 0.015969625, 0.007485761, 769.528, -1114.5, 1.0]),
+            (3, [-14.386616, 1.0, 0.016, 0.0075000003, 769.528, -1114.5, 1.0]),
+            (3, [-15.048333, 1.0, 0.016, 0.0075000003, 769.528, -1114.5, 1.0]),
+            (3, [-15.074652, 1.0, 0.016, 0.0075000003, 769.528, -1114.5, 1.0]),
+            (3, [-15.0755005, 0.84615386, 0.016, 0.0075000003, 769.528, -1114.7012, 1.0]),
+            (3, [-15.0755005, 0.076923124, 0.016, 0.0075000003, 769.528, -1118.6997, 1.0]),
+            (3, [-15.0755005, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-12.326727, 0.20512822, 0.016, 0.0075000003, 769.528, -1118.3923, 1.0]),
+            (3, [-14.904634, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-15.069436, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-15.075318, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-15.0755005, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-15.0755005, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-15.0755005, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+        ],
+    },
+    RowGolden {
+        hz: 60.0,
+        hash: 0x246e_a857_0f5a_a0c6,
+        moving: 671,
+        marks: &[
+            (10, [-32.115, 0.0, 0.0, 0.0, 681.125, -1118.75, 1.0]),
+            (10, [-32.115, 0.0, 0.0, 0.0, 681.125, -1118.75, 1.0]),
+            (10, [-32.115, 0.0, 0.0, 0.0, 681.125, -1118.75, 1.0]),
+            (11, [-36.55402, 0.0, 0.0, 0.0, 666.282, -1118.75, 0.65382177]),
+            (12, [-38.763157, 0.0, 0.0, 0.0, 656.1712, -1118.75, 0.91282815]),
+            (12, [-39.029263, 0.0, 0.0, 0.0, 655.34125, -1118.75, 0.99206465]),
+            (13, [-42.555008, 0.0, 0.0, 0.0, 640.32764, -1118.75, 0.8883784]),
+            (13, [-41.9275, 0.0, 0.0, 0.0, 640.7495, -1118.75, 0.98429483]),
+            (13, [-41.9275, 0.0, 0.0, 0.0, 640.83075, -1118.75, 0.9986651]),
+            (18, [-49.75279, 0.0, 0.0, 0.0, 595.5338, -1118.75, 0.56994164]),
+            (18, [-49.7545, 0.0, 0.0, 0.0, 584.18524, -1118.75, 0.9583415]),
+            (18, [-49.7545, 0.0, 0.0, 0.0, 583.3663, -1118.75, 0.99646455]),
+            (3, [-17.504107, 0.0, 0.0, 0.0, 720.91345, -1118.75, 0.29217494]),
+            (3, [-15.0755005, 0.0, 0.01317289, 0.0061747916, 767.35205, -1115.0197, 0.8956508]),
+            (3, [-11.145686, 0.51282054, 0.015617391, 0.0073206527, 769.3725, -1116.3829, 0.9911234]),
+            (3, [-9.719163, 1.0, 0.015948221, 0.007475728, 769.52563, -1114.5, 0.9996474]),
+            (3, [-13.584489, 1.0, 0.016, 0.0075000003, 769.528, -1114.5, 1.0]),
+            (3, [-15.008901, 1.0, 0.016, 0.0075000003, 769.528, -1114.5, 1.0]),
+            (3, [-15.073327, 1.0, 0.016, 0.0075000003, 769.528, -1114.5, 1.0]),
+            (3, [-15.0755005, 1.0, 0.016, 0.0075000003, 769.528, -1114.5, 1.0]),
+            (3, [-15.0755005, 0.28205132, 0.016, 0.0075000003, 769.528, -1118.0739, 1.0]),
+            (3, [-15.0755005, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-11.294402, 0.41025642, 0.016, 0.0075000003, 769.528, -1117.3193, 1.0]),
+            (3, [-14.682217, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-15.060353, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-15.075031, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-15.0755005, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-15.0755005, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-15.0755005, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+        ],
+    },
+    RowGolden {
+        hz: 144.0,
+        hash: 0x00c2_c97c_a466_3202,
+        moving: 1536,
+        marks: &[
+            (10, [-32.115, 0.0, 0.0, 0.0, 681.125, -1118.75, 1.0]),
+            (10, [-32.115, 0.0, 0.0, 0.0, 681.125, -1118.75, 1.0]),
+            (10, [-32.115, 0.0, 0.0, 0.0, 681.125, -1118.75, 1.0]),
+            (12, [-35.888424, 0.0, 0.0, 0.0, 664.372, -1118.75, 0.5997998]),
+            (12, [-38.775745, 0.0, 0.0, 0.0, 656.0144, -1118.75, 0.92803365]),
+            (12, [-39.06315, 0.0, 0.0, 0.0, 655.3123, -1118.75, 0.9911844]),
+            (13, [-41.9275, 0.0, 0.0, 0.0, 640.7667, -1118.75, 0.97376937]),
+            (13, [-41.9275, 0.0, 0.0, 0.0, 640.83215, -1118.75, 0.9977612]),
+            (19, [-49.95446, 0.0, 0.0, 0.0, 586.90906, -1118.75, 0.50731546]),
+            (19, [-49.9545, 0.0, 0.0, 0.0, 568.98694, -1118.75, 0.9464365]),
+            (19, [-49.9545, 0.0, 0.0, 0.0, 567.58905, -1118.75, 0.99542904]),
+            (3, [-16.701447, 0.0, 0.0, 0.0, 723.3053, -1118.75, 0.29853296]),
+            (3, [-15.0755005, 0.0, 0.013369875, 0.0062671294, 767.08215, -1115.0114, 0.8991251]),
+            (3, [-10.980219, 0.54487216, 0.015644053, 0.00733315, 769.36285, -1116.1515, 0.9916308]),
+            (3, [-9.710339, 1.0, 0.015951827, 0.0074774195, 769.52405, -1114.5, 0.9995664]),
+            (3, [-13.749651, 1.0, 0.016, 0.0075000003, 769.528, -1114.5, 1.0]),
+            (3, [-15.017716, 1.0, 0.016, 0.0075000003, 769.528, -1114.5, 1.0]),
+            (3, [-15.073633, 1.0, 0.016, 0.0075000003, 769.528, -1114.5, 1.0]),
+            (3, [-15.0755005, 1.0, 0.016, 0.0075000003, 769.528, -1114.5, 1.0]),
+            (3, [-15.0755005, 0.26281953, 0.016, 0.0075000003, 769.528, -1118.1628, 1.0]),
+            (3, [-15.0755005, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-11.352779, 0.3739318, 0.016, 0.0075000003, 769.528, -1117.5615, 1.0]),
+            (3, [-14.733459, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-15.062551, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-15.075104, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-15.0755005, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-15.0755005, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+            (3, [-15.0755005, 0.0, 0.016, 0.0075000003, 769.528, -1118.75, 1.0]),
+        ],
+    },
+];
 
 #[test]
 fn the_rows_golden_trace_is_unchanged() {
     // Recorded from the row before the shelf's scenes were added (8883d80), and again when the hint at
     // its start was taken out (the trace rests where the hint ran: its other steps are as they were).
-    for (hz, want) in [(30.0, 0xf358_95e4_0316_8c9eu64), (60.0, 0x246e_a857_0f5a_a0c6), (144.0, 0x00c2_c97c_a466_3202)] {
-        let got = row_trace(hz);
-        assert_eq!(got, want, "{hz} Hz: {got:#018x}");
+    // Held near on every platform; bit for bit in the test below.
+    for want in &ROW_GOLDEN {
+        if let Some(how) = row_differs(&row_trace(want.hz, 1.0, 0), want) {
+            panic!("{} Hz: {how}", want.hz);
+        }
     }
+}
+
+#[test]
+#[cfg_attr(not(all(target_os = "macos", target_arch = "aarch64")), ignore = "bit for bit only where it was recorded: an Apple silicon Mac's maths library")]
+fn the_rows_golden_trace_is_unchanged_bit_for_bit_where_it_was_recorded() {
+    // Should this fail while the test above passes, only last bits have moved (the maths library's, or
+    // an operation's order): `record_the_rows_golden_trace` prints the trace to record anew.
+    for want in &ROW_GOLDEN {
+        let got = row_hash(&row_trace(want.hz, 1.0, 0));
+        assert_eq!(got, want.hash, "{} Hz: {got:#018x}", want.hz);
+    }
+}
+
+#[test]
+fn the_rows_golden_trace_holds_through_last_bits_and_not_through_a_small_change() {
+    for want in &ROW_GOLDEN {
+        // Last bits moved every frame: no hash survives it, and every checkpoint does.
+        let plain = row_hash(&row_trace(want.hz, 1.0, 0));
+        for seed in 1..=16u32 {
+            let trace = row_trace(want.hz, 1.0, seed.wrapping_mul(2_654_435_761) | 1);
+            assert_ne!(row_hash(&trace), plain, "{} Hz, seed {seed}", want.hz);
+            assert_eq!(row_differs(&trace, want), None, "{} Hz, seed {seed}", want.hz);
+        }
+        // The row's own clock half a percent fast, or slow: caught.
+        for pace in [1.005, 0.995] {
+            assert!(row_differs(&row_trace(want.hz, pace, 0), want).is_some(), "{} Hz at {pace} of its pace", want.hz);
+        }
+    }
+}
+
+#[test]
+#[ignore = "prints the row's trace, to record it anew: cargo test -p books3d-sim record_the_rows -- --ignored --nocapture"]
+fn record_the_rows_golden_trace() {
+    println!("const ROW_GOLDEN: [RowGolden; 3] = [");
+    for hz in [30.0, 60.0, 144.0] {
+        let trace = row_trace(hz, 1.0, 0);
+        let (hash, moving) = (row_hash(&trace), trace.iter().filter(|f| f.moving).count());
+        let hash = [48, 32, 16, 0].map(|by| format!("{:04x}", (hash >> by) & 0xffff)).join("_");
+        println!("    RowGolden {{ hz: {hz:?}, hash: 0x{hash}, moving: {moving}, marks: &{:?} }},", row_marks(&trace, hz));
+    }
+    println!("];");
 }
 
 #[test]
