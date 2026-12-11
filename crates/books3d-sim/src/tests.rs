@@ -3827,3 +3827,39 @@ fn a_soft_cover_at_rest_lies_on_its_stack_as_a_page_does() {
     }
     assert!(seen >= 12, "{seen} covers among the live leaves");
 }
+
+#[test]
+fn a_leaf_shows_as_turned_as_far_as_its_shape_has_gone() {
+    // What the page shader fades the other side's print by (`LiveLeaf::shown`) ends with the leaf's
+    // shape, not with its angle: a turned leaf's shape is its resting one from 0.9 π on, while its
+    // angle takes another second to crawl the rest. (By the angle, a landed leaf was still a tenth of
+    // a turn from down when it lay flat, 0.9 s after the key, and a fiftieth 1.8 s after it: the print
+    // behind stayed in the page for that second and went in the last fifth of one.)
+    for hz in [60.0, 120.0] {
+        for dir in [1, -1] {
+            let mut r = Run::new(34, 12, hz);
+            r.seconds(3.0);
+            let leaf = if dir > 0 { 12 } else { 11 };
+            assert!(r.book.flip(dir));
+            let mut track = Vec::new();
+            for _ in 0..(2.6 * hz) as usize {
+                r.frame();
+                let l = r.leaf(leaf);
+                track.push((l.nodes, l.shown(), l.render_angle));
+            }
+            assert!(!r.book.moving());
+            let rest = track[track.len() - 1].0;
+            let far = |n: &[Vec2; NODES]| n.iter().zip(&rest).map(|(a, b)| (*a - *b).length()).fold(0.0f32, f32::max);
+            let end = if dir > 0 { 1.0 } else { 0.0 };
+            // Lying as it will lie (within a hundredth of a page's width): shown as turned as it will be.
+            let lain = track.iter().position(|(n, _, _)| far(n) < 0.01 * PAGE_WIDTH).expect("it lands");
+            let done = track.iter().position(|(_, s, _)| (*s - end).abs() < 0.01).expect("its turn ends");
+            let crawl = track.iter().position(|(_, _, a)| (a - end * PI).abs() < 1e-3).expect("its angle gets there");
+            assert!((done as f32 - lain as f32).abs() <= 0.15 * hz, "{hz} Hz, {dir}: lain at frame {lain}, shown turned at {done}");
+            assert!(crawl as f32 - done as f32 > 0.5 * hz, "{hz} Hz, {dir}: the angle there at frame {crawl}, shown turned at {done}");
+            // And it gets there steadily: no frame's step more than a twentieth of the turn.
+            let step = track.windows(2).map(|w| (w[1].1 - w[0].1).abs()).fold(0.0f32, f32::max);
+            assert!(step < 0.05 * 60.0 / hz, "{hz} Hz, {dir}: a step of {step}");
+        }
+    }
+}

@@ -2037,7 +2037,9 @@ impl Stage {
                 nodes,
                 curl: [cu.amount, cu.power, cu.angle, cu.span],
                 curl2: [cu.pivot_u, cu.pivot_v, cu.stretch, cu.lift_sign],
-                info: [front, back, (l.render_angle / PI).clamp(0.0, 1.0), d],
+                // (The turn's progress, for the other side's print showing through: as far over as the
+                // leaf shows, `LiveLeaf::shown`.)
+                info: [front, back, l.shown(), d],
                 info2: [if front < 0.0 { 0.0 } else { 1.0 }, if back < 0.0 { 0.0 } else { 1.0 }, gpu_index as f32, cut(l.leaf)],
                 layers: [slot.layer(front), slot.layer(back), cockle, 0.0],
                 pad: [[0.0; 4]; 10],

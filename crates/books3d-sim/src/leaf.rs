@@ -161,6 +161,16 @@ impl LiveLeaf {
         self.leaf as f32 - self.seat
     }
 
+    /// How far over the leaf shows, 0 lying on the right … 1 on the left: how far its shape has gone
+    /// (as `Book::pose` eases it, between 0.03 π and 0.9 π of its angle, flat outside them). What
+    /// follows a turn by eye goes by this, not by the angle: a landing leaf's angle crawls its last 18°
+    /// for a second after the leaf has lain down (the landing's floor), and the print of its other
+    /// side, which shows through it less the nearer it lies (the page shader's turn progress), stayed
+    /// in the page that second and then went at once.
+    pub fn shown(&self) -> f32 {
+        smoothstep(0.03, 0.9, self.render_angle / PI)
+    }
+
     /// Whether the leaf is drawn this frame.
     pub fn visible(&self) -> bool {
         self.hide_frames == 0 && !self.chunked
