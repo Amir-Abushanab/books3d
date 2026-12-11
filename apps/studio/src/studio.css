@@ -528,3 +528,188 @@
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
 }
+
+/* "Copy for your agent" (agent-copy-button.ts), in the panel's Share section and on the card: the
+   sibling studios' button as it is there, in this studio's light and dark. Four agent marks that
+   splay outward on hover, and a label that says "Copied" for a moment. */
+.b3-agent-copy,
+.b3-agent-card {
+  --b3-agent-bg: #fff;
+  --b3-agent-ink: hsl(40, 12%, 18%);
+  --b3-agent-ink-2: hsla(40, 10%, 25%, 0.72);
+  --b3-agent-ink-3: hsla(40, 10%, 25%, 0.5);
+  --b3-agent-hair: hsla(40, 12%, 30%, 0.22);
+  --b3-agent-accent: #8a6a2c;
+  --b3-agent-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+:root.dark .b3-agent-copy,
+:root.dark .b3-agent-card {
+  --b3-agent-bg: hsl(30, 8%, 16%);
+  --b3-agent-ink: hsl(40, 10%, 88%);
+  --b3-agent-ink-2: hsla(40, 10%, 86%, 0.7);
+  --b3-agent-ink-3: hsla(40, 10%, 86%, 0.5);
+  --b3-agent-hair: hsla(40, 8%, 80%, 0.22);
+  --b3-agent-accent: #e0bd73;
+}
+.b3-agent-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  white-space: nowrap;
+  border: 1px solid var(--b3-agent-hair);
+  border-radius: 7px;
+  background: var(--b3-agent-bg);
+  color: var(--b3-agent-ink);
+  font-family: var(--b3-agent-sans);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    color 0.15s,
+    transform 0.05s;
+}
+.b3-agent-copy:hover {
+  border-color: var(--b3-agent-accent);
+}
+.b3-agent-copy:active {
+  transform: translateY(1px);
+}
+.b3-agent-copy:focus-visible {
+  outline: 2px solid var(--b3-agent-accent);
+  outline-offset: 2px;
+}
+.b3-agent-copy.copied .b3-agent-label {
+  color: var(--b3-agent-accent);
+}
+.b3-agent-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--b3-agent-ink-2);
+}
+.b3-agent-copy:hover .b3-agent-icons {
+  color: var(--b3-agent-accent);
+}
+.b3-agent-icons svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  transform-origin: center;
+  transition: transform 0.4s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.b3-agent-icons svg:nth-child(1) {
+  transform: rotate(-6deg);
+}
+.b3-agent-icons svg:nth-child(4) {
+  transform: rotate(6deg);
+}
+.b3-agent-copy:hover .b3-agent-icons svg:nth-child(1) {
+  transform: rotate(-12deg) translateX(-3px);
+}
+.b3-agent-copy:hover .b3-agent-icons svg:nth-child(2) {
+  transform: rotate(6deg) translate(-1px, -1px) scale(1.1);
+}
+.b3-agent-copy:hover .b3-agent-icons svg:nth-child(3) {
+  transform: rotate(-6deg) translate(1px, 2px) scale(1.1);
+}
+.b3-agent-copy:hover .b3-agent-icons svg:nth-child(4) {
+  transform: rotate(12deg) translateX(3px);
+}
+/* In the panel it sits in a row of its own, in the middle; on a phone it is a finger tall. */
+.b3-btnrow > .b3-agent-copy {
+  margin: 2px auto;
+}
+@media (max-width: 520px) {
+  .b3-btnrow > .b3-agent-copy {
+    min-height: 36px;
+  }
+}
+
+/* The one-time card (agent-handoff-card.ts): at the stage's bottom-right corner, over the bar of
+   buttons and beside the panel while that is open. Not on a narrow window, where the panel is a sheet. */
+.b3-agent-card {
+  position: fixed;
+  right: calc(var(--b3-right) + 12px);
+  bottom: calc(var(--b3-bar) + 12px);
+  z-index: 1;
+  box-sizing: border-box;
+  width: 264px;
+  padding: 12px 13px 11px;
+  font-family: var(--b3-agent-sans);
+  font-size: 11.5px;
+  color: var(--b3-agent-ink-2);
+  background: color-mix(in srgb, var(--b3-agent-bg) 94%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--b3-agent-hair);
+  border-radius: 9px;
+  box-shadow: 0 12px 34px rgb(27 26 31 / 16%);
+  animation: b3-agent-card-in 0.32s cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+@keyframes b3-agent-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.b3-agent-card.leaving {
+  opacity: 0;
+  transform: translateY(8px);
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
+  pointer-events: none;
+}
+.b3-agent-card h3 {
+  margin: 0 26px 5px 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--b3-agent-ink);
+}
+.b3-agent-card p {
+  margin: 0 0 10px;
+  line-height: 1.5;
+}
+.b3-agent-card .b3-agent-x {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 5px;
+  color: var(--b3-agent-ink-3);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.b3-agent-card .b3-agent-x:hover {
+  background: color-mix(in srgb, var(--b3-agent-ink) 8%, transparent);
+  color: var(--b3-agent-ink);
+}
+.b3-agent-card .b3-agent-x:focus-visible {
+  outline: 2px solid var(--b3-agent-accent);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .b3-agent-copy,
+  .b3-agent-icons svg {
+    transition: none;
+  }
+  .b3-agent-card {
+    animation: none;
+  }
+  .b3-agent-card.leaving {
+    transition: none;
+  }
+}
+@media (max-width: 900px) {
+  .b3-agent-card {
+    display: none;
+  }
+}

@@ -21,11 +21,15 @@ import {
   type ShelfScene,
 } from "@books3d/core";
 import { Pane, type FolderApi } from "tweakpane";
+import { buildAgentBrief } from "./agent-brief.ts";
+import { createAgentCopyButton } from "./agent-copy-button.ts";
+import { mountAgentHandoffCard } from "./agent-handoff-card.ts";
 import { commentarySample } from "./commentary.ts";
 import { coverFor } from "./covers.ts";
 import { AUTHOR, FRONT, OPENS_AT, STYLE, TEXT, TITLE } from "./demo.ts";
 import { RTL_AUTHOR, RTL_STYLE, RTL_TEXT, RTL_TITLE } from "./demo-rtl.ts";
 import { FAMOUS, famousById, type Famous, type FamousBook } from "./famous.ts";
+import { bookCode } from "./export.ts";
 import { DESIGN, FEEL, GRAIN_HINT, MATERIAL } from "./knobs.ts";
 import { History } from "./history.ts";
 import { HistoryControls } from "./history-ui.ts";
@@ -1400,102 +1404,19 @@ onUi(sound, () => {
 
 // Share ---------------------------------------------------------------------------------------
 
-/** The keys of `o` that differ from `base`. */
-const changed = <T extends object>(o: T, base: T, keys = Object.keys(base) as (keyof T)[]): Partial<T> =>
-  Object.fromEntries(keys.filter((k) => JSON.stringify(o[k]) !== JSON.stringify(base[k])).map((k) => [k, o[k]])) as Partial<T>;
-const js = (v: unknown, indent: string) =>
-  JSON.stringify(v, null, 2)
-    .replace(/"(\w+)":/g, "$1:")
-    .replace(/\n/g, `\n${indent}`);
-/** Code that puts up what the studio shows. */
-const code = (): string => {
-  const p = changed(params, DEFAULT_PARAMS);
-  const lines: string[] = [];
-  const opt = (k: string, v: unknown) => lines.push(`  ${k}: ${js(v, "  ")},`);
-  if (asShelf) {
-    lines.push(
-      `import { createShelf } from "@books3d/core";`,
-      "",
-      `const shelf = await createShelf(canvas, {`,
-      `  books, // [{ title, author, cover, accent, thickness, coverArt }, …]`,
-    );
-    if (shelfScene !== "row") opt("scene", shelfScene);
-    if (Object.keys(p).length) opt("params", p);
-    lines.push(`});`);
-    return lines.join("\n");
-  }
-  const d = changed(design, DEFAULT_DESIGN, [
-    "leaves",
-    "open",
-    "binding",
-    "covers",
-    "yapp",
-    "corners",
-    "thumbIndex",
-    "thumbPages",
-    "clasps",
-    "bosses",
-    "metal",
-    "aspect",
-    "edges",
-    "edgeColor",
-    "ribbon",
-    "ribbonPages",
-    "headbands",
-    "spine",
-    "jacket",
-    "bound",
-    "thickness",
-    "dark",
-    "cover",
-    "paper",
-    "ink",
-    "endpaper",
-    "showThrough",
-    "stock",
-    "accent",
-  ]);
-  if (content.demo) delete d.leaves;
-  const pic = pictures.get("book");
-  const m = look.material;
-  lines.push(
-    `import { createBook${content.demo && !content.famous ? ", paginate" : ""} } from "@books3d/core";`,
-    "",
-    `const book = await createBook(canvas, {`,
-  );
-  const famous = famousNow();
-  if (famous) {
-    const c = famous.content(design.aspect);
-    lines.push(
-      `  title: ${JSON.stringify(c.title)},`,
-      `  lang: ${JSON.stringify(c.lang)},`,
-      `  dir: ${JSON.stringify(c.dir)},`,
-      `  pages, // its ${c.pages?.length ?? 0} pages' HTML`,
-      `  pageStyle, // and their stylesheet`,
-      `  fonts: ${js(c.fonts, "  ")},`,
-      ...(pic ? [] : [`  coverArt, // its own drawn cover`]),
-    );
-  } else if (content.demo)
-    lines.push(`  title: ${JSON.stringify(rtl ? RTL_TITLE : TITLE)},`, `  author: ${JSON.stringify(rtl ? RTL_AUTHOR : AUTHOR)},`, `  pages: paginate(text),`);
-  if (famous && !pic) {
-    // Its own cover, above.
-  } else if (pic) {
-    const art = placement("book").wrap === "wrap" ? "picture, // drawn over the whole case: see coverLayout()" : "{ front: picture },";
-    lines.push(`  coverArt: {`, `    art: ${art}`);
-    if (m) lines.push(`    material: ${js(m, "    ")},`);
-    lines.push(`  },`);
-  } else if (m || look.swatch !== "auto" || look.varnish) {
-    lines.push(`  coverArt: {`);
-    if (m) lines.push(`    material: ${js(m, "    ")},`);
-    if (look.swatch === "rainbow") lines.push(`    // a rainbow foil swatch: draw it at layout.swatch (see Cover.draw)`);
-    if (look.varnish) lines.push(`    gloss: whiteImage, // varnish all over`);
-    lines.push(`  },`);
-  }
-  if (Object.keys(d).length) opt("design", d);
-  if (Object.keys(p).length) opt("params", p);
-  lines.push(`});`);
-  return lines.join("\n");
-};
+/** Code that puts up what the studio shows (export.ts). */
+const code = (): string =>
+  bookCode({
+    params,
+    design,
+    look,
+    shelf: asShelf ? shelfScene : null,
+    demo: content.demo ? { title: rtl ? RTL_TITLE : TITLE, author: rtl ? RTL_AUTHOR : AUTHOR } : null,
+    famous: famousNow()?.content(design.aspect) ?? null,
+    picture: pictures.has("book") ? (placement("book").wrap === "wrap" ? "wrap" : "front") : null,
+  });
+/** The same, with the task and the package's agent skill, for a coding agent (agent-brief.ts). */
+const brief = (): string => buildAgentBrief(code());
 const share = section("Share and reset", true);
 buttons(share, [
   {
@@ -1517,6 +1438,9 @@ buttons(share, [
       ),
   },
 ]);
+mount(share, h("div.b3-btnrow", {}, createAgentCopyButton(brief)));
+// The one-time card that points the button out, over the stage's corner (not in a view without the panel).
+if (!query.has("nopanel")) mountAgentHandoffCard(document.body, brief);
 buttons(share, [
   {
     label: "Reset feel",

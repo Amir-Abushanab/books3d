@@ -30,9 +30,10 @@ module.exports = {
     {
       name: "studio-uses-core-entry-point",
       severity: "error",
-      comment: "Book Studio reaches @books3d/core only through its public entry point, as a consumer would (no deep imports).",
+      comment:
+        'Book Studio reaches @books3d/core only through its public entry point, as a consumer would (no deep imports). The agent skill the package ships is text, not code: the studio\'s "Copy for your agent" inlines it.',
       from: { path: "^apps/" },
-      to: { path: "^packages/core/", pathNot: "^packages/core/src/index[.]ts$" },
+      to: { path: "^packages/core/", pathNot: ["^packages/core/src/index[.]ts$", "^packages/core/skills/.+[.]md$"] },
     },
     {
       name: "no-dev-deps-in-published-code",
