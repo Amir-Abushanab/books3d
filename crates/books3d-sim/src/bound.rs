@@ -158,7 +158,7 @@ fn board(z: f32, a: f32, yaw: f32, up: bool, len: f32) -> crate::Cover {
 fn repose(r: f32, hole: f32, book: &mut Book) {
     {
         let n = book.leaf_step();
-        let split = book.split_f();
+        let split = book.level();
         let off = book.stack_offset();
         let count = book.leaf_count;
         let fold = book.fold;

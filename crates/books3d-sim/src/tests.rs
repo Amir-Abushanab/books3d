@@ -3663,3 +3663,72 @@ fn rigid_books_boards_turn_without_a_step_as_their_pages_start() {
         }
     }
 }
+
+/// How far the stacks' fore-edge ends move on each frame of a run of key turns, asked for on the
+/// frames `asks` (a turn each, the way `dir`): the blocks' sides on their boards, and every live
+/// leaf lying on a stack. Returns each frame's largest move.
+fn edge_moves(book: &mut Book, asks: &[usize], dir: i32, frames: usize) -> Vec<f32> {
+    let mut now = 0.0;
+    let mut step = |b: &mut Book| {
+        now += 1000.0 / 60.0;
+        b.step(1.0 / 60.0, now);
+    };
+    for _ in 0..300 {
+        step(book);
+    }
+    assert!(!book.moving() && book.level() == book.split() as f32, "at rest the level is the reading index");
+    let ends = |b: &Book| {
+        let mut at = vec![(usize::MAX, b.block(0).layers[2][BLOCK_NODES - 1]), (usize::MAX - 1, b.block(1).layers[2][BLOCK_NODES - 1])];
+        at.extend(b.live().iter().filter(|l| l.render_angle == 0.0 || l.render_angle == PI).map(|l| (l.leaf, l.nodes[NODES - 1])));
+        at
+    };
+    let mut was = ends(book);
+    (0..frames)
+        .map(|f| {
+            if asks.contains(&f) {
+                book.flip(dir);
+            }
+            step(book);
+            let at = ends(book);
+            let far = at.iter().filter_map(|(k, p)| was.iter().find(|(w, _)| w == k).map(|(_, w)| (*p - *w).length())).fold(0.0, f32::max);
+            was = at;
+            far
+        })
+        .collect()
+}
+
+#[test]
+fn the_stacks_do_not_step_on_the_frame_the_reading_index_does() {
+    // A key turn steps the reading index on the frame it is asked for. The stack is laid out about a
+    // level that rolls with the leaf instead (`Book::level`): its edges move no further on that frame
+    // than on the next. (Laid out about the reading index, they moved 0.125 on it and 0.048 on the
+    // next in a 21-leaf book, and 0.76 against 0.04 in a thick one of 26.)
+    for (count, thick) in [(21usize, 1.0f32), (26, 5.4)] {
+        for dir in [1, -1] {
+            let mut book = Book::new(count, count / 2, thick, Params::default());
+            let moves = edge_moves(&mut book, &[2], dir, 120);
+            assert!(moves[0] == 0.0 && moves[1] == 0.0);
+            assert!(moves[2] > 0.0 && moves[2] <= 1.25 * moves[3], "{count} leaves, {dir}: {} on the frame asked, {} on the next", moves[2], moves[3]);
+            // And nowhere along the turn, or as it lands, more than a little over the frames either side.
+            for f in 3..119 {
+                assert!(moves[f] <= 1.6 * moves[f - 1].max(moves[f + 1]) + 2e-3, "{count} leaves, {dir}, frame {f}: {:?}", &moves[f - 1..=f + 1]);
+            }
+            // Once it has landed and nothing moves, the level is the reading index again, exactly.
+            let mut now = 1e6;
+            let mut left = 600;
+            while book.moving() && left > 0 {
+                now += 1000.0 / 60.0;
+                book.step(1.0 / 60.0, now);
+                left -= 1;
+            }
+            assert!(left > 0 && book.level() == book.split() as f32, "{count} leaves, {dir}: level {} at {}", book.level(), book.split());
+        }
+        // A held key: a turn asked for every other frame.
+        let mut book = Book::new(count, 4, thick, Params::default());
+        let asks: Vec<usize> = (0..8).map(|i| 2 + 2 * i).collect();
+        let moves = edge_moves(&mut book, &asks, 1, 160);
+        for f in 3..159 {
+            assert!(moves[f] <= 2.0 * moves[f - 1].max(moves[f + 1]) + 2e-3, "{count} leaves held, frame {f}: {:?}", &moves[f - 1..=f + 1]);
+        }
+    }
+}

@@ -33,6 +33,10 @@ mod zine;
 
 pub use bound::{Accordion, Boards, Bound, Limp, Spiral, ACCORDION, BOARDS, LIMP, SPIRAL, YAPP};
 use chunk::SEAT_RATE;
+
+/// A leaf this near lying on a side (radians) counts as lying there for the stack's level
+/// (`Book::level`): a little more than `LiveLeaf::rests_on` allows a leaf leaving the window.
+const LEVEL_REST: f32 = 0.15;
 pub use chunk::{duration_ms, turn_progress, Chunk, Phase};
 pub use cover::{bone_angles, BlockSpring, Cover, BOARD, BOARD_GAP, BOARD_OVERHANG, CHAIN_GAIN, COVER_NODES, LEATHER, YAPP_RADIUS};
 pub use curve::{clamp01, front_relax, integrate, lerp_exp, smooth_damp, smoothstep, smoothstep01, thin_ramp, within, Curve, Thin};
@@ -596,8 +600,17 @@ impl Book {
         if self.zine.is_some() || self.chunk.is_some() || self.leaves.is_empty() {
             return if self.zine.is_some() { self.eased } else { self.reading_target() };
         }
-        let turned: f32 = self.leaves.iter().map(|l| clamp01(l.render_angle / PI)).sum();
-        clamp01((self.leaves[0].leaf as f32 + turned) / (self.leaf_count - 1) as f32)
+        clamp01((self.leaves[0].leaf as f32 + self.turned(0.0)) / (self.leaf_count - 1) as f32)
+    }
+
+    /// The live leaves' shares of their turns, summed: a leaf's runs from `rest` off lying on the
+    /// right to `rest` short of lying on the left.
+    fn turned(&self, rest: f32) -> f32 {
+        let mut n = 0.0;
+        for l in &self.leaves {
+            n += clamp01((l.render_angle - rest) / (PI - 2.0 * rest));
+        }
+        n
     }
 
     /// Whether anything is still moving (the host keeps drawing frames while it is).
@@ -896,7 +909,7 @@ impl Book {
             live_curl,
         );
         let n = self.leaf_step();
-        integrate(|u| c.theta(u), PAGE_WIDTH, (self.split_f() - l.leaf as f32) * n, &mut l.nodes);
+        integrate(|u| c.theta(u), PAGE_WIDTH, (self.level() - l.leaf as f32) * n, &mut l.nodes);
         let off = self.stack_offset();
         for v in &mut l.nodes {
             v.y += off;
@@ -907,9 +920,26 @@ impl Book {
         Thin { head: self.params.thin_head, turn_start: self.params.thin_turn_start, turn_end: self.params.thin_turn_end }
     }
 
-    /// Shifts the whole stack so it stays centred on the frame's origin whatever the split.
+    /// The level the stack is laid out about: the leaf whose line the others' are offset from, each
+    /// by its distance through the stack. At rest it is the reading index; while leaves turn it rolls
+    /// with them, each live leaf counting for its share of its turn, and with leaves turning together
+    /// it is where their chunk is. A leaf within `LEVEL_REST` of lying on a side counts as lying
+    /// there: one coming to rest leaves the window before it has quite landed, and a leaf at rest is
+    /// never exactly on its side, so the level is the reading index exactly whenever nothing turns.
+    /// (It was the reading index itself, which steps a whole leaf on the frame a turn is asked for:
+    /// every leaf and both blocks were laid out afresh about the next leaf's line on that frame, and
+    /// wherever the stack curves their edges moved a share of a leaf's thickness at once, three
+    /// pixels on a thick book.)
+    pub(crate) fn level(&self) -> f32 {
+        if self.zine.is_some() || self.chunk.is_some() || self.leaves.is_empty() {
+            return self.split_f();
+        }
+        self.leaves[0].leaf as f32 + self.turned(LEVEL_REST)
+    }
+
+    /// Shifts the whole stack so it stays centred on the frame's origin whatever its level.
     fn stack_offset(&self) -> f32 {
-        ((self.leaf_count as f32 - 1.0) * 0.5 - self.split_f()) * self.leaf_step()
+        ((self.leaf_count as f32 - 1.0) * 0.5 - self.level()) * self.leaf_step()
     }
 
     /// One frame: `dt` seconds since the last (clamped to 0.05), `now_ms` the clock the pointer events
@@ -1497,7 +1527,7 @@ impl Book {
         let open2 = self.open * self.open;
         let sweep = p.sweep();
         let n = self.leaf_step();
-        let split = self.split_f();
+        let split = self.level();
         let off = self.stack_offset();
         let thin = self.thin();
         let reveal: Vec<f32> = (0..self.leaves.len()).map(|i| self.reveal(i)).collect();
