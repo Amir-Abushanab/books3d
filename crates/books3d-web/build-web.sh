@@ -42,10 +42,24 @@ BUDGET_chunk_babel_bin_spiral_stack=${BUDGET_chunk_babel_bin_spiral_stack:-8600}
 BUDGET_chunk=${BUDGET_chunk:-1000}
 # Panic messages carry the source paths of the crates they come from: drop the machine-specific
 # prefixes, which shortens them and makes the build the same on every machine.
+# The prefixes are the registry's source directories (<cargo home>/registry/src/<registry>/), and cargo
+# is asked for them: each package's manifest path, up to that directory. They can't be read off the
+# disk. A machine that has never built (a CI job whose tools all came from caches) has no such
+# directory until the crates are unpacked, so a pattern over registry/src names nothing, or only what
+# something else left there; nothing is then remapped, and the modules come out larger (the WebGL one
+# over its budget) with that machine's paths in them. Asking cargo also downloads and unpacks the
+# crates. Each prefix is printed, so a log shows what was remapped.
+prefixes=$(cargo metadata --format-version 1 --locked --filter-platform wasm32-unknown-unknown |
+  grep -o '"manifest_path":"[^"]*"' | sed -n 's|^"manifest_path":"\(.*/registry/src/[^/]*/\).*|\1|p' | sort -u)
+[ -n "$prefixes" ] || { echo "error: cargo metadata names no package under a registry's sources (registry/src/<registry>/): nothing to remap" >&2; exit 1; }
 remap=""
-for d in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/ "$(rustc --print sysroot)/lib/rustlib/src/rust/"; do
+while IFS= read -r d; do
+  echo "remapping $d"
   remap="$remap\"--remap-path-prefix=$d=\", "
-done
+done <<EOF
+$prefixes
+$(rustc --print sysroot)/lib/rustlib/src/rust/
+EOF
 build() { # out-dir cargo-feature-args...
   out=$1; shift
   cargo build --profile web --target wasm32-unknown-unknown -p books3d-web --config "target.wasm32-unknown-unknown.rustflags=[${remap%, }]" "$@"
