@@ -4,7 +4,7 @@ resolver = "2"
 members = ["crates/books3d-sim", "crates/books3d-engine", "crates/books3d-web"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 publish = false
