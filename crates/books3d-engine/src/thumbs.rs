@@ -1,7 +1,7 @@
 //! A thumb index: half-moon notches cut into the fore-edge, stepped down it, one for each section of
 //! the book, each cut through every leaf before its section starts, so its floor is the section's
 //! first page, with its tab printed there (the section's label on a dark tab). The leaves' and the
-//! blocks' faces are cut by the page shader (`fs_page_cut`, which leaves out a leaf's bites); this
+//! blocks' faces are cut by the GPU (`fs_cut_depth`, which leaves out a leaf's bites); this
 //! draws the rest, in the `thumbs` part: each block's fore-edge round the notches, their walls (the
 //! cut leaves' edges), their floors and the tabs, and a section's first page's tab where it lies open.
 

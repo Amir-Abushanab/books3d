@@ -739,13 +739,20 @@ fn notched(in: PageOut) -> bool {
     return n > 0.5 && j >= in.misc.y - 0.5 && fore * fore + dy * dy < bk.more.z * bk.more.z;
 }
 
-// A book with a thumb index: its pages without their notches.
+// A book with a thumb index: its pages' depth without their notches, nothing drawn. Their pages are
+// drawn after, where they are nearest (depth equal), by `fs_page`: a shader that may discard is run
+// for every leaf of the stack, hidden or not.
 @fragment
-fn fs_page_cut(in: PageOut) -> @location(0) vec4<f32> {
-    if (notched(in)) {
+fn fs_cut_depth(in: PageOut) -> @location(0) vec4<f32> {
+    // Everything the page shader is given has a say in this (none that ever counts): a vertex stage
+    // is compiled with the fragment stage it feeds, and with outputs nothing reads it placed some
+    // vertices an ulp from where the pages' stage puts them, which the depth-equal test then fails
+    // (patches of a curled page's corner went missing).
+    let all = in.world + in.normal + in.page.xyz + in.misc.xyz + vec3<f32>(in.uv, in.page.w + in.misc.w + in.layers.x + in.layers.y);
+    if (notched(in) || all.x + all.y + all.z > 3.0e38) {
         discard;
     }
-    return page(in);
+    return vec4<f32>(0.0);
 }
 
 fn page(in: PageOut) -> vec4<f32> {

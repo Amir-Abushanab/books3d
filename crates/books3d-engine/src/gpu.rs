@@ -167,8 +167,11 @@ struct Pipelines {
     gold: [wgpu::RenderPipeline; 3],
     /// Thin paper's other side showing through, multiplied over the same.
     through: [wgpu::RenderPipeline; 3],
-    /// The leaves, block faces and a chunk's faces of a book with a thumb index, its notches left out.
+    /// The leaves, block faces and a chunk's faces of a book with a thumb index, its notches left
+    /// out: their pages, drawn where they are nearest after their depth (`cut_depth`).
     cut: [wgpu::RenderPipeline; 3],
+    /// Their depth without their notches (`fs_cut_depth`): the same three, and a vellum book's leaves.
+    cut_depth: [wgpu::RenderPipeline; 4],
     metal: wgpu::RenderPipeline,
     /// A vellum book's leaves (`vs_leaf_vellum`, cockled): drawn, cut, shown through, gilt, and their shadow.
     vellum: [wgpu::RenderPipeline; 5],
@@ -434,13 +437,12 @@ impl Renderer {
             }),
             write_mask: wgpu::ColorWrites::ALL,
         })];
-        let main = |label: &str,
+        let pipe = |label: &str,
                     vs: &str,
                     fs: &str,
                     layout: wgpu::VertexBufferLayout<'static>,
                     cull: Option<wgpu::Face>,
-                    write: bool,
-                    slope: f32,
+                    depth: wgpu::DepthStencilState,
                     targets: &[Option<wgpu::ColorTargetState>]| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -448,12 +450,36 @@ impl Renderer {
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some(vs), buffers: &[Some(layout)], compilation_options: Default::default() },
                 fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some(fs), targets, compilation_options: Default::default() }),
                 primitive: wgpu::PrimitiveState { cull_mode: cull, ..Default::default() },
-                depth_stencil: Some(depth(write, slope)),
+                depth_stencil: Some(depth),
                 multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
                 multiview_mask: None,
                 cache: None,
             })
         };
+        let main = |label: &str,
+                    vs: &str,
+                    fs: &str,
+                    layout: wgpu::VertexBufferLayout<'static>,
+                    cull: Option<wgpu::Face>,
+                    write: bool,
+                    slope: f32,
+                    targets: &[Option<wgpu::ColorTargetState>]| pipe(label, vs, fs, layout, cull, depth(write, slope), targets);
+        // A thumb-indexed book's pages, in two stages: their depth without their notches (`fs_cut_depth`,
+        // nothing drawn), then the pages where they are the nearest thing (depth equal), by the plain
+        // page shader. (They were drawn in one, by a page shader that discarded the notches. A shader
+        // that may discard is run for every leaf in the stack, hidden or not, where the GPU otherwise
+        // sorts out what is hidden before shading: in Safari's WebGPU a Retina frame of the open
+        // dictionary took 67 ms, 17 without the discard.)
+        let hidden = [Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::empty() })];
+        let staged = |vs: &str, layout: wgpu::VertexBufferLayout<'static>, cull: Option<wgpu::Face>, slope: f32, pages: bool| {
+            let depth = wgpu::DepthStencilState {
+                depth_compare: Some(if pages { wgpu::CompareFunction::Equal } else { wgpu::CompareFunction::LessEqual }),
+                ..depth(!pages, slope)
+            };
+            pipe("cut", vs, if pages { "fs_page" } else { "fs_cut_depth" }, layout, cull, depth, if pages { &opaque } else { &hidden })
+        };
+        let leaf = |vs: &str, pages: bool| staged(vs, GRID_LAYOUT, Some(wgpu::Face::Back), LEAF_SLOPE, pages);
+        let face = |slope: f32, pages: bool| staged("vs_page_face", MESH_LAYOUT, None, slope, pages);
         let shadow = |label: &str, vs: &str, layout: wgpu::VertexBufferLayout<'static>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -494,19 +520,16 @@ impl Renderer {
                 main("gold", "vs_page_face", "fs_gold", MESH_LAYOUT, None, false, mesh::CHUNK_SLOPE, &blended),
             ],
             metal: main("metal", "vs_mesh", "fs_metal", MESH_LAYOUT, None, true, 0.0, &opaque),
-            cut: [
-                main("cut leaves", "vs_leaf", "fs_page_cut", GRID_LAYOUT, Some(wgpu::Face::Back), true, LEAF_SLOPE, &opaque),
-                main("cut faces", "vs_page_face", "fs_page_cut", MESH_LAYOUT, None, true, mesh::BLOCK_SLOPE, &opaque),
-                main("cut faces", "vs_page_face", "fs_page_cut", MESH_LAYOUT, None, true, mesh::CHUNK_SLOPE, &opaque),
-            ],
+            cut: [leaf("vs_leaf", true), face(mesh::BLOCK_SLOPE, true), face(mesh::CHUNK_SLOPE, true)],
             through: [
                 main("through", "vs_leaf", "fs_through", GRID_LAYOUT, Some(wgpu::Face::Back), false, LEAF_SLOPE, &multiplied),
                 main("through", "vs_page_face", "fs_through", MESH_LAYOUT, None, false, mesh::BLOCK_SLOPE, &multiplied),
                 main("through", "vs_page_face", "fs_through", MESH_LAYOUT, None, false, mesh::CHUNK_SLOPE, &multiplied),
             ],
+            cut_depth: [leaf("vs_leaf", false), face(mesh::BLOCK_SLOPE, false), face(mesh::CHUNK_SLOPE, false), leaf("vs_leaf_vellum", false)],
             vellum: [
                 main("vellum", "vs_leaf_vellum", "fs_page", GRID_LAYOUT, Some(wgpu::Face::Back), true, LEAF_SLOPE, &opaque),
-                main("vellum", "vs_leaf_vellum", "fs_page_cut", GRID_LAYOUT, Some(wgpu::Face::Back), true, LEAF_SLOPE, &opaque),
+                leaf("vs_leaf_vellum", true),
                 main("vellum", "vs_leaf_vellum", "fs_through", GRID_LAYOUT, Some(wgpu::Face::Back), false, LEAF_SLOPE, &multiplied),
                 main("vellum", "vs_leaf_vellum", "fs_gold", GRID_LAYOUT, Some(wgpu::Face::Back), false, LEAF_SLOPE, &blended),
                 shadow("vellum", "vs_leaf_vellum_shadow", GRID_LAYOUT),
@@ -880,6 +903,22 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.main_group, &[]);
             pass.set_bind_group(1, &self.slots_group, &[0]);
+            let leaves = |pass: &mut wgpu::RenderPass<'_>, pipe| {
+                pass.set_pipeline(pipe);
+                pass.set_vertex_buffer(0, self.grid.slice(..));
+                pass.set_index_buffer(self.grid_index.slice(..), wgpu::IndexFormat::Uint32);
+                for i in 0..n {
+                    pass.set_bind_group(1, &self.slots_group, &[(i as u64 * SLOT) as u32]);
+                    pass.draw_indexed(0..self.grid_count, 0, 0..1);
+                }
+            };
+            // A thumb index's pages, in two stages (`Pipelines::cut_depth`). The leaves' depth before
+            // anything else, so that nothing under a lying leaf is shaded; each face's depth and then
+            // its pages in its own place among the draws, so that what is drawn on a face after it
+            // still wins where the two meet; the leaves' pages last, where they always were.
+            if frame.cut {
+                leaves(&mut pass, &p.cut_depth[if frame.vellum { 3 } else { 0 }]);
+            }
             let mut bound = None;
             for d in frame.draws.iter().filter(|d| d.end > d.start) {
                 if bound != Some(d.fixed) {
@@ -898,21 +937,19 @@ impl Renderer {
                     Pipe::Finished => &p.finished,
                     Pipe::LeafEdge => &p.leaf_edge[0],
                     Pipe::LeafFinished => &p.leaf_edge[1],
-                    Pipe::FaceCut => &p.cut[1],
-                    Pipe::ChunkFaceCut => &p.cut[2],
+                    Pipe::FaceCut => &p.cut_depth[1],
+                    Pipe::ChunkFaceCut => &p.cut_depth[2],
                     Pipe::Metal => &p.metal,
                 });
                 pass.draw(d.start..d.end, 0..1);
+                let pages = match d.pipe {
+                    Pipe::FaceCut => &p.cut[1],
+                    Pipe::ChunkFaceCut => &p.cut[2],
+                    _ => continue,
+                };
+                pass.set_pipeline(pages);
+                pass.draw(d.start..d.end, 0..1);
             }
-            let leaves = |pass: &mut wgpu::RenderPass<'_>, pipe| {
-                pass.set_pipeline(pipe);
-                pass.set_vertex_buffer(0, self.grid.slice(..));
-                pass.set_index_buffer(self.grid_index.slice(..), wgpu::IndexFormat::Uint32);
-                for i in 0..n {
-                    pass.set_bind_group(1, &self.slots_group, &[(i as u64 * SLOT) as u32]);
-                    pass.draw_indexed(0..self.grid_count, 0, 0..1);
-                }
-            };
             leaves(
                 &mut pass,
                 if frame.vellum {
