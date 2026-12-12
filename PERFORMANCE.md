@@ -14,7 +14,7 @@ three frames of the canvas, 49 MB on the desktop and 16 MB on the phone, comes o
 | | Desktop | Phone |
 | --- | --- | --- |
 | MSAA colour and depth targets (4×) | 131 MB | 42 MB |
-| Cover store (11 layers, 1024 high on desktop, 512 on a touch screen) | 92 MB | 23 MB |
+| Cover store (11 layers, 1024 high on desktop, 512 on a touch screen: see below) | 92 MB | 23 MB |
 | Page store, once a book is open (12 layers, 1024 wide: 11 pages and an atlas of 64 small copies) | 102 MB | 102 MB |
 | Key-light shadow map (2048²) | 17 MB | 17 MB |
 | Spot shadow map (2048², dark theme only) | 17 MB | 17 MB |
@@ -46,8 +46,8 @@ targets):
 
 What changed, none of it changing a desktop still:
 
-- On a touch screen the cover store is sized for the canvas's CSS pixels, so phones take 512-high
-  layers (a quarter of the memory).
+- On a touch screen the cover store is smaller, so phones take 512-high layers (a quarter of the
+  memory). It was sized for the canvas's CSS pixels; it now keeps to a budget (below).
 - The page store is made when the book in hand first opens (a shut book shows none of its pages) and
   freed when another book is taken.
 - A replaced store and old render targets are destroyed at once: wgpu leaves a dropped texture to
@@ -456,6 +456,23 @@ much memory as the reading store's 12): for the Dresden Codex at DPR 2 and 800 C
 the panels in view of both faces, which is why the strip zooms out to some 22 panels of a face at
 most. An accordion's pages in the reading store are also kept as half-size bitmaps (up to 12, 2.4 MB
 each for the codex), which start the strip's store without a blank page.
+
+## Covers as sharp as they are shown
+
+The cover store's height was 1024 on a canvas 900 device pixels high or more and 512 under it, and a
+touch screen counted the canvas's CSS pixels. A closed book fills 0.856 of the canvas's height, depth
+and lean included, so a book in a canvas 840 pixels high (420 CSS pixels at DPR 2) showed a board
+some 700 pixels high drawn from 512, and a phone's book in a canvas 600 CSS pixels high showed a
+board of about 1,030 device pixels from 512, half a texel to the pixel: its type was visibly soft.
+
+The store now takes the first of 512, 768, 1024, 1280, 1536 and 2048 that is at least 0.86 of the
+canvas's device pixels high, as far as its layers fit a budget (96 MB on the desktop, 28 MB on a
+touch screen; a layer is 8 H² bytes with its mips) and 1.5 H fits the GPU's widest texture. Those
+sizes keep every mip level of a layer and of its quarter-layer slots a whole number of pixels down to
+16 across (1792 would not). A single book is two layers, so it is drawn as sharp as it is shown: 768
+in that 840-pixel canvas (9 MB), 1280 on that phone (26 MB, was 4), 1536 in a 1600-pixel
+canvas (38 MB, was 17). The 21-book shelf (11 layers) keeps 1024 on the desktop and 512 on a phone.
+The engine is unchanged.
 
 ## Very large books
 
