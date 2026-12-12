@@ -139,7 +139,7 @@ export interface MountOptions {
   scene?: ShelfScene;
   selected: number;
   backend?: Backend | "auto";
-  maxDpr?: number;
+  maxDpr?: number | "auto";
   /** Read mode for phones (`auto`: a coarse pointer on a screen under 700 px wide). */
   readMode?: boolean | "auto";
   /** Paper and board sounds (off by default). */
@@ -151,6 +151,14 @@ export interface MountOptions {
   openable?: boolean;
   /** A click or tap on the closed book (not a drag that turns it), or Enter on it. */
   onClick?: () => void;
+}
+
+/** Device pixels a canvas may take above DPR 2 (`maxDpr: "auto"`): a canvas up to some 380 by 380 CSS pixels gets 3, a full-screen phone stays at 2. */
+const AUTO_PIXELS = 1.3e6;
+
+/** `maxDpr: "auto"` for a canvas of `area` CSS pixels: 2, or more (to 3) while its device pixels stay under `AUTO_PIXELS`. */
+export function autoDpr(area: number): number {
+  return Math.max(2, Math.min(3, Math.sqrt(AUTO_PIXELS / Math.max(area, 1))));
 }
 
 /** The engine on a canvas, with its frame loop and input wired up. */
@@ -186,12 +194,12 @@ export interface Mounted {
 export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promise<Mounted> {
   let canvas = canvasIn;
   const shelf = o.scene !== undefined;
-  const maxDpr = o.maxDpr ?? 2;
+  const maxDpr = o.maxDpr ?? "auto";
   let backend: Backend = o.backend && o.backend !== "auto" ? o.backend : (await hasWebGPU()) ? "webgpu" : "webgl";
   let css = { width: 1, height: 1 };
   const size = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     const r = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr === "auto" ? autoDpr(r.width * r.height) : maxDpr);
     css = { width: Math.max(1, r.width), height: Math.max(1, r.height) };
     canvas.width = Math.max(1, Math.round(r.width * dpr));
     canvas.height = Math.max(1, Math.round(r.height * dpr));

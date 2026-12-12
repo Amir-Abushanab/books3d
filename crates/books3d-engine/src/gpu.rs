@@ -68,7 +68,7 @@ pub(crate) struct BookData {
     /// mirrored, w: its cover art's whole layer (−1: none).
     pub(crate) content: [f32; 4],
     /// The cover's material (`COVER_MATERIAL` in lib.rs).
-    pub(crate) mat: [[f32; 4]; 5],
+    pub(crate) mat: [[f32; 4]; 6],
     /// x: how much its paper shows its other side through.
     pub(crate) more: [f32; 4],
 }

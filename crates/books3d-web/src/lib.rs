@@ -331,7 +331,7 @@ impl BookView {
     /// Book `book`'s content: whether it has pages of its own (blank paper until each page's
     /// texture is up, instead of the placeholder art), where its cover art is in the cover store
     /// (`slot`: a quarter-layer slot, layer × 4 + slot; `layer`: a whole layer; −1: none), and its
-    /// cover's material (20 numbers, `books3d_engine`'s `COVER_MATERIAL` layout).
+    /// cover's material (24 numbers, `books3d_engine`'s `COVER_MATERIAL` layout).
     pub fn set_content(&mut self, book: u32, content: bool, slot: i32, layer: i32, material: &[f32]) {
         self.stage.set_content(book as usize, content, slot, layer, material);
     }

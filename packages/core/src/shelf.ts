@@ -18,8 +18,12 @@ export interface ShelfOptions {
   params?: Partial<Params>;
   /** Which build to run. `auto` (the default) takes WebGPU when the browser has a usable adapter. */
   backend?: Backend | "auto";
-  /** Largest device-pixel ratio to render at (default 2). */
-  maxDpr?: number;
+  /**
+   * Largest device-pixel ratio to render at. `auto` (the default): 2, or up to the screen's own (at
+   * most 3) while the canvas is small enough that its device pixels stay under 1.3 million, so a
+   * small book on a 3× phone is drawn at the screen's pixels and a full-screen one is not.
+   */
+  maxDpr?: number | "auto";
   /** Read mode for phones: open, one page at a time, panned and pinched by touch; hold or swipe past the edge to turn. `auto` (the default) on a coarse pointer under 700 px wide. */
   readMode?: boolean | "auto";
   /** Paper and board sounds, made in the browser (off by default): a rustle as a leaf turns, a settle as it lands, a riffle as leaves go over together, a thump as the boards shut or open. They start at the first press or key after being turned on. */

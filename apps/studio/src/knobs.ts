@@ -289,6 +289,12 @@ export const MATERIAL: (Omit<Group<MaterialKey>, "knobs"> & { knobs: MaterialKno
       },
       { key: "clothFibre", label: "fibre", hint: "Streaks of fibre in the cloth's colour.", range: [0, 0.2, 0.005] },
       { key: "clothWrap", label: "wrap", hint: "How far light wraps past the shadow line. Higher: softer, flatter shading.", range: [0, 1, 0.01] },
+      {
+        key: "trueColor",
+        label: "true colour",
+        hint: "Printed art in its own colours: the lights' warmth and strength taken out, darker only where the board turns away.",
+        range: [0, 1, 0.01],
+      },
     ],
   },
 ];

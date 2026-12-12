@@ -278,8 +278,9 @@ pub(crate) const SPINE_BULGE: f32 = 0.35;
 /// A cover's material until the host gives one (a cloth case): shininess, reflectiveness, the base
 /// grain's and the emboss's bump scales; foil specular, detail, opacity, offset; foil silver, gloss
 /// opacity and specular, glitter opacity; cloth gloss, sheen, weave, fibre; sheen roughness, wrap,
-/// the base grain (0 cloth, 1 board, 2 paper, 3 none), and the first layer of the cover store's masks.
-const COVER_MATERIAL: [f32; 20] = [8.0, 0.35, 0.05, 0.1, 0.3, 2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.6, 0.3, 0.05, 0.55, 0.3, 0.0, 0.0];
+/// the base grain (0 cloth, 1 board, 2 paper, 3 none), and the first layer of the cover store's masks;
+/// how far the art keeps its own colours (`trueColor`), and three spare.
+const COVER_MATERIAL: [f32; 24] = [8.0, 0.35, 0.05, 0.1, 0.3, 2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.6, 0.3, 0.05, 0.55, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
 
 /// A lighting preset. Colours are sRGB hex.
 struct Preset {
@@ -486,7 +487,7 @@ struct Slot {
     content: bool,
     layers: Vec<i32>,
     cover: [i32; 2],
-    material: [f32; 20],
+    material: [f32; 24],
 }
 
 impl Slot {

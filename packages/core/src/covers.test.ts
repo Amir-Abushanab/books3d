@@ -60,7 +60,8 @@ describe("cover placement", () => {
   it("fills a material's defaults, the cloth ones by its grain", () => {
     expect(coverMaterial()).toMatchObject({ grain: "cloth", shininess: 8, clothGloss: 0.3, clothWrap: 0.3 });
     expect(coverMaterial({ grain: "board", shininess: 12 })).toMatchObject({ grain: "board", shininess: 12, clothGloss: 0.6, clothSheen: 0.2 });
-    expect(Object.keys(coverMaterial())).toHaveLength(19);
+    expect(Object.keys(coverMaterial())).toHaveLength(20);
+    expect(coverMaterial().trueColor).toBe(0);
   });
 });
 

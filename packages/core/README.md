@@ -134,7 +134,7 @@ More in [Content](#content).
 | `design` | `Partial<Design>` | `DEFAULT_DESIGN` | How the book looks and is made ([below](#design)). A book only; a shelf's books carry their own. |
 | `params` | `Partial<Params>` | `DEFAULT_PARAMS` | The feel: the engine's tuning values. `PARAM_KEYS` lists them and `PARAM_RANGES` gives each a sensible range. |
 | `backend` | `"auto"`, `"webgpu"`, `"webgl"` | `"auto"` | Which build to run. `"auto"` takes WebGPU when the browser has a usable adapter. |
-| `maxDpr` | number | 2 | The largest device-pixel ratio it renders at. |
+| `maxDpr` | number \| `"auto"` | `"auto"` | The largest device-pixel ratio it renders at. `auto`: 2, or up to the screen's own (at most 3) while the canvas stays under 1.3 million device pixels. |
 | `readMode` | `boolean`, `"auto"` | `"auto"` | One page at a time on phones ([Read mode](#read-mode)). `"auto"` turns it on for a coarse pointer under 700 px wide. |
 | `sound` | boolean | `false` | Paper and board sounds ([Sound](#sound)). |
 | `openable` | boolean | `true` | `false` keeps the book shut. A book only. |
@@ -393,6 +393,7 @@ Costs: [PERFORMANCE.md](https://github.com/Amir-Abushanab/books3d/blob/main/PERF
 | `foilSpecular`, `foilDetail`, `foilOpacity`, `foilOffset`, `foilSilver` | 0.4, 2, 1, 0, 0 | The foil: extra highlight (negative dulls it), how fast its colour sweeps the swatch, coverage, start in the swatch, and silver. |
 | `glossOpacity`, `glossSpecular`, `glitter` | 0.06, 0.5, 0 | Varnish and glitter. |
 | `clothGloss`, `clothSheen`, `clothWeave`, `clothFibre`, `clothSheenRoughness`, `clothWrap` | by `grain` | The bare cloth. |
+| `trueColor` | 0 | 0 to 1: printed art in its own colours. At 1 the lights' warmth and strength come out, so the art reads as the colours it was drawn in, darker only where the board turns from the light; highlights stay. |
 
 ## Interaction and accessibility
 

@@ -81,8 +81,8 @@ struct Book {
     // The cover's material: shininess, reflectiveness, base and custom bump scales; foil specular,
     // detail, opacity, offset; foil silver, gloss opacity and specular, glitter opacity; cloth gloss,
     // sheen, weave, fibre; sheen roughness, wrap, the base grain (0 cloth, 1 board, 2 paper, 3 none),
-    // and the first layer of the masks.
-    mat: array<vec4<f32>, 5>,
+    // and the first layer of the masks; how far the art keeps its own colours, and three spare.
+    mat: array<vec4<f32>, 6>,
     // x: how much the paper shows its other side through (0: none, its pass not drawn; negative:
     // vellum, warm and cockled, showing through that much); a thumb
     // index's tabs (0: none), its notches' radius as drawn, and the page frame's stretch.
@@ -1302,6 +1302,27 @@ fn fs_cover(in: MeshOut) -> @location(0) vec4<f32> {
             let vis_s = 1.0 / (4.0 * (nl + nv - nl * nv) + 0.05);
             col += nl * l.color * mix(albedo, vec3<f32>(1.0), 0.35) * d * vis_s * m3.y * cloth;
         }
+    }
+    // True colour (`mat[5].x`): printed art in its own colours. The lights' colour and strength come
+    // out: a board lit as well as one square to the eye, or better, shows the art as it is, one
+    // turned from the light darker (by its white's light over a square board's); the highlights and
+    // sheen stay, grey, and they are what brightens it.
+    let tc = b.mat[5].x;
+    if (tc > 0.0 && !paper_like && kind < 5.5) {
+        var dif = g.ambient.rgb / PI;
+        var square = dif;
+        let wrap = m4.y * cloth;
+        for (var i = 0; i < 3; i++) {
+            dif += blinn_phong(n, v, lights[i], vec3<f32>(1.0), spec, shininess, 0.0, wrap);
+            // (The key unshadowed: a shadow darkens the board as it would the art.)
+            var l = lights[i];
+            if (i == 0) {
+                l.color = g.key_color.rgb;
+            }
+            square += blinn_phong(v, v, l, vec3<f32>(1.0), spec, shininess, 0.0, wrap);
+        }
+        let rest = max(col - albedo * dif, vec3<f32>(0.0));
+        col = mix(col, albedo * min(luma(dif) / max(luma(square), 1e-4), 1.0) + luma(rest), tc);
     }
     // 9. Silver foil takes its swatch's colours where it glints.
     col *= mix(vec3<f32>(1.0), rainbow / max(plain, vec3<f32>(0.05)), smoothstep(0.15, 1.5, glint) * foil_mask);
