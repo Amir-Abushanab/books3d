@@ -33,6 +33,7 @@ const MOVE: u32 = 1;
 const UP: u32 = 2;
 const CANCEL: u32 = 3;
 const LEAVE: u32 = 4;
+const SPIN: u32 = 5;
 
 #[wasm_bindgen]
 pub struct BookView {
@@ -137,7 +138,8 @@ impl BookView {
 
     /// A pointer event (0 down, 1 move, 2 up, 3 cancel, 4 left the canvas) at CSS pixel `(x, y)`, time
     /// `t` in seconds, by a finger if `touch`, from pointer `id`. For a press, returns whether it took
-    /// hold of the book.
+    /// hold of the book. Kind 5 is no pointer: the closed book turns round `x` times over `y` seconds
+    /// (`Stage::spin`; returns whether it does), as if flung.
     pub fn pointer(&mut self, kind: u32, x: f32, y: f32, t: f64, touch: bool, id: u32) -> bool {
         match kind {
             DOWN => self.stage.pointer_down_id(x, y, t, touch, id),
@@ -153,6 +155,7 @@ impl BookView {
                 self.stage.pointer_leave();
                 true
             }
+            SPIN => self.stage.spin(x, y),
             _ => false,
         }
     }

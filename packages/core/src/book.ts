@@ -89,6 +89,14 @@ export interface Book {
    * the last page, pulls it out too. Returns whether that changes anything.
    */
   unfold(out?: boolean): boolean;
+  /**
+   * Turns the closed book round in the hand, `turns` whole times (default 1; negative: the spine
+   * comes round first) over `ms` (default 800), easing off and home and landing facing forward, its
+   * boards flapping as when it is flung. With reduced motion it is at once. Returns whether it turns
+   * (not open, and not before the engine's code for it has loaded, which a shut book asks for at
+   * once). A press takes it from wherever it has got to.
+   */
+  spin(turns?: number, ms?: number): boolean;
   /** Turns an accordion's strip, pulled out, over about its long axis to its other face (`BookContent.reverse`, each panel's back in its place), or back. Returns whether it turns. */
   turnOver(): boolean;
   /** Whether an accordion's strip is pulled out (or on its way). */
@@ -164,6 +172,8 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     fold: (folded = true) => act(() => m.view.fold(folded)),
     unfold: (out = true) => act(() => (m.view.strip(1, out ? 1 : 0, 0) & STRIP_DID) !== 0),
     turnOver: () => act(() => (m.view.strip(2, 0, 0) & STRIP_DID) !== 0),
+    // (No pointer: the pointer export's kind 5 is a turn asked for, `x` turns over `y` seconds.)
+    spin: (turns = 1, ms = 800) => act(() => m.view.pointer(5, turns, ms / 1000, performance.now() / 1000, false, 0)),
     get unfolded() {
       return (m.view.strip(0, 0, 0) & (STRIP_OUT | STRIP_GOING)) !== 0;
     },

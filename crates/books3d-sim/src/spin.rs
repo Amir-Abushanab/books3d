@@ -88,6 +88,9 @@ pub struct Spin {
     released: Option<(f64, bool)>,
     returning: Option<f64>,
     prev: Vec2,
+    /// A turn asked for (`spin`): from and to (pitch, yaw), its length (s), and when it started (ms,
+    /// set by the first step after it was asked).
+    tween: Option<(Vec2, Vec2, f32, Option<f64>)>,
     /// Smoothed angular velocity (rad/s): pitch, yaw.
     omega: Vec2,
     flaps: [Flap; 2],
@@ -109,8 +112,29 @@ impl Spin {
         [self.flaps[0].value, self.flaps[1].value]
     }
 
+    /// Turns it round `turns` whole times about the vertical (positive: the fore-edge comes toward the
+    /// eye first) over `secs`, easing in and out, landing upright and facing forward; the boards flap
+    /// with it. A press takes it from wherever it has got to.
+    pub fn spin(&mut self, turns: f32, secs: f32) {
+        let from = Vec2::new(self.pitch, self.yaw);
+        let to = Vec2::new((self.pitch / TAU).round() * TAU, (self.yaw / TAU).round() * TAU + turns.round() * TAU);
+        self.momentum = Vec2::ZERO;
+        self.released = None;
+        self.returning = None;
+        self.tween = (secs > 0.0).then_some((from, to, secs, None));
+        if self.tween.is_none() {
+            (self.pitch, self.yaw) = (to.x, to.y);
+        }
+    }
+
+    /// Whether a turn asked for is on its way.
+    pub fn turning(&self) -> bool {
+        self.tween.is_some()
+    }
+
     /// A press at `(x, y)` (CSS pixels), `t` ms; `touch` for a finger.
     pub fn press(&mut self, x: f32, y: f32, t: f64, touch: bool) {
+        self.tween = None;
         let p = self.pitch.abs().rem_euclid(TAU);
         let flip = if p > 0.5 * PI && p < 1.5 * PI { -1.0 } else { 1.0 };
         self.grab = Some(Grab { x0: x, y0: y, pitch0: self.pitch, yaw0: self.yaw, flip, touch, spinning: false });
@@ -189,6 +213,17 @@ impl Spin {
     /// One frame: `dt` seconds (`fdt = 60·dt`), `now` ms. Returns whether anything moved.
     pub fn step(&mut self, dt: f32, fdt: f32, now: f64) -> bool {
         let held = self.grab.is_some();
+        if let Some((from, to, secs, start)) = &mut self.tween {
+            let at = *start.get_or_insert(now);
+            let e = (((now - at) / 1000.0) as f32 / *secs).clamp(0.0, 1.0);
+            // Off gently, home gently (a cubic in and out).
+            let k = if e < 0.5 { 4.0 * e * e * e } else { 1.0 - 0.5 * (2.0 - 2.0 * e).powi(3) };
+            let r = *from + (*to - *from) * k;
+            (self.pitch, self.yaw) = (r.x, r.y);
+            if e >= 1.0 {
+                self.tween = None;
+            }
+        }
         if !held && self.momentum != Vec2::ZERO {
             self.pitch += self.momentum.x * fdt;
             self.yaw += self.momentum.y * fdt;
@@ -227,7 +262,7 @@ impl Spin {
         if !self.spinning() && self.omega.length() < 0.042 {
             self.omega = Vec2::ZERO;
         }
-        let active = self.spinning() || self.momentum.length() > 0.001 || self.omega.length() > 0.028;
+        let active = self.spinning() || self.tween.is_some() || self.momentum.length() > 0.001 || self.omega.length() > 0.028;
         let l = 0.5 * (self.omega.x + self.omega.y);
         let targets = if active { [(FLAP_GAIN * l).clamp(-FLAP_CAP, FLAP_CAP), (FLAP_GAIN * -l * BACK_FLAP).clamp(-FLAP_CAP, FLAP_CAP)] } else { [0.0; 2] };
         for (f, t) in self.flaps.iter_mut().zip(targets) {
