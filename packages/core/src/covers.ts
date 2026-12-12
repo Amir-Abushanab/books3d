@@ -772,13 +772,27 @@ function halve(src: Uint8ClampedArray, w: number, h: number): Uint8ClampedArray<
   return out;
 }
 
-/** The store's art layer size (its height; 1.5 as wide): enough for a board as tall as the canvas. */
-function storeHeight(canvasHeight: number): number {
-  return canvasHeight >= 900 ? 1024 : 512;
+/** The share of the canvas's height a closed book fills, depth and lean included (0.856, measured). */
+const BOARD_SHARE = 0.86;
+/** What the cover store may hold, mips included: a phone's shelf stays at 512, a single book goes as sharp as it is shown. */
+const BUDGET = { desktop: 96 * 2 ** 20, touch: 28 * 2 ** 20 };
+
+/** The store's sizes (its height): every mip level of a layer and of its quarters a whole number of pixels, down to 16 across. */
+const STORE_SIZES = [512, 768, 1024, 1280, 1536, 2048];
+
+/**
+ * The store's art layer size (its height; 1.5 as wide): a texel or more for every pixel of the
+ * board on screen, as far as `layers` of it fit the budget (a layer is 1.5 H² texels of 4 bytes, a
+ * third more with its mips: 8 H² bytes) and the widest texture the GPU takes (`maxTexture`, across).
+ */
+export function storeHeight(canvasHeight: number, layers: number, touch: boolean, maxTexture = 8192): number {
+  const budget = touch ? BUDGET.touch : BUDGET.desktop;
+  const fits = STORE_SIZES.filter((h) => h === 512 || (8 * h * h * layers <= budget && 1.5 * h <= maxTexture));
+  return fits.find((h) => h >= canvasHeight * BOARD_SHARE) ?? fits[fits.length - 1];
 }
 
 /** Mip levels down to 16 pixels across (every region still a whole number of pixels). */
-function levelCount(height: number): number {
+export function levelCount(height: number): number {
   let n = 0;
   while ((1.5 * height) >> n >= 16) n++;
   return n;
@@ -786,8 +800,12 @@ function levelCount(height: number): number {
 
 export interface CoverHost {
   readonly view: BookView;
-  /** The height the covers are drawn for (the canvas's, in device pixels; on a touch screen, in CSS pixels), when the store is made. */
+  /** The canvas's height in device pixels, when the store is made (the covers are drawn for it). */
   height(): number;
+  /** Whether this is a touch screen (a phone or tablet: the store's budget is smaller). */
+  touch(): boolean;
+  /** The widest texture the GPU takes. */
+  maxTexture(): number;
   /** The canvas's width over its height (CSS pixels). */
   aspect(): number;
   /** Whether frames are running, and asking for one. */
@@ -875,13 +893,13 @@ export class CoverStore {
     this.books = contents.map((content, i) => ({ content, look: looks[i], gen: 0, slotDone: false, layer: -1, layerDone: false }));
     this.focus = selected;
     const n = this.books.length;
-    this.H = storeHeight(this.host.height());
     this.hiCount = this.shelf ? Math.min(3, n) : 1;
     const slots = this.shelf ? Math.ceil(n / 4) : 0;
     const art = this.hiCount + slots;
     this.masks = art;
     // Four art layers' masks to a group: the first alone in a mask layer, then two groups to one.
     this.layers = art + Math.floor(Math.ceil(art / 4) / 2) + 1;
+    this.H = storeHeight(this.host.height(), this.layers, this.host.touch(), this.host.maxTexture());
     this.holds = Array.from({ length: this.hiCount }, () => -1);
     this.scratch = null;
     this.slotCanvases.clear();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coverLayout, coverMaterial, fitIn, regionOf, sniff, sourcesOf } from "./covers.ts";
+import { coverLayout, coverMaterial, fitIn, regionOf, sniff, sourcesOf, levelCount, storeHeight } from "./covers.ts";
 
 const bytes = (...parts: (string | number[])[]) => Uint8Array.from(parts.flatMap((p) => (typeof p === "string" ? [...p].map((c) => c.charCodeAt(0)) : p)));
 const u32 = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
@@ -61,5 +61,30 @@ describe("cover placement", () => {
     expect(coverMaterial()).toMatchObject({ grain: "cloth", shininess: 8, clothGloss: 0.3, clothWrap: 0.3 });
     expect(coverMaterial({ grain: "board", shininess: 12 })).toMatchObject({ grain: "board", shininess: 12, clothGloss: 0.6, clothSheen: 0.2 });
     expect(Object.keys(coverMaterial())).toHaveLength(19);
+  });
+});
+
+describe("cover store size", () => {
+  // A single book is two layers (its art and its masks); Book Studio's 22-book shelf is eleven.
+  it("gives a single book a texel for every pixel of its board", () => {
+    expect(storeHeight(840, 2, false)).toBe(768);
+    expect(storeHeight(1200, 2, false)).toBe(1280);
+    expect(storeHeight(1600, 2, false)).toBe(1536);
+    expect(storeHeight(840, 2, true)).toBe(768);
+    expect(storeHeight(400, 2, false)).toBe(512);
+  });
+  it("keeps a shelf within its budget: 1024 on the desktop, 512 on a phone", () => {
+    expect(storeHeight(1600, 11, false)).toBe(1024);
+    expect(storeHeight(2532, 11, true)).toBe(512);
+  });
+  it("stops at 2048, and at the widest texture the GPU takes", () => {
+    expect(storeHeight(4000, 2, false)).toBe(2048);
+    expect(storeHeight(1600, 2, false, 2048)).toBe(1280);
+  });
+  it("makes every mip level of a layer and of its quarters a whole number of pixels", () => {
+    for (const h of [512, 768, 1024, 1280, 1536, 2048]) {
+      const last = 2 ** (levelCount(h) - 1);
+      for (const side of [1.5 * h, h, 0.75 * h, 0.5 * h]) expect(Number.isInteger(side / last)).toBe(true);
+    }
   });
 });
