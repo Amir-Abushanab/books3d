@@ -169,6 +169,7 @@ A page of another `aspect` keeps its area. On a shelf a landscape book stands sh
 | `binding` | `Binding` | `"case"` | How it is bound. See below. |
 | `zine` | boolean | `false` | The same as `binding: "zine"`. |
 | `bound` | `"side"`, `"top"` | `"side"` | `"top"` binds it along its top edge, as a notepad or wall calendar ([Top-bound books](#top-bound-books)). |
+| `wallShadow` | 0 to 1 | 1 | The shadow it casts on the wall behind it. 0 leaves the canvas clear round the book, for a page that draws its own shadow under it. |
 
 | `binding` | What it is |
 | --- | --- |

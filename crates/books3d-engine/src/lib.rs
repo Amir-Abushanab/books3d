@@ -99,9 +99,10 @@ pub const DETAILS: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 /// bosses (1: corner pieces and a boss on each board), and the metal's colour (packed as the
 /// ribbon's; 0: brass). Then the leaves' stock (1: vellum, stiffer, warm, translucent and cockled; its
 /// look the show-through pass's). Then an accordion's panels: how many pages its strip has (0: every
-/// page its leaves hold), where they don't fill its last leaf (the `binding` part's).
+/// page its leaves hold), where they don't fill its last leaf (the `binding` part's). Then how much of
+/// its shadow on the wall is taken away (0: all of it cast; 1: none).
 pub const MORE: [f32; MORE_LEN] = [0.0; MORE_LEN];
-pub const MORE_LEN: usize = 67;
+pub const MORE_LEN: usize = 68;
 
 /// `Design::binding`'s values.
 pub const CASE: u8 = 0;
@@ -1995,7 +1996,7 @@ impl Stage {
         let wall_radius = p.radius * (1.0 + 1.69 * (1.0 + 2.25 * dist) * 0.06).max(0.25);
         // (An accordion's strip pulled out, across the whole view, casts a lighter one.)
         let wall_alpha =
-            0.855 * (1.0 - 0.5 * back / ROW_WALL_BACK) * (1.0 - 0.875 * dist) * (1.0 - 0.5 * self.book().cover_progress()) * (1.0 - 0.75 * d.strip[0]);
+            0.855 * (1.0 - 0.5 * back / ROW_WALL_BACK) * (1.0 - 0.875 * dist) * (1.0 - 0.5 * self.book().cover_progress()) * (1.0 - 0.75 * d.strip[0]) * (1.0 - d.more[67].clamp(0.0, 1.0));
         gpu::Globals {
             view_proj: gpu::cols(self.draw_proj),
             light_view_proj: gpu::cols(light_proj * light_view),
