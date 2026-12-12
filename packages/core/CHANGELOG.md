@@ -1,5 +1,11 @@
 # @books3d/core
 
+## 0.3.0
+
+### Minor Changes
+
+- [#8](https://github.com/Amir-Abushanab/books3d/pull/8) [`388f331`](https://github.com/Amir-Abushanab/books3d/commit/388f3313541193dcffcdc156094fc9c355ef43ba) Thanks [@Amir-Abushanab](https://github.com/Amir-Abushanab)! - `design.wallShadow` (0 to 1, default 1) sets the shadow a book casts on the wall behind it: 0 leaves the canvas clear round the book, for a page that draws its own shadow under it.
+
 ## 0.2.0
 
 ### Minor Changes
