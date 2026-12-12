@@ -350,6 +350,7 @@ just above it:
 | A long shelf draws every book in the view, a batch of 32 after another, where it drew the 32 nearest the one in hand (a tall spiral bookcase's treads stood bare a turn from it; the library's lit shelf was 32 books wide): the books' uniforms bound a batch at a time by its offset, in the main module; which books are in the view or near it, in the `shelf` part | main module, `shelf` | 128,918 / 767,894, 6,750 / 6,757 | 129,749 / 768,545, 7,419 / 7,434 |
 | Printed covers keep their own colours (`trueColor`); `spin()` | main module | 129,630 / 768,539 | 129,912 / 768,981 |
 | | `spin` | 2,454 / 2,130 | 2,677 / 2,351 |
+| `design.wallShadow` | main module | 129,912 / 768,981 | 130,013 / 769,178 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split

@@ -42,7 +42,9 @@ describe("model", () => {
     expect(rgb("#808080")[0]).toBeCloseTo(128 / 255, 5);
   });
   it("writes a design in the engine's 101 fields", () => {
-    expect(designArray({})).toHaveLength(101);
+    expect(designArray({})).toHaveLength(102);
+    expect(designArray({})[101]).toBe(0);
+    expect(designArray({ wallShadow: 0 })[101]).toBe(1);
     expect(designArray({ zine: true })[20]).toBe(1);
     expect(designArray({}, true)[21]).toBe(1);
     expect(designArray({})[21]).toBe(0);
@@ -110,7 +112,7 @@ describe("model", () => {
     expect(designParts(designArray({ corners: "round" }), 0)).toEqual(["binding"]);
     // In a shelf's run of designs, each is read in its own place.
     const run = new Float32Array([...designArray({}), ...designArray({ corners: "round" })]);
-    expect([designParts(run, 0), designParts(run, 101)]).toEqual([[], ["binding"]]);
+    expect([designParts(run, 0), designParts(run, 102)]).toEqual([[], ["binding"]]);
     expect([designOpen(run, 0), designOpen(designArray({ open: false }), 0)]).toEqual([true, false]);
   });
   it("writes how much the paper shows through, clamped, needing no part of the engine", () => {

@@ -327,6 +327,11 @@ export interface Design {
    * it stands spine-out as any book does, and turns its binding to the top as it turns face-out.
    */
   bound: "side" | "top";
+  /**
+   * The shadow the book casts on the wall behind it, 0 to 1 (1, the default: as the reference casts
+   * it). 0 leaves the canvas clear round the book, for a page that draws its own shadow under it.
+   */
+  wallShadow: number;
 }
 
 /** The look every book starts with: a 120-leaf hardcover, open at its first spread (`Design`). */
@@ -362,6 +367,7 @@ export const DEFAULT_DESIGN: Design = {
   spine: "round",
   jacket: false,
   bound: "side",
+  wallShadow: 1,
 };
 
 export function paramsArray(p: Partial<Params>): Float32Array {
@@ -530,5 +536,7 @@ export function designArray(d: Partial<Design>, rtl = false, pages = 0): Float32
     full.stock === "vellum" ? 1 : 0,
     // An accordion's strip: its panels (its pages), where they don't fill its last leaf.
     full.binding === "accordion" ? Math.max(0, Math.round(pages)) : 0,
+    // How much of its shadow on the wall is taken away (0: all of it cast).
+    1 - Math.min(1, Math.max(0, full.wallShadow)),
   ]);
 }
