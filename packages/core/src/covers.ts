@@ -58,6 +58,13 @@ export interface CoverMaterial {
   clothFibre: number;
   clothSheenRoughness: number;
   clothWrap: number;
+  /**
+   * 0…1: how far printed art keeps its own colours. At 1 the lights' colour and strength come out:
+   * a board square to the eye shows the art as it is (an sRGB colour on the cover reads as itself),
+   * a turned one lighter or darker, and its highlights stay. For a case or jacket printed with art,
+   * where the warm key light would tint it.
+   */
+  trueColor: number;
 }
 
 /** The cloth defaults for each grain: gloss, sheen, weave, fibre, sheen roughness, wrap. */
@@ -97,6 +104,7 @@ export function coverMaterial(m: Partial<CoverMaterial> = {}): CoverMaterial {
     clothFibre: m.clothFibre ?? clothFibre,
     clothSheenRoughness: m.clothSheenRoughness ?? clothSheenRoughness,
     clothWrap: m.clothWrap ?? clothWrap,
+    trueColor: m.trueColor ?? 0,
   };
 }
 
@@ -124,6 +132,10 @@ function materialArray(partial: Partial<CoverMaterial> = {}, masks = 0): Float32
     m.clothWrap,
     GRAINS.indexOf(m.grain),
     masks,
+    m.trueColor,
+    0,
+    0,
+    0,
   ]);
 }
 

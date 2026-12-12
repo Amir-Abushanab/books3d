@@ -4114,3 +4114,35 @@ fn a_leaf_shows_as_turned_as_far_as_its_shape_has_gone() {
         }
     }
 }
+
+#[test]
+fn a_spin_asked_for_goes_round_and_lands_facing_forward() {
+    let mut s = Spin::default();
+    s.yaw = 0.3;
+    s.spin(1.0, 0.8);
+    let mut now = 1000.0;
+    let mut flapped = 0.0f32;
+    let mut half = None;
+    for k in 0..90 {
+        s.step(1.0 / 60.0, 1.0, now);
+        flapped = flapped.max(s.flaps()[0].max(s.flaps()[1]));
+        if half.is_none() && s.yaw >= PI {
+            half = Some(k);
+        }
+        now += 1000.0 / 60.0;
+    }
+    assert!(!s.turning());
+    assert_eq!((s.pitch, s.yaw), (0.0, 2.0 * PI));
+    // Half way round at half the time (it eases in and out alike), the boards flapping meanwhile.
+    assert!(half.is_some_and(|k| (22..=26).contains(&k)), "{half:?}");
+    assert!(flapped > 0.1, "{flapped}");
+    // A press takes it from wherever it has got to.
+    s.spin(-1.0, 0.8);
+    s.step(1.0 / 60.0, 1.0, now);
+    s.step(1.0 / 60.0, 1.0, now + 200.0);
+    let at = s.yaw;
+    s.press(500.0, 400.0, now + 201.0, false);
+    s.step(1.0 / 60.0, 1.0, now + 300.0);
+    assert!(!s.turning());
+    assert_eq!(s.yaw, at);
+}

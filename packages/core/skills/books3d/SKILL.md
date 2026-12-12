@@ -126,7 +126,7 @@ Other `BookOptions`:
 | Option     | Default  | What it is                                                                              |
 | ---------- | -------- | --------------------------------------------------------------------------------------- |
 | `backend`  | `"auto"` | `"auto"`, `"webgpu"` or `"webgl"`. Auto takes WebGPU when the browser has an adapter.   |
-| `maxDpr`   | 2        | The largest device-pixel ratio it renders at.                                           |
+| `maxDpr`   | `"auto"` | The largest device-pixel ratio. Auto: 2, or up to 3 for a canvas under 1.3M device px. |
 | `readMode` | `"auto"` | One page at a time on a phone. Auto: a coarse pointer under 700 px wide.                |
 | `sound`    | `false`  | Paper and board sounds (Web Audio). They start at the first press or key after turn-on. |
 | `openable` | `true`   | `false` keeps the book shut and never downloads the code that draws pages.              |
@@ -249,7 +249,9 @@ await createBook(canvas, {
 - `draw(g, pass, layout)` draws a pass on a 2D context after the images. `coverLayout()`, `onSpine()`,
   `onBoard()` and `metalSwatch()` help.
 - `material` (`CoverMaterial`) sets the cloth, foil and varnish; `coverMaterial(partial)` fills in the
-  defaults.
+  defaults. For printed art that must keep its own colours (a site's palette, a photo), set
+  `trueColor: 1` (often with `grain: "paper"` and a low `reflectiveness`): the warm key light
+  otherwise tints it.
 - A video or an animated image as `art` plays on the closed book. `animate: false` holds its first
   frame.
 - Image URLs must be same-origin or served with CORS.

@@ -33,6 +33,7 @@ const MOVE: u32 = 1;
 const UP: u32 = 2;
 const CANCEL: u32 = 3;
 const LEAVE: u32 = 4;
+const SPIN: u32 = 5;
 
 #[wasm_bindgen]
 pub struct BookView {
@@ -137,7 +138,8 @@ impl BookView {
 
     /// A pointer event (0 down, 1 move, 2 up, 3 cancel, 4 left the canvas) at CSS pixel `(x, y)`, time
     /// `t` in seconds, by a finger if `touch`, from pointer `id`. For a press, returns whether it took
-    /// hold of the book.
+    /// hold of the book. Kind 5 is no pointer: the closed book turns round `x` times over `y` seconds
+    /// (`Stage::spin`; returns whether it does), as if flung.
     pub fn pointer(&mut self, kind: u32, x: f32, y: f32, t: f64, touch: bool, id: u32) -> bool {
         match kind {
             DOWN => self.stage.pointer_down_id(x, y, t, touch, id),
@@ -153,6 +155,7 @@ impl BookView {
                 self.stage.pointer_leave();
                 true
             }
+            SPIN => self.stage.spin(x, y),
             _ => false,
         }
     }
@@ -331,7 +334,7 @@ impl BookView {
     /// Book `book`'s content: whether it has pages of its own (blank paper until each page's
     /// texture is up, instead of the placeholder art), where its cover art is in the cover store
     /// (`slot`: a quarter-layer slot, layer × 4 + slot; `layer`: a whole layer; −1: none), and its
-    /// cover's material (20 numbers, `books3d_engine`'s `COVER_MATERIAL` layout).
+    /// cover's material (24 numbers, `books3d_engine`'s `COVER_MATERIAL` layout).
     pub fn set_content(&mut self, book: u32, content: bool, slot: i32, layer: i32, material: &[f32]) {
         self.stage.set_content(book as usize, content, slot, layer, material);
     }
