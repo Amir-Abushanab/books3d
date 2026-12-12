@@ -1995,8 +1995,12 @@ impl Stage {
         let dist = books3d_sim::smoothstep(2.0, 36.0, self.slots[self.active].model.w_axis.z - BOOK_Z);
         let wall_radius = p.radius * (1.0 + 1.69 * (1.0 + 2.25 * dist) * 0.06).max(0.25);
         // (An accordion's strip pulled out, across the whole view, casts a lighter one.)
-        let wall_alpha =
-            0.855 * (1.0 - 0.5 * back / ROW_WALL_BACK) * (1.0 - 0.875 * dist) * (1.0 - 0.5 * self.book().cover_progress()) * (1.0 - 0.75 * d.strip[0]) * (1.0 - d.more[67].clamp(0.0, 1.0));
+        let wall_alpha = 0.855
+            * (1.0 - 0.5 * back / ROW_WALL_BACK)
+            * (1.0 - 0.875 * dist)
+            * (1.0 - 0.5 * self.book().cover_progress())
+            * (1.0 - 0.75 * d.strip[0])
+            * (1.0 - d.more[67].clamp(0.0, 1.0));
         gpu::Globals {
             view_proj: gpu::cols(self.draw_proj),
             light_view_proj: gpu::cols(light_proj * light_view),
