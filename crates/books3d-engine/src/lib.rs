@@ -652,7 +652,8 @@ pub struct Stage {
     lights_moving: bool,
     /// The books at rest changed: their meshes go up again.
     fixed_dirty: bool,
-    drawn: std::ops::Range<usize>,
+    /// The books drawn, in the shelf's order (`in_view`).
+    drawn: Vec<usize>,
     fixed_draws: Vec<gpu::Draw>,
 }
 
@@ -753,7 +754,7 @@ impl Stage {
             reduced_motion: false,
             lights_moving: false,
             fixed_dirty: true,
-            drawn: 0..0,
+            drawn: Vec::new(),
             fixed_draws: Vec::new(),
         };
         s.place();
@@ -1336,14 +1337,33 @@ impl Stage {
         out
     }
 
-    /// Whether a point on the canvas is over closed book `i` (its box, on screen).
-    fn over_closed(&self, i: usize, at: Vec2) -> bool {
+    /// Closed book `i`'s box in its page frame: corner k has x from bit 2, y from bit 1, z from bit 0.
+    fn closed_box(&self, i: usize) -> [Vec3; 8] {
         let x = [-SPINE_BULGE - BOARD, PAGE_WIDTH + BOARD_OVERHANG];
         let y = 0.5 * PAGE_HEIGHT + BOARD_SQUARE;
         let z = self.slots[i].book.stack_half() + BOARD_GAP + BOARD;
-        // Corner k has x from bit 2, y from bit 1, z from bit 0; over the box if over any face.
-        let c: [Vec2; 8] =
-            std::array::from_fn(|k| self.screen_of(i, Vec3::new(x[(k >> 2) & 1], if (k & 2) == 0 { -y } else { y }, if (k & 1) == 0 { -z } else { z })));
+        std::array::from_fn(|k| Vec3::new(x[(k >> 2) & 1], if (k & 2) == 0 { -y } else { y }, if (k & 1) == 0 { -z } else { z }))
+    }
+
+    /// The books to draw: all of a shelf of no more than a batch; of a longer one those the `shelf`
+    /// part finds in the view or near it (`parts::books_in_view`), each by its closed box as it is drawn.
+    fn in_view(&self) -> Vec<usize> {
+        let n = self.slots.len();
+        let drawn = |i: usize| {
+            let slot = &self.slots[i];
+            let m = self.draw_proj * slot.view * slot.model;
+            self.closed_box(i).map(|p| m * p.extend(1.0))
+        };
+        match parts::shelf().filter(|_| n > gpu::MAX_BOOKS) {
+            Some(kit) => (kit.in_view)(n, self.active, &self.drawn, &drawn),
+            None => (0..n).collect(),
+        }
+    }
+
+    /// Whether a point on the canvas is over closed book `i` (its box, on screen).
+    fn over_closed(&self, i: usize, at: Vec2) -> bool {
+        // Over the box if over any face.
+        let c = self.closed_box(i).map(|p| self.screen_of(i, p));
         const FACES: [[usize; 4]; 6] = [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]];
         FACES.iter().any(|f| {
             let s: [f32; 4] = std::array::from_fn(|k| (c[f[(k + 1) % 4]] - c[f[k]]).perp_dot(at - c[f[k]]));
@@ -1355,7 +1375,8 @@ impl Stage {
     fn row_book_at(&self, at: Vec2) -> Option<usize> {
         self.row.as_ref()?;
         self.drawn
-            .clone()
+            .iter()
+            .copied()
             .filter(|i| self.scene.placed.get(*i).is_some_and(|p| p.pick) && self.over_closed(*i, at))
             .max_by(|a, b| self.slots[*a].model.w_axis.z.total_cmp(&self.slots[*b].model.w_axis.z))
     }
@@ -2053,17 +2074,19 @@ impl Stage {
         if (self.css.x - width as f32).abs() > 0.5 && self.css == Vec2::ONE {
             self.resize(width as f32, height as f32);
         }
-        // The books drawn: all of them, or on a long shelf those nearest the one in hand.
-        let n = self.slots.len();
-        let first = self.active.saturating_sub(gpu::MAX_BOOKS / 2).min(n.saturating_sub(gpu::MAX_BOOKS));
-        let drawn = first..n.min(first + gpu::MAX_BOOKS);
+        // The books drawn: all of them, or of a long shelf those in the view.
+        let drawn = self.in_view();
         if drawn != self.drawn {
-            self.drawn = drawn.clone();
+            self.drawn = drawn;
             self.fixed_dirty = true;
         }
+        // The book in hand's place among them.
+        let hand = self.drawn.binary_search(&self.active).expect("the book in hand is drawn");
         let rgb = |c: [f32; 3], w: f32| [c[0], c[1], c[2], w];
-        let books: Vec<gpu::BookData> = self.slots[drawn.clone()]
+        let books: Vec<gpu::BookData> = self
+            .drawn
             .iter()
+            .map(|i| &self.slots[*i])
             .map(|s| (s, s.design.details))
             .map(|(s, d)| gpu::BookData {
                 model: gpu::cols(s.view * s.model),
@@ -2104,7 +2127,7 @@ impl Stage {
         if self.fixed_dirty {
             self.fixed_dirty = false;
             self.fixed_draws.clear();
-            for i in drawn.filter(|i| *i != self.active) {
+            for (k, i) in self.drawn.iter().copied().enumerate().filter(|(k, _)| *k != hand) {
                 let slot = &mut self.slots[i];
                 // Books at rest are shut: their pages are drawn without textures.
                 let (mesh, counts) = slot.mesh.get_or_insert_with(|| {
@@ -2112,7 +2135,7 @@ impl Stage {
                     let counts = mesh::book_mesh(&slot.book, &slot.design, &|_| -1.0, &mut m);
                     (m, counts)
                 });
-                mesh::append(&mut fixed_mesh, mesh, *counts, i - first, true, [slot.design.details[0] > 0.5, slot.design.more[9] > 0.5], &mut self.fixed_draws);
+                mesh::append(&mut fixed_mesh, mesh, *counts, k, true, [slot.design.details[0] > 0.5, slot.design.more[9] > 0.5], &mut self.fixed_draws);
             }
             fixed = Some(fixed_mesh.as_slice());
         }
@@ -2122,13 +2145,14 @@ impl Stage {
         let counts = mesh::book_mesh(&slot.book, &slot.design, &|id| slot.layer(id), &mut own);
         let mut draws = self.fixed_draws.clone();
         let mut meshes = Vec::with_capacity(own.len());
-        mesh::append(&mut meshes, &own, counts, self.active - first, false, [slot.design.details[0] > 0.5, slot.design.more[9] > 0.5], &mut draws);
+        mesh::append(&mut meshes, &own, counts, hand, false, [slot.design.details[0] > 0.5, slot.design.more[9] > 0.5], &mut draws);
         let globals = self.globals();
-        let leaves = self.leaf_slots(self.active - first);
+        let leaves = self.leaf_slots(hand % gpu::MAX_BOOKS);
 
         let frame = gpu::Frame {
             globals,
             books: &books,
+            batch: (hand / gpu::MAX_BOOKS) as u32,
             leaves: &leaves,
             fixed,
             meshes: &meshes,

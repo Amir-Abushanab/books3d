@@ -73,9 +73,12 @@ pub(crate) struct BookData {
     pub(crate) more: [f32; 4],
 }
 
-/// Books drawn at once (`MAX_BOOKS` in book.wgsl).
+/// Books to a batch (`MAX_BOOKS` in book.wgsl): the shaders see one batch's books at a time, and a
+/// frame draws as many batches as its books fill (a draw names its batch, a vertex its book in it).
 pub(crate) const MAX_BOOKS: usize = 32;
 pub(crate) const BOOKS_SIZE: u64 = (MAX_BOOKS * size_of::<BookData>()) as u64;
+// A batch is bound at its offset in the books' buffer.
+const _: () = assert!(BOOKS_SIZE.is_multiple_of(256));
 
 /// What a range of mesh vertices is drawn with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +103,8 @@ pub(crate) enum Pipe {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Draw {
     pub(crate) fixed: bool,
+    /// The batch its book is in.
+    pub(crate) batch: u32,
     pub(crate) pipe: Pipe,
     pub(crate) start: u32,
     pub(crate) end: u32,
@@ -126,7 +131,10 @@ const _: () = assert!(SLOT.is_multiple_of(256));
 /// What a frame draws.
 pub(crate) struct Frame<'a> {
     pub(crate) globals: Globals,
+    /// The books drawn, a batch after another.
     pub(crate) books: &'a [BookData],
+    /// The batch the book in hand is in (its leaves are drawn with it).
+    pub(crate) batch: u32,
     pub(crate) leaves: &'a [LeafSlot],
     /// The books at rest, when they changed since the last frame (else the last ones are kept).
     pub(crate) fixed: Option<&'a [Vertex]>,
@@ -192,11 +200,13 @@ pub struct Renderer {
     main_group: wgpu::BindGroup,
     main_layout: wgpu::BindGroupLayout,
     shadow_group: wgpu::BindGroup,
+    shadow_layout: wgpu::BindGroupLayout,
     slots: wgpu::Buffer,
     slots_capacity: u64,
     slots_group: wgpu::BindGroup,
     slot_layout: wgpu::BindGroupLayout,
     books: wgpu::Buffer,
+    books_capacity: u64,
     grid: wgpu::Buffer,
     grid_index: wgpu::Buffer,
     grid_count: u32,
@@ -385,7 +395,7 @@ impl Renderer {
                     count: None,
                 },
                 texture(6, wgpu::TextureSampleType::Depth),
-                uniform(7, false, BOOKS_SIZE),
+                uniform(7, true, BOOKS_SIZE),
                 array(8),
                 array(9),
             ],
@@ -393,7 +403,7 @@ impl Renderer {
         // The shadow pass can't bind the map it draws into: its own layout holds only the uniforms.
         let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shadow"),
-            entries: &[uniform(0, false, globals_size), uniform(7, false, BOOKS_SIZE)],
+            entries: &[uniform(0, false, globals_size), uniform(7, true, BOOKS_SIZE)],
         });
         let slot_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("leaf"), entries: &[uniform(0, true, SLOT)] });
         let main_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -579,24 +589,10 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let spot_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &shadow_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: spot_globals.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 7, resource: books.as_entire_binding() },
-            ],
-        });
+        let spot_group = Self::shadow_group(device, &shadow_layout, &spot_globals, &books);
         let main_group =
             Self::main_group(device, &main_layout, &globals, &books, [&bump, &edge, &shadow_view, &spot_view, &pages.view, &covers.view], &sampler, &compare);
-        let shadow_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &shadow_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 7, resource: books.as_entire_binding() },
-            ],
-        });
+        let shadow_group = Self::shadow_group(device, &shadow_layout, &globals, &books);
         let slots_capacity = SLOT * books3d_sim::WINDOW as u64;
         let (slots, slots_group) = Self::slots(device, &slot_layout, slots_capacity);
         let (vertices, indices) = grid();
@@ -626,11 +622,13 @@ impl Renderer {
             main_group,
             main_layout,
             shadow_group,
+            shadow_layout,
             slots,
             slots_capacity,
             slots_group,
             slot_layout,
             books,
+            books_capacity: BOOKS_SIZE,
             grid,
             grid_index,
             grid_count: indices.len() as u32,
@@ -680,6 +678,23 @@ impl Renderer {
     }
 
     /// `views`: the paper bump, the page edge, the key and spot shadow maps, the page and cover stores.
+    /// One batch of the books' buffer (the first: a pass binds the others by their offsets).
+    fn batch(books: &wgpu::Buffer) -> wgpu::BindingResource<'_> {
+        wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: books, offset: 0, size: wgpu::BufferSize::new(BOOKS_SIZE) })
+    }
+
+    /// A shadow pass's bind group: its light's globals and the books.
+    fn shadow_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, globals: &wgpu::Buffer, books: &wgpu::Buffer) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 7, resource: Self::batch(books) },
+            ],
+        })
+    }
+
     fn main_group(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
@@ -701,7 +716,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(shadow) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(compare) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(spot) },
-                wgpu::BindGroupEntry { binding: 7, resource: books.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 7, resource: Self::batch(books) },
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(pages) },
                 wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(covers) },
             ],
@@ -808,9 +823,23 @@ impl Renderer {
             queue.write_buffer(&self.grid, 0, bytemuck::cast_slice(&grid(frame.rounded)));
         }
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&frame.globals));
-        let nb = frame.books.len().min(MAX_BOOKS);
-        if nb > 0 {
-            queue.write_buffer(&self.books, 0, bytemuck::cast_slice(&frame.books[..nb]));
+        // The books' buffer holds whole batches: it grows to as many as the frame's books fill.
+        let batches = frame.books.len().div_ceil(MAX_BOOKS).max(1) as u64;
+        if batches * BOOKS_SIZE > self.books_capacity {
+            self.books_capacity = batches.next_power_of_two() * BOOKS_SIZE;
+            self.books.destroy();
+            self.books = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("books"),
+                size: self.books_capacity,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.shadow_group = Self::shadow_group(device, &self.shadow_layout, &self.globals, &self.books);
+            self.spot_group = Self::shadow_group(device, &self.shadow_layout, &self.spot_globals, &self.books);
+            self.rebind(device);
+        }
+        if !frame.books.is_empty() {
+            queue.write_buffer(&self.books, 0, bytemuck::cast_slice(frame.books));
         }
         let n = frame.leaves.len();
         if n as u64 * SLOT > self.slots_capacity {
@@ -839,8 +868,24 @@ impl Renderer {
             }
             self.fixed_len = fixed.len() as u32;
         }
-        let total = frame.meshes.len() as u32;
         let fixed_bytes = u64::from(self.fixed_len) * size_of::<Vertex>() as u64;
+        // The draws' vertices as runs, each in one buffer and of one batch: a shadow pass draws
+        // whole runs.
+        let mut runs: Vec<Draw> = Vec::new();
+        for d in frame.draws.iter().filter(|d| d.end > d.start) {
+            match runs.last_mut() {
+                Some(r) if r.fixed == d.fixed && r.batch == d.batch && r.end == d.start => r.end = d.end,
+                _ => runs.push(*d),
+            }
+        }
+        // A batch's place in the books' buffer, and a pass's first bind group moved to a batch.
+        let at = |batch: u32| [(u64::from(batch) * BOOKS_SIZE) as u32];
+        let to_batch = |pass: &mut wgpu::RenderPass<'_>, group: &wgpu::BindGroup, bound: &mut u32, batch: u32| {
+            if *bound != batch {
+                *bound = batch;
+                pass.set_bind_group(0, group, &at(batch));
+            }
+        };
         self.targets(device, width, height);
         let t = self.targets.as_ref().expect("made above");
         let p = &self.pipelines;
@@ -862,21 +907,24 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
-            pass.set_bind_group(0, group, &[]);
+            let mut batch = frame.batch;
+            pass.set_bind_group(0, group, &at(batch));
             pass.set_bind_group(1, &self.slots_group, &[0]);
             pass.set_pipeline(&p.mesh_shadow);
-            if total > 0 {
-                pass.set_vertex_buffer(0, self.mesh.slice(..bytes));
-                pass.draw(0..total, 0..1);
-            }
-            if self.fixed_len > 0 {
-                pass.set_vertex_buffer(0, self.fixed.slice(..fixed_bytes));
-                pass.draw(0..self.fixed_len, 0..1);
+            let mut bound = None;
+            for r in &runs {
+                if bound != Some(r.fixed) {
+                    pass.set_vertex_buffer(0, if r.fixed { self.fixed.slice(..fixed_bytes.max(1)) } else { self.mesh.slice(..bytes.max(1)) });
+                    bound = Some(r.fixed);
+                }
+                to_batch(&mut pass, group, &mut batch, r.batch);
+                pass.draw(r.start..r.end, 0..1);
             }
             // A shelf's scene's scenery casts its shadow too.
             if let Some(s) = &mut scenery {
                 s.draw(device, queue, self.format, &self.main_layout, &mut pass, true);
             }
+            to_batch(&mut pass, group, &mut batch, frame.batch);
             pass.set_pipeline(if frame.vellum { &p.vellum[4] } else { &p.leaf_shadow });
             pass.set_vertex_buffer(0, self.grid.slice(..));
             pass.set_index_buffer(self.grid_index.slice(..), wgpu::IndexFormat::Uint32);
@@ -901,7 +949,9 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
-            pass.set_bind_group(0, &self.main_group, &[]);
+            // The book in hand's batch is bound for its leaves, each draw's for the draw.
+            let (group, mut batch) = (&self.main_group, frame.batch);
+            pass.set_bind_group(0, group, &at(batch));
             pass.set_bind_group(1, &self.slots_group, &[0]);
             let leaves = |pass: &mut wgpu::RenderPass<'_>, pipe| {
                 pass.set_pipeline(pipe);
@@ -929,6 +979,7 @@ impl Renderer {
                     }
                     bound = Some(d.fixed);
                 }
+                to_batch(&mut pass, group, &mut batch, d.batch);
                 pass.set_pipeline(match d.pipe {
                     Pipe::Face => &p.face,
                     Pipe::ChunkFace => &p.chunk_face,
@@ -950,6 +1001,7 @@ impl Renderer {
                 pass.set_pipeline(pages);
                 pass.draw(d.start..d.end, 0..1);
             }
+            to_batch(&mut pass, group, &mut batch, frame.batch);
             leaves(
                 &mut pass,
                 if frame.vellum {
@@ -973,9 +1025,11 @@ impl Renderer {
                         _ => continue,
                     };
                     pass.set_vertex_buffer(0, if d.fixed { self.fixed.slice(..fixed_bytes.max(1)) } else { self.mesh.slice(..bytes.max(1)) });
+                    to_batch(&mut pass, group, &mut batch, d.batch);
                     pass.set_pipeline(pipe);
                     pass.draw(d.start..d.end, 0..1);
                 }
+                to_batch(&mut pass, group, &mut batch, frame.batch);
                 leaves(&mut pass, if frame.vellum { vellum } else { &pipes[0] });
             }
             // A shelf's scene's scenery, after the books.

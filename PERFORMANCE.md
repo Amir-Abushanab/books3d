@@ -347,6 +347,7 @@ just above it:
 | A thumb index's notches have their walls through the leaves lying on the stacks (each lying leaf's cut edge round the half-moon, the notch's floor in its shade, the hairline on the top leaf) | main module, `thumbs` | 128,258 / 767,111, 7,366 / 7,369 | 128,344 / 767,157, 8,488 / 8,483 |
 | A thumb index is built once a frame, not twice (the blocks' edges and the details each only in the pass that keeps them: its drawing split in two) | `thumbs` | 8,488 / 8,483 | 8,554 / 8,550 |
 | A thumb index's pages are drawn in two stages (their depth without the notches, then the pages where they are nearest by the plain page shader): four more pipelines and a depth-only shader, in place of a page shader that discarded | main module | 128,344 / 767,157 | 128,960 / 767,911 |
+| A long shelf draws every book in the view, a batch of 32 after another, where it drew the 32 nearest the one in hand (a tall spiral bookcase's treads stood bare a turn from it; the library's lit shelf was 32 books wide): the books' uniforms bound a batch at a time by its offset, in the main module; which books are in the view or near it, in the `shelf` part | main module, `shelf` | 128,918 / 767,894, 6,750 / 6,757 | 129,607 / 768,536, 7,420 / 7,433 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split

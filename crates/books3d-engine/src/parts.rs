@@ -307,6 +307,37 @@ pub(crate) struct ShelfKit {
     pub(crate) new: NewShelf,
     load: fn(Part) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool>>>,
     loaded: fn(Part) -> bool,
+    /// The books of a long shelf to draw (`books_in_view`).
+    pub(crate) in_view: InView,
+}
+
+/// `books_in_view`: of so many books, this one in hand and these last drawn, each one's box as it is
+/// drawn (its corners in clip space).
+type InView = fn(usize, usize, &[usize], &dyn Fn(usize) -> [glam::Vec4; 8]) -> Vec<usize>;
+
+/// Whether any of a box (its corners in clip space) is in the view, the view taken `grow` times as
+/// wide and as high about its middle: not when it is wholly off one side of that, or behind the eye.
+fn box_in_view(c: &[glam::Vec4; 8], grow: f32) -> bool {
+    let off = |side: fn(glam::Vec4) -> f32| c.iter().all(|p| side(*p) > grow * p.w);
+    c.iter().any(|p| p.w > 0.0) && !(off(|p| p.x) || off(|p| -p.x) || off(|p| p.y) || off(|p| -p.y))
+}
+
+/// The books of a shelf of `n` longer than a batch to draw, in its order: those in the view or near
+/// it (`drawn`: a book's box as it is drawn) and the one in `hand`. Those `last` drawn are kept for as
+/// long as they hold every book within `NEAR` of the view and not a batch more than are within `WIDE`
+/// of it, so the books at rest go up again only every so often as the shelf moves (a book just out of
+/// the view still casts its shadow into it).
+fn books_in_view(n: usize, hand: usize, last: &[usize], drawn: &dyn Fn(usize) -> [glam::Vec4; 8]) -> Vec<usize> {
+    const NEAR: f32 = 1.25;
+    const WIDE: f32 = 1.75;
+    let boxes: Vec<[glam::Vec4; 8]> = (0..n).map(drawn).collect();
+    let has = |i: usize| last.binary_search(&i).is_ok();
+    let wide = || (0..n).filter(|i| *i == hand || box_in_view(&boxes[*i], WIDE));
+    if has(hand) && (0..n).all(|i| has(i) || !box_in_view(&boxes[i], NEAR)) && last.len() <= wide().count() + crate::gpu::MAX_BOOKS {
+        last.to_vec()
+    } else {
+        wide().collect()
+    }
 }
 
 static SCENES: [OnceLock<NewScene>; 4] = [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()];
@@ -345,7 +376,7 @@ fn scene_loaded(part: Part) -> bool {
 
 #[wasm_split_helpers::wasm_split(shelf, fallible)]
 fn shelf_part() -> Result<ShelfKit, ChunkUnavailable> {
-    Ok(ShelfKit { new: new_shelf, load: load_scene, loaded: scene_loaded })
+    Ok(ShelfKit { new: new_shelf, load: load_scene, loaded: scene_loaded, in_view: books_in_view })
 }
 
 #[wasm_split_helpers::wasm_split(stack, fallible)]
@@ -645,4 +676,51 @@ pub(crate) fn strip() -> Option<StripKit> {
 
 pub(crate) fn reader() -> Option<&'static dyn crate::read::Reader> {
     READ.get().copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{books_in_view, box_in_view};
+    use glam::{Mat4, Vec3, Vec4};
+
+    /// A unit box drawn through `m`.
+    fn unit(m: Mat4) -> [Vec4; 8] {
+        std::array::from_fn(|k| m * (Vec3::new((k >> 2) as f32, ((k >> 1) & 1) as f32, (k & 1) as f32) - 0.5).extend(1.0))
+    }
+
+    #[test]
+    fn a_long_shelf_draws_every_book_in_the_view() {
+        // A book a unit along the track, the view `reach` to each side of `centre` (a stair's, in a
+        // tall window, shows more than a batch of them).
+        let shelf = |centre: f32, reach: f32| {
+            move |i: usize| unit(Mat4::from_scale(Vec3::new(1.0 / reach, 1.0, 1.0)) * Mat4::from_translation(Vec3::X * (i as f32 - centre)))
+        };
+        let drawn = books_in_view(400, 200, &[], &shelf(200.0, 40.0));
+        assert_eq!(drawn, (130..=270).collect::<Vec<_>>(), "every book within the wide view, however many");
+        // The book in hand is drawn wherever it is.
+        assert_eq!(books_in_view(400, 5, &drawn, &shelf(200.0, 40.0)), std::iter::once(5).chain(130..=270).collect::<Vec<_>>());
+        // The shelf moving, the same books stay up while they hold all that is near the view…
+        assert_eq!(books_in_view(400, 200, &drawn, &shelf(215.0, 40.0)), drawn);
+        // …and are chosen again once a book they lack comes near it,
+        assert_eq!(books_in_view(400, 200, &drawn, &shelf(225.0, 40.0)), (155..=295).collect::<Vec<_>>());
+        // or the view holds a batch fewer than they are (a stair swung out of it as its book opens).
+        assert_eq!(books_in_view(400, 200, &drawn, &shelf(200.0, 12.0)), (179..=221).collect::<Vec<_>>());
+        assert_eq!(books_in_view(400, 200, &drawn, &shelf(200.0, 35.0)), drawn);
+    }
+
+    #[test]
+    fn a_box_is_in_the_view_until_all_of_it_is_off_one_side() {
+        use crate::{EYE, FOV_Y, PIVOT};
+        let m = glam::camera::rh::proj::directx::perspective(FOV_Y, 1.5, 1.0, 1000.0) * glam::camera::rh::view::look_at_mat4(EYE, PIVOT, Vec3::Y);
+        // Half the view's height at the pivot, and a unit box `x` across and `y` up from it.
+        let reach = (EYE - PIVOT).length() * (0.5 * FOV_Y).tan();
+        let seen = |x: f32, y: f32, grow: f32| box_in_view(&unit(m * Mat4::from_translation(PIVOT + Vec3::new(x, y, 0.0))), grow);
+        assert!(seen(0.0, 0.0, 1.0));
+        // Across the view's edge it is in; past it, out, until the view is taken wider.
+        assert!(seen(1.5 * reach, 0.0, 1.0) && seen(0.0, -reach, 1.0));
+        assert!(!seen(1.5 * reach + 2.0, 0.0, 1.0) && !seen(0.0, reach + 2.0, 1.0) && !seen(-1.5 * reach - 2.0, -reach - 2.0, 1.0));
+        assert!(seen(1.5 * reach + 2.0, 0.0, 1.25) && seen(0.0, reach + 2.0, 1.25));
+        // Behind the eye it is out, whatever its place across.
+        assert!(!box_in_view(&unit(m * Mat4::from_translation(EYE + Vec3::Z * 5.0)), 4.0));
+    }
 }
