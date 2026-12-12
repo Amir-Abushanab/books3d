@@ -138,19 +138,19 @@ impl Boxes {
             let pipeline = self.cast.get_or_insert_with(|| {
                 let module = Self::module(device);
                 // The shadow pass's own bind group layout, entry for entry (`gpu::Renderer::new`).
-                let entry = |binding: u32, size: u64| wgpu::BindGroupLayoutEntry {
+                let entry = |binding: u32, dynamic: bool, size: u64| wgpu::BindGroupLayoutEntry {
                     binding,
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
+                        has_dynamic_offset: dynamic,
                         min_binding_size: wgpu::BufferSize::new(size),
                     },
                     count: None,
                 };
                 let group = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("shadow"),
-                    entries: &[entry(0, size_of::<crate::gpu::Globals>() as u64), entry(7, crate::gpu::BOOKS_SIZE)],
+                    entries: &[entry(0, false, size_of::<crate::gpu::Globals>() as u64), entry(7, true, crate::gpu::BOOKS_SIZE)],
                 });
                 let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&group)], immediate_size: 0 });
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {

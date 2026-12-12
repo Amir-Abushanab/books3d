@@ -2,7 +2,7 @@
 //! edges, and the boards with the spine between them. Everything is in the page frame: x across from
 //! the spine, y up the page, z through the stack.
 
-use crate::gpu::{Draw, Pipe};
+use crate::gpu::{Draw, Pipe, MAX_BOOKS};
 use crate::{BOARD_SQUARE, SPINE_BULGE};
 use books3d_sim::{Book, CurlUniforms, LiveLeaf, BLOCK_NODES, BOARD, NODES, PAGE_HEIGHT, PAGE_WIDTH};
 use bytemuck::{Pod, Zeroable};
@@ -725,12 +725,12 @@ pub(crate) fn book_mesh(book: &Book, design: &crate::Design, layer: &dyn Fn(f32)
     [faces - chunk, chunk, lying, edges, boards, metal]
 }
 
-/// Appends a book's mesh to a frame's buffer as book `index` (each vertex names its book in a0.w as
-/// kind + 8 × book), and its draws; `[finished, cut]`: its page edges are finished, its page faces cut
-/// by a thumb index.
+/// Appends a book's mesh to a frame's buffer as book `index` of those drawn (its draws name its batch,
+/// each vertex its book in the batch: a0.w is kind + 8 × book), and its draws; `[finished, cut]`: its
+/// page edges are finished, its page faces cut by a thumb index.
 pub(crate) fn append(out: &mut Vec<Vertex>, mesh: &[Vertex], counts: [u32; 6], index: usize, fixed: bool, [finished, cut]: [bool; 2], draws: &mut Vec<Draw>) {
     let base = out.len() as u32;
-    let tag = 8.0 * index as f32;
+    let (batch, tag) = ((index / MAX_BOOKS) as u32, 8.0 * (index % MAX_BOOKS) as f32);
     out.extend(mesh.iter().map(|v| {
         let mut v = *v;
         v.a0[3] += tag;
@@ -741,7 +741,7 @@ pub(crate) fn append(out: &mut Vec<Vertex>, mesh: &[Vertex], counts: [u32; 6], i
     let edge = if finished { [Pipe::LeafFinished, Pipe::Finished] } else { [Pipe::LeafEdge, Pipe::Edge] };
     let faces = if cut { [Pipe::FaceCut, Pipe::ChunkFaceCut] } else { [Pipe::Face, Pipe::ChunkFace] };
     for (count, pipe) in counts.into_iter().zip([faces[0], faces[1], edge[0], edge[1], Pipe::Board, Pipe::Metal]) {
-        draws.push(Draw { fixed, pipe, start, end: start + count });
+        draws.push(Draw { fixed, batch, pipe, start, end: start + count });
         start += count;
     }
 }
@@ -759,6 +759,19 @@ pub(crate) fn wall(center: Vec3, size: f32) -> Vec<Vertex> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_book_past_a_batch_is_drawn_in_the_next() {
+        // The fortieth book drawn is the eighth of the second batch: its draws name the batch, its
+        // vertices their book in it, each keeping its kind.
+        let mesh: Vec<Vertex> = (0..6).map(|k| vtx(Vec3::ZERO, k as f32, Vec3::Z, 0.0, Vec2::ZERO, [0.0; 4])).collect();
+        let (mut out, mut draws) = (Vec::new(), Vec::new());
+        append(&mut out, &mesh, [1; 6], 3, true, [false; 2], &mut draws);
+        append(&mut out, &mesh, [1; 6], MAX_BOOKS + 7, true, [false; 2], &mut draws);
+        assert!(draws[..6].iter().all(|d| d.batch == 0) && draws[6..].iter().all(|d| d.batch == 1));
+        assert_eq!(out.iter().map(|v| v.a0[3]).collect::<Vec<_>>(), (0..12).map(|k| (k % 6) as f32 + 8.0 * if k < 6 { 3.0 } else { 7.0 }).collect::<Vec<_>>());
+        assert_eq!((draws[6].start, draws[11].end), (6, 12));
+    }
 
     #[test]
     fn content_pages_count_from_the_first_leaf_after_the_endpaper() {

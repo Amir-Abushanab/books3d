@@ -1,7 +1,7 @@
 //! Renders the open book to a PNG without a window:
 //!
 //! ```sh
-//! cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|opening|closing|peek|spin|shelf|shelf-open] [seconds] [dark] [page=N] [at=X,Y] [zine] [rtl] [scene=stack|crate|spiral|babel] [mixed] [select=N] [steps=N] [hover=X,Y] [size=WxH]
+//! cargo run -p books3d-engine --example still -- out.png [rest|drag|release|turn|jump|closed|opening|closing|peek|spin|shelf|shelf-open] [seconds] [dark] [page=N] [at=X,Y] [zine] [rtl] [scene=stack|crate|spiral|babel] [mixed] [books=N] [select=N] [steps=N] [hover=X,Y] [size=WxH]
 //! ```
 //!
 //! `rest`: the pointer resting over the right page. `drag`: the pointer pressed on the right page and
@@ -13,7 +13,7 @@
 //! after stepping to the next. `shelf-open`: that shelf with its face-out book opened, `seconds` after
 //! (3 s by default); `scene=…` lays the shelf out in one of its scenes. `rtl`: a right-to-left book (on the shelf, every other one, the one in
 //! hand among them), drawn mirrored. `mixed`: Book Studio's 31 books of every shape and binding on the
-//! shelf; `select=N`: the book in hand; `steps=N`: so many steps along it; `hover=X,Y`: the pointer
+//! shelf; `books=N`: a shelf of so many books; `select=N`: the book in hand; `steps=N`: so many steps along it; `hover=X,Y`: the pointer
 //! there. 1200 × 800 (`size=WxH`), composited over the page background.
 
 use books3d_engine::{Design, Stage};
@@ -105,7 +105,9 @@ fn main() {
     let mut stage = if shelf {
         let hex = |h: u32| [((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0];
         let covers = [0x2b_3352, 0x6b_2d2a, 0x2f_4a3a, 0xc9_a96e, 0x1d_1d22, 0x8a_5a3c, 0x3d_5a7a, 0xd8_d2c4, 0x5a_2f4f];
-        let mut designs: Vec<Design> = (0..21)
+        // `books=N`: so many books on it (21 by default).
+        let count = num("books=").map_or(21, |n| n as usize);
+        let mut designs: Vec<Design> = (0..count)
             .map(|i| Design {
                 cover: hex(covers[(i * 4) % covers.len()]),
                 thickness: 1.92 + ((i * 7) % 5) as f32 * 0.4,

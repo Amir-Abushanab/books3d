@@ -111,7 +111,7 @@ Vellum (`Book::set_stock`, `books3d_sim::VELLUM`) bends less on its way over and
 
 ## Rendering
 
-Every book on the stage has a slot in a uniform array (its pose, colours and material), and mesh vertices name their book, so a whole shelf draws in one pass. Books at rest keep their meshes in a static buffer; only the book in hand is rebuilt each frame. Each live leaf draws a shared grid mesh, its chain uploaded as a uniform that the vertex shader follows with a cubic Hermite before adding the curl.
+Every book drawn has a slot in a uniform array (its pose, colours and material), and mesh vertices name their book, so a whole shelf draws in one pass. The array holds a batch of 32: a longer shelf draws the books in its view or near it (the `shelf` part picks them by their boxes on screen, and keeps the same ones up until one they lack comes near the view), a batch after another, each draw binding its batch at its offset in the books' buffer. Books at rest keep their meshes in a static buffer; only the book in hand is rebuilt each frame. Each live leaf draws a shared grid mesh, its chain uploaded as a uniform that the vertex shader follows with a cubic Hermite before adding the curl.
 
 `gpu.rs`'s `render` encodes these passes:
 
