@@ -1480,14 +1480,15 @@ impl Stage {
     }
 
     /// Turns the closed book on its own round `turns` whole times in the hand over `secs` (at once
-    /// with reduced motion), landing facing forward, its boards flapping as a fling's do. Returns
-    /// whether it turns (not on a shelf, nor open, nor before the `spin` part is in).
-    pub fn spin(&mut self, turns: f32, secs: f32) -> bool {
+    /// with reduced motion), landing facing forward, its boards flapping `flap` (0 to 1) as far as a
+    /// fling's at that speed. Returns whether it turns (not on a shelf, nor open, nor before the
+    /// `spin` part is in).
+    pub fn spin(&mut self, turns: f32, secs: f32, flap: f32) -> bool {
         if self.row.is_some() || self.is_open() || self.book().cover_progress() > 0.0 {
             return false;
         }
         let secs = if self.reduced_motion { 0.0 } else { secs };
-        self.hand().map(|h| h.spin(turns, secs)).is_some()
+        self.hand().map(|h| h.spin(turns, secs, flap)).is_some()
     }
 
     /// Turns an accordion's strip, pulled out flat, over (its other face up), or back. Returns whether

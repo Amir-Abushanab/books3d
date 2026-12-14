@@ -94,6 +94,9 @@ pub struct Spin {
     /// Smoothed angular velocity (rad/s): pitch, yaw.
     omega: Vec2,
     flaps: [Flap; 2],
+    /// How much of a fling's flap a turn asked for keeps away (0: all of it, as a fling); a press
+    /// gives the boards back their whole flap.
+    calm: f32,
 }
 
 impl Spin {
@@ -114,8 +117,10 @@ impl Spin {
 
     /// Turns it round `turns` whole times about the vertical (positive: the fore-edge comes toward the
     /// eye first) over `secs`, easing in and out, landing upright and facing forward; the boards flap
-    /// with it. A press takes it from wherever it has got to.
-    pub fn spin(&mut self, turns: f32, secs: f32) {
+    /// with it, `flap` (0 to 1) as far as a fling at that speed would open them. A press takes it from
+    /// wherever it has got to.
+    pub fn spin(&mut self, turns: f32, secs: f32, flap: f32) {
+        self.calm = 1.0 - if flap.is_finite() { flap.clamp(0.0, 1.0) } else { 1.0 };
         let from = Vec2::new(self.pitch, self.yaw);
         let to = Vec2::new((self.pitch / TAU).round() * TAU, (self.yaw / TAU).round() * TAU + turns.round() * TAU);
         self.momentum = Vec2::ZERO;
@@ -135,6 +140,7 @@ impl Spin {
     /// A press at `(x, y)` (CSS pixels), `t` ms; `touch` for a finger.
     pub fn press(&mut self, x: f32, y: f32, t: f64, touch: bool) {
         self.tween = None;
+        self.calm = 0.0;
         let p = self.pitch.abs().rem_euclid(TAU);
         let flip = if p > 0.5 * PI && p < 1.5 * PI { -1.0 } else { 1.0 };
         self.grab = Some(Grab { x0: x, y0: y, pitch0: self.pitch, yaw0: self.yaw, flip, touch, spinning: false });
@@ -263,7 +269,7 @@ impl Spin {
             self.omega = Vec2::ZERO;
         }
         let active = self.spinning() || self.tween.is_some() || self.momentum.length() > 0.001 || self.omega.length() > 0.028;
-        let l = 0.5 * (self.omega.x + self.omega.y);
+        let l = 0.5 * (self.omega.x + self.omega.y) * (1.0 - self.calm);
         let targets = if active { [(FLAP_GAIN * l).clamp(-FLAP_CAP, FLAP_CAP), (FLAP_GAIN * -l * BACK_FLAP).clamp(-FLAP_CAP, FLAP_CAP)] } else { [0.0; 2] };
         for (f, t) in self.flaps.iter_mut().zip(targets) {
             f.step(t, dt, active);

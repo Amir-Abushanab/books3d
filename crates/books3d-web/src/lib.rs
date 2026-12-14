@@ -155,7 +155,8 @@ impl BookView {
                 self.stage.pointer_leave();
                 true
             }
-            SPIN => self.stage.spin(x, y),
+            // A turn asked for: `x` turns over `y` seconds, the boards flapping `t` of a fling's flap.
+            SPIN => self.stage.spin(x, y, t as f32),
             _ => false,
         }
     }

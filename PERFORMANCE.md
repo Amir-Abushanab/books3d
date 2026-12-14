@@ -351,6 +351,7 @@ just above it:
 | Printed covers keep their own colours (`trueColor`); `spin()` | main module | 129,630 / 768,539 | 129,912 / 768,981 |
 | | `spin` | 2,454 / 2,130 | 2,677 / 2,351 |
 | `design.wallShadow` | main module | 129,912 / 768,981 | 130,013 / 769,178 |
+| `spin`'s `flap` | `spin` | 2,677 / 2,351 | 2,730 / 2,404 |
 
 The shelf's scenes (`createShelf({ scene })`) are parts of their own, and their loaders are in the
 `shelf` part: each scene's split point is reached only from the `shelf` part's code, so wasm-split
