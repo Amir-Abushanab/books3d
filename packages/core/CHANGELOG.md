@@ -1,5 +1,11 @@
 # @books3d/core
 
+## 0.4.0
+
+### Minor Changes
+
+- [#10](https://github.com/Amir-Abushanab/books3d/pull/10) [`5a95243`](https://github.com/Amir-Abushanab/books3d/commit/5a95243a1f9ffef2dd14f62ac520aa0b8f372e3d) Thanks [@Amir-Abushanab](https://github.com/Amir-Abushanab)! - `Book.spin(turns, ms, flap)`: a turn asked for parts the boards only a little by default (`flap` 0.15 of what a fling at that speed would open them, which at 800 ms was some 28° each, showing the leaves); pass 1 for the old flap.
+
 ## 0.3.0
 
 ### Minor Changes
