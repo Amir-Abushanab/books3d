@@ -507,9 +507,10 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     if (view.pointer(KIND_DOWN, x, y, e.timeStamp / 1000, touch(e), e.pointerId)) {
       held.add(e.pointerId);
       canvas.setPointerCapture(e.pointerId);
-      // Taking the press stops the browser focusing the canvas: focus it here, for the keys.
+      // Taking the press stops the browser focusing the canvas: focus it here, for the keys. Not
+      // shown as keyboard focus: focused from script, browsers otherwise ring the whole canvas.
       e.preventDefault();
-      canvas.focus({ preventScroll: true });
+      canvas.focus({ preventScroll: true, focusVisible: false });
     }
     wake();
   };
