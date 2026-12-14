@@ -225,7 +225,7 @@ pub(crate) trait Hand {
     /// Its turn: pitch and yaw.
     fn turn(&self) -> (f32, f32);
     fn spinning(&self) -> bool;
-    fn spin(&mut self, turns: f32, secs: f32);
+    fn spin(&mut self, turns: f32, secs: f32, flap: f32);
     fn flaps(&self) -> [f32; 2];
     fn press(&mut self, x: f32, y: f32, t: f64, touch: bool);
     fn drag(&mut self, x: f32, y: f32, t: f64);
@@ -242,8 +242,8 @@ impl Hand for Spin {
     fn spinning(&self) -> bool {
         Spin::spinning(self)
     }
-    fn spin(&mut self, turns: f32, secs: f32) {
-        Spin::spin(self, turns, secs);
+    fn spin(&mut self, turns: f32, secs: f32, flap: f32) {
+        Spin::spin(self, turns, secs, flap);
     }
     fn flaps(&self) -> [f32; 2] {
         Spin::flaps(self)
