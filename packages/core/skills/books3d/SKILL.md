@@ -10,7 +10,7 @@ description: >
 metadata:
   type: core
   library: "@books3d/core"
-  library_version: "0.4.0"
+  library_version: "0.4.1"
 sources:
   - "Amir-Abushanab/books3d:README.md"
   - "Amir-Abushanab/books3d:PERFORMANCE.md"
