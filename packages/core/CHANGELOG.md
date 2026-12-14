@@ -1,5 +1,11 @@
 # @books3d/core
 
+## 0.4.1
+
+### Patch Changes
+
+- [#12](https://github.com/Amir-Abushanab/books3d/pull/12) [`d697c0a`](https://github.com/Amir-Abushanab/books3d/commit/d697c0aa31dee413278bd98969f8b862c77419dc) Thanks [@Amir-Abushanab](https://github.com/Amir-Abushanab)! - A press on the book no longer draws a focus ring round its canvas. The press focuses the canvas from script (so the keys reach it), and browsers showed that as keyboard focus; it now focuses with `focusVisible: false`. Tabbing to the book still shows the ring.
+
 ## 0.4.0
 
 ### Minor Changes
