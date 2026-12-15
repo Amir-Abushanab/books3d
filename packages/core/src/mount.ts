@@ -18,6 +18,7 @@ import type { Sound } from "./sound.ts";
 import type { TextLayer } from "./text-layer.ts";
 import { CoverStore, type CoverLook } from "./covers.ts";
 import type { PageTextures } from "./textures.ts";
+import { warmShaders } from "./warm.ts";
 
 export type Backend = "webgpu" | "webgl";
 
@@ -213,7 +214,10 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
   // The parts this book needs download with the main module; creating the view waits for them.
   const create = async () => {
     const mod = await load(backend, parts);
-    return { mod, view: await mod.BookView.create(canvas, o.designs, o.params, o.scene ? 1 + SCENES.indexOf(o.scene) : 0, o.selected) };
+    const scene = o.scene ? 1 + SCENES.indexOf(o.scene) : 0;
+    // Its shaders compiled in the background first, once a page for each build and scene: see warm.ts.
+    await warmShaders(`${backend}:${scene}`, (spare) => mod.BookView.create(spare, o.designs, o.params, scene, o.selected));
+    return { mod, view: await mod.BookView.create(canvas, o.designs, o.params, scene, o.selected) };
   };
   let engine: Engine;
   let view: BookView;
