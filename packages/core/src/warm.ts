@@ -136,7 +136,10 @@ function interceptGL(gl: GL): WebGLProgram[] {
   return programs;
 }
 
-/** Resolves once every program in `programs` has finished linking (at once without the extension). */
+/**
+ * Resolves once every program in `programs` has finished linking (at once without the extension). A
+ * program the engine has since deleted answers null: it is done with too.
+ */
 function linked(gl: GL, programs: WebGLProgram[]): Promise<void> {
   const ext = gl.getExtension("KHR_parallel_shader_compile") as { COMPLETION_STATUS_KHR: number } | null;
   if (!ext || !programs.length) return Promise.resolve();
@@ -144,7 +147,7 @@ function linked(gl: GL, programs: WebGLProgram[]): Promise<void> {
   const until = performance.now() + 10_000;
   return new Promise((done) => {
     const check = () => {
-      if (performance.now() > until || programs.every((p) => status.call(gl, p, ext.COMPLETION_STATUS_KHR))) done();
+      if (performance.now() > until || programs.every((p) => status.call(gl, p, ext.COMPLETION_STATUS_KHR) !== false)) done();
       else setTimeout(check, 16);
     };
     check();
