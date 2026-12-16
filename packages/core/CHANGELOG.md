@@ -1,5 +1,11 @@
 # @books3d/core
 
+## 0.5.1
+
+### Patch Changes
+
+- [#18](https://github.com/Amir-Abushanab/books3d/pull/18) [`0b262c4`](https://github.com/Amir-Abushanab/books3d/commit/0b262c4bec7b3b1986343c70d8874536d784ca65) Thanks [@Amir-Abushanab](https://github.com/Amir-Abushanab)! - The text over an open book's pages is no longer a tab stop. With its links out of the tab order (0.5.0), Chrome made the clipped layer itself keyboard-focusable, as a scroller with nothing in it to focus, so Tab from the book stopped on nothing before reaching its links.
+
 ## 0.5.0
 
 ### Minor Changes
