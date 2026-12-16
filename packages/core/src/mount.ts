@@ -1,6 +1,6 @@
 import type { BookView } from "../wasm/pkg/books3d_web.js";
 import { Announcer, focusRing, label, Mirror, type Books, type ReadState } from "./a11y.ts";
-import type { Content } from "./content.ts";
+import { pageWithId, splitOf, type BookLink, type Content } from "./content.ts";
 import {
   designOpen,
   designParts,
@@ -152,6 +152,10 @@ export interface MountOptions {
   openable?: boolean;
   /** A click or tap on the closed book (not a drag that turns it), or Enter on it. */
   onClick?: () => void;
+  /** Whether the links on the open pages can be pressed (default true). */
+  links?: boolean;
+  /** A link on a page followed (see `BookLink`). */
+  onLink?: (link: BookLink) => void;
 }
 
 /** Device pixels a canvas may take above DPR 2 (`maxDpr: "auto"`): a canvas up to some 380 by 380 CSS pixels gets 3, a full-screen phone stays at 2. */
@@ -362,6 +366,8 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
         pages.setBook(selected, contents[selected], looks[selected].ink);
         pages.update();
         text = new TextLayer(canvas, () => wake());
+        text.setLinks(links);
+        text.host.addEventListener("click", onLinkClick);
         wake();
       },
       (e: unknown) => {
@@ -386,6 +392,39 @@ export async function mount(canvasIn: HTMLCanvasElement, o: MountOptions): Promi
     designParts(o.designs, selected * fields).includes("thumbs"),
     designStrip(o.designs, selected * fields),
   );
+  // Links on the pages: pressed on the text over them, or reached by the keyboard in the text beside
+  // the canvas (which lights the same link on the page while it is on it).
+  const links = o.links !== false && openable;
+  const onLinkClick = (e: MouseEvent) => {
+    const a = e.composedPath().find((n): n is HTMLAnchorElement => n instanceof HTMLAnchorElement && n.hasAttribute("href"));
+    if (!a || !links) return;
+    const href = a.getAttribute("href") ?? "";
+    const page = Number(a.closest<HTMLElement>("[data-books3d-page]")?.dataset.books3dPage ?? 0);
+    o.onLink?.({ href, url: a.href, page, event: e });
+    if (e.defaultPrevented || !href.startsWith("#")) return;
+    // To somewhere in this book: it turns there (the page's own link would only move the document).
+    let id = href.slice(1);
+    try {
+      id = decodeURIComponent(id);
+    } catch {
+      // Not percent-encoded after all: the id as written.
+    }
+    const to = pageWithId(contents[selected]?.pages ?? null, id);
+    if (to == null) return;
+    e.preventDefault();
+    view.go_to(splitOf(to));
+    sync();
+    wake();
+  };
+  const mirrorLinks = () => [...mirror.root.querySelectorAll<HTMLAnchorElement>("a[href]")];
+  const onMirrorFocus = (e: FocusEvent) => {
+    if (!links) return;
+    const i = e.target instanceof HTMLAnchorElement ? mirrorLinks().indexOf(e.target) : -1;
+    text?.light(e.type === "focusin" ? i : -1);
+  };
+  mirror.root.addEventListener("click", onLinkClick);
+  mirror.root.addEventListener("focusin", onMirrorFocus);
+  mirror.root.addEventListener("focusout", onMirrorFocus);
   const announcer = new Announcer(state());
   let speaker: ReturnType<typeof setTimeout> | undefined;
   // The label and the page text follow the book once it settles, with the announcement, so a chunk

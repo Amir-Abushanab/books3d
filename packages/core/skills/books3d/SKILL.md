@@ -130,6 +130,7 @@ Other `BookOptions`:
 | `readMode` | `"auto"` | One page at a time on a phone. Auto: a coarse pointer under 700 px wide.                |
 | `sound`    | `false`  | Paper and board sounds (Web Audio). They start at the first press or key after turn-on. |
 | `openable` | `true`   | `false` keeps the book shut and never downloads the code that draws pages.              |
+| `links`    | `true`   | Links in the pages' HTML take a press (and Tab, via the text beside the canvas). `#id` links turn to that page. |
 
 ### Design, the options used most
 
@@ -310,6 +311,7 @@ and `backend`.
 | `onOpen(open)`    | When the book starts to open (`true`) or close.                                  |
 | `onClick()`       | A click, tap or Enter on the closed book. A book only. With `openable: false`, a link. |
 | `onSelect(index)` | On a shelf, when another book is picked.                                         |
+| `onLink`          | A link on a page followed, with its `href`, `url`, `page` and the click as `event` (call its preventDefault to handle it). |
 
 ## Serving the wasm
 

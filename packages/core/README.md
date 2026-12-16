@@ -138,7 +138,8 @@ More in [Content](#content).
 | `readMode` | `boolean`, `"auto"` | `"auto"` | One page at a time on phones ([Read mode](#read-mode)). `"auto"` turns it on for a coarse pointer under 700 px wide. |
 | `sound` | boolean | `false` | Paper and board sounds ([Sound](#sound)). |
 | `openable` | boolean | `true` | `false` keeps the book shut. A book only. |
-| `onPage`, `onOpen`, `onClick`, `onSelect` | functions | | [Events](#events). |
+| `links` | boolean | `true` | Whether the links on the open pages can be pressed ([Links](#links)). |
+| `onPage`, `onOpen`, `onClick`, `onSelect`, `onLink` | functions | | [Events](#events). |
 | `books` | `ShelfBook[]` | | A shelf's books, left to right. A shelf only. |
 | `selected` | number | 0 | The shelf's book in hand at the start. |
 | `scene` | `"row"`, `"stack"`, `"crate"`, `"spiral"`, `"babel"` | `"row"` | How a shelf lays its books out ([A shelf](#a-shelf)). An unknown one is the row. |
@@ -417,6 +418,26 @@ The canvas is labelled with the title and where the book is open ("Built to Last
 
 At rest, the spread's text also lies transparent over the 3D pages, each word where the engine draws it, so it can be selected, copied and found. A press still turns the page; hold Alt (Option) to select instead. The text hides while anything moves. Touch doesn't select it. Chinese, Japanese and Thai are cut into words with `Intl.Segmenter`.
 
+### Links
+
+The links in a page's HTML work on the page: a press (or tap) on one follows it instead of turning the page, and the words of the link under the pointer are washed. The keyboard reaches them through the spread's text beside the canvas: Tab from the book goes through its links, the one it is on washed on the page, and Enter follows it. The copies over the page stay out of the tab order. Links only take the pointer while the book is at rest, like the text they're in.
+
+A link to `#id`, where a page of the book holds that id, turns the book to that page. Every other link goes where a link goes, `target` and all. `onLink(link)` hears each one first; `link.event.preventDefault()` makes it yours:
+
+```ts
+await createBook(canvas, {
+  pages,
+  // Other sites in a new tab, so the reader keeps their place.
+  onLink: ({ url, event }) => {
+    if (new URL(url).origin === location.origin) return;
+    event.preventDefault();
+    open(url, "_blank", "noopener");
+  },
+});
+```
+
+The washes are CSS colours, inherited from the canvas's parent: `--books3d-link-hover` (default `rgb(60 120 230 / 0.14)`) and `--books3d-link-focus` (`rgb(60 120 230 / 0.28)`). `links: false` leaves a press on a link to turn the page, as before.
+
 ### Events
 
 | Option | Called |
@@ -425,6 +446,7 @@ At rest, the spread's text also lies transparent over the 3D pages, each word wh
 | `onOpen(open)` | When the book, or the shelf's book in hand, starts to open (`true`) or close. |
 | `onClick()` | For a click, tap or Enter on the closed book (a drag that turns it doesn't count), whether or not it opens. A book that doesn't open can be a link. A book only. |
 | `onSelect(index)` | On a shelf, when another book is picked. |
+| `onLink(link)` | As a link on a page is followed: `link.href` as written, `link.url` resolved, `link.page` (from 1) and the click as `link.event` ([Links](#links)). |
 
 ### Read mode
 

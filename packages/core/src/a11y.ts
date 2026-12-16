@@ -200,6 +200,7 @@ export class Mirror {
     for (const [n, html] of pages) {
       const section = document.createElement("section");
       section.setAttribute("aria-label", `Page ${n}`);
+      section.dataset.books3dPage = String(n);
       // Trusted author content, as given (see BookContent).
       section.innerHTML = html;
       parts.push(section);

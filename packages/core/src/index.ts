@@ -15,7 +15,7 @@ export {
   type CoverRect,
   type CoverSource,
 } from "./covers.ts";
-export { leavesFor, type BookContent, type PageContent, type PageFont } from "./content.ts";
+export { leavesFor, type BookContent, type BookLink, type PageContent, type PageFont } from "./content.ts";
 export {
   DEFAULT_ASPECT,
   DEFAULT_DESIGN,
