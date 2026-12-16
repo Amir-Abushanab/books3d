@@ -13,6 +13,9 @@
  *
  * The pointer: a press on the page turns it, as ever. Holding Alt (Option on a Mac) lets the text
  * take the pointer instead: drag over it to select, double-click a word, triple-click a paragraph.
+ * Its links take the pointer always (unless the book's `links` is off): a press on one follows it,
+ * and the words under the pointer are washed, as the link a keyboard has reached in the text beside
+ * the canvas is (`light`). They're out of the tab order: the keyboard reaches that text's links.
  */
 
 import type { BookView } from "../wasm/pkg/books3d_web.js";
@@ -35,6 +38,14 @@ const LAYER_CSS = `
 .b3-fit { transform-origin: 0 0; }
 :host(.b3-pick) .b3-body { pointer-events: auto; cursor: text; }
 .b3-w { display: inline-block; text-indent: 0; white-space: pre; transform-origin: 0 0; }
+:host(.b3-links) .b3-page a[href] { pointer-events: auto; cursor: pointer; }
+:host(.b3-links) .b3-page a[href]:hover .b3-w,
+:host(.b3-links) .b3-page a[href]:hover:not(:has(.b3-w)) {
+  background: var(--books3d-link-hover, rgb(60 120 230 / 0.14)) !important;
+  box-shadow: 0 0 0 0.1em var(--books3d-link-hover, rgb(60 120 230 / 0.14)) !important; border-radius: 0.15em; }
+:host(.b3-links) .b3-page a[href].b3-lit .b3-w, :host(.b3-links) .b3-page a[href].b3-lit:not(:has(.b3-w)) {
+  background: var(--books3d-link-focus, rgb(60 120 230 / 0.28)) !important;
+  box-shadow: 0 0 0 0.1em var(--books3d-link-focus, rgb(60 120 230 / 0.28)) !important; border-radius: 0.15em; }
 `;
 
 /** The affine map [a, b, c, d, e, f] (x' = a x + c y + e, y' = b x + d y + f) taking the points `from` to `to` (x, y pairs), best in the least-squares sense. */
@@ -119,6 +130,8 @@ export class TextLayer {
   private width = 0;
   private visible = false;
   private destroyed = false;
+  /** The link lit for the keyboard (`light`), by its place among the spread's links; -1: none. */
+  private lit = -1;
 
   /** `stale` asks for the text to be shown again (an image it was laid out without has loaded). */
   constructor(
@@ -143,6 +156,22 @@ export class TextLayer {
   private readonly release = (): void => this.pick(false);
   pick(on: boolean): void {
     this.host.classList.toggle("b3-pick", on);
+  }
+
+  /** Whether the links on the pages take the pointer (and show where it is over one). */
+  setLinks(on: boolean): void {
+    this.host.classList.toggle("b3-links", on);
+  }
+
+  /** The open spread's links, in reading order: the left-hand page's, then the right's. */
+  links(): HTMLAnchorElement[] {
+    return this.sheets.flatMap((s) => [...s.el.querySelectorAll<HTMLAnchorElement>("a[href]")]);
+  }
+
+  /** Lights the spread's `index`th link (the keyboard is on it in the text beside the canvas), or none (-1). */
+  light(index: number): void {
+    this.lit = index;
+    this.links().forEach((a, i) => a.classList.toggle("b3-lit", i === index));
   }
 
   /** Hides the text (pages are moving); a selection in it comes back with it. */
@@ -249,14 +278,22 @@ export class TextLayer {
     this.sheets = shown.map(([left, n]) => {
       const el = document.createElement("div");
       el.className = "b3-sheet";
+      el.dataset.books3dPage = String(n);
       // Trusted author content, as given (see BookContent), as in the page image.
       el.innerHTML = pageMarkup(content.pages?.[n - 1] ?? "", n, content.title, content.author, content.lang, content.dir);
       for (const img of el.querySelectorAll("img")) this.watch(img, key);
+      // Its links are pressed, not tabbed to (the text beside the canvas has them for the keyboard), and never dragged off.
+      for (const a of el.querySelectorAll("a")) {
+        a.tabIndex = -1;
+        a.draggable = false;
+      }
       this.root.append(el);
       const words = boxWords(el);
       el.classList.toggle("b3-boxed", words.length > 0);
       return { n, left, el, words };
     });
+    // A link the keyboard is on stays lit as the text is laid out again (an image has come in).
+    if (this.lit >= 0) this.light(this.lit);
   }
 
   /**

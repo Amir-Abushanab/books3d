@@ -1,4 +1,4 @@
-import { leavesFor, resolveContent, type BookContent, type Content } from "./content.ts";
+import { leavesFor, resolveContent, type BookContent, type BookLink, type Content } from "./content.ts";
 import { DEFAULT_DESIGN, DEFAULT_PARAMS, designArray, designParts, paramsArray, STRIP_DID, STRIP_GOING, STRIP_OUT, type Design, type Params } from "./model.ts";
 import { lookOf, mount, type Backend, type Mounted } from "./mount.ts";
 
@@ -59,6 +59,16 @@ export interface BookOptions extends BookContent {
   openable?: boolean;
   /** A click or tap on the closed book (not a drag that turns it), or Enter while it has focus: a book that doesn't open can be a link. */
   onClick?: () => void;
+  /**
+   * Whether the links in the open pages' HTML can be pressed (default `true`). A press on one follows
+   * it rather than turning the page; the words of the link under the pointer are washed
+   * (`--books3d-link-hover`, a CSS colour, inherited from the canvas's parent), as the link the
+   * keyboard has reached in the book's text for assistive technology is (`--books3d-link-focus`). A
+   * link to `#id` where a page holds that id turns the book to that page; the rest go where links go.
+   */
+  links?: boolean;
+  /** Called as a link on a page is followed: `link.event.preventDefault()` to handle it yourself. */
+  onLink?: (link: BookLink) => void;
 }
 
 /** A book on a canvas (`createBook`): what it shows, and how to turn, open, change and snapshot it. */
@@ -146,6 +156,8 @@ export async function createBook(canvas: HTMLCanvasElement, options: BookOptions
     onOpen: options.onOpen,
     openable: options.openable,
     onClick: options.onClick,
+    links: options.links,
+    onLink: options.onLink,
   });
   const act = <T>(f: () => T): T => {
     const r = f();

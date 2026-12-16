@@ -1,5 +1,5 @@
 import { contentDesign, snapshotOf, type SnapshotOptions } from "./book.ts";
-import { resolveContent, type BookContent } from "./content.ts";
+import { resolveContent, type BookContent, type BookLink } from "./content.ts";
 import type { Cover } from "./covers.ts";
 import { DEFAULT_PARAMS, designArray, paramsArray, sceneOf, type Design, type Params, type ShelfScene } from "./model.ts";
 import { lookOf, mount, type Backend } from "./mount.ts";
@@ -34,6 +34,16 @@ export interface ShelfOptions {
   onOpen?: (open: boolean) => void;
   /** Called when the book in hand's open page changes. */
   onPage?: (page: number) => void;
+  /**
+   * Whether the links in the open book's pages can be pressed (default `true`). A press on one follows
+   * it rather than turning the page; the words of the link under the pointer are washed
+   * (`--books3d-link-hover`, a CSS colour, inherited from the canvas's parent), as the link the
+   * keyboard has reached in the book's text for assistive technology is (`--books3d-link-focus`). A
+   * link to `#id` where a page holds that id turns the book to that page; the rest go where links go.
+   */
+  links?: boolean;
+  /** Called as a link on a page is followed: `link.event.preventDefault()` to handle it yourself. */
+  onLink?: (link: BookLink) => void;
 }
 
 /** A shelf of books on a canvas (`createShelf`): the one in hand, and how to step, pick, open and change them. */
@@ -101,6 +111,8 @@ export async function createShelf(canvas: HTMLCanvasElement, options: ShelfOptio
     onPage: options.onPage,
     onOpen: options.onOpen,
     onSelect: options.onSelect,
+    links: options.links,
+    onLink: options.onLink,
   });
   const act = <T>(f: () => T): T => {
     const r = f();

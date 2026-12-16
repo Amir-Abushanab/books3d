@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { announcement, Announcer, instructions, label, type Books, type ReadState } from "./a11y.ts";
-import { leavesFor, pageCount, spread, spreadText, textHtml } from "./content.ts";
+import { leavesFor, pageCount, pageWithId, splitOf, spread, spreadText, textHtml } from "./content.ts";
 
 // A book of 122 leaves holds 240 pages.
 const book: Books = { shelf: 0, name: () => "Built to Last", leaves: () => 122 };
@@ -130,5 +130,23 @@ describe("Announcer", () => {
     );
     // The first lands while the book is "moving" until 2600, so it is said after 1.5 s; the second at rest.
     expect(said.map(([, t]) => t)).toEqual(["Pages 2–3 of 240", "Pages 4–5 of 240"]);
+  });
+});
+
+describe("links within the book", () => {
+  it("opens on the spread that holds a page", () => {
+    for (let page = 1; page <= 240; page++) {
+      const { left, right } = spread(splitOf(page), 122);
+      expect([left, right]).toContain(page);
+    }
+  });
+
+  it("finds the page holding an id, however its attribute is quoted", () => {
+    const pages = ["<p>See <a href='#notes'>the notes</a>.</p>", '<p data-id="notes">Not this</p>', "<h2 id=notes>Notes</h2>", '<p id="notes-2">x</p>'];
+    expect(pageWithId(pages, "notes")).toBe(3);
+    expect(pageWithId(['<p id="a.b">x</p>'], "a.b")).toBe(1);
+    expect(pageWithId(['<p id="axb">x</p>'], "a.b")).toBeNull();
+    expect(pageWithId(pages, "missing")).toBeNull();
+    expect(pageWithId(null, "notes")).toBeNull();
   });
 });

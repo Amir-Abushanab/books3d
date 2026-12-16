@@ -138,6 +138,38 @@ export function spread(split: number, leaves: number): { left?: number; right?: 
   return out;
 }
 
+/** Where a book opens to show page `page` (from 1): the split whose spread holds it (`spread`'s inverse). */
+export function splitOf(page: number): number {
+  return Math.floor(page / 2) + 1;
+}
+
+/**
+ * A link on one of a book's pages, followed: pressed on the page, or reached by the keyboard in the
+ * text beside the canvas and activated there.
+ */
+export interface BookLink {
+  /** Its `href`, as written in the page's HTML. */
+  href: string;
+  /** Where it goes, resolved against the document. */
+  url: string;
+  /** The page it is on (from 1). */
+  page: number;
+  /**
+   * The click. `preventDefault()` keeps the browser from following the link (and the book from
+   * turning to its target, where it is on another page): the link is yours to handle.
+   */
+  event: MouseEvent;
+}
+
+/** The page (from 1) holding an element with the id `id`, or null: where a link to `#id` goes in the book. */
+export function pageWithId(pages: readonly string[] | null, id: string): number | null {
+  if (!pages || !id) return null;
+  const quoted = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`\\sid\\s*=\\s*(?:"${quoted}"|'${quoted}'|${quoted}(?=[\\s/>]))`);
+  const i = pages.findIndex((html) => re.test(html));
+  return i < 0 ? null : i + 1;
+}
+
 /** Where a book open at `split` is, in words: "pages 12–13 of 240", "page 1 of 240", or at an endpaper. */
 export function spreadText(split: number, leaves: number): string {
   const { left, right } = spread(split, leaves);
