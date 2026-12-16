@@ -141,6 +141,9 @@ export class TextLayer {
     this.host = document.createElement("div");
     this.host.dataset.books3dSelect = "";
     this.host.setAttribute("aria-hidden", "true");
+    // Never a tab stop: with nothing in it to focus, Chrome makes a clipped box like this one
+    // focusable from the keyboard (as a scroller), an empty stop between the book and its links.
+    this.host.tabIndex = -1;
     this.host.hidden = true;
     this.root = this.host.attachShadow({ mode: "open" });
     this.style = document.createElement("style");
