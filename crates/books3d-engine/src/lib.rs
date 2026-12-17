@@ -2026,7 +2026,7 @@ impl Stage {
             // on: shut, its sheet between the rollers is lit as its rolls are, and is as it was.)
             page: [PAGE_WIDTH, PAGE_HEIGHT, -back, if d.binding == SCROLL { 1.0 + (exposure - 1.0) * books3d_sim::smoothstep(0.0, 0.15, swing) } else { 1.0 }],
             bounce: [0.6, 0.52, 0.69, 0.39],
-            bounce2: [0.29, 1.87, 0.116, 0.0505],
+            bounce2: [0.29, 1.87, 0.116 * self.params().grain, 0.0505],
             page_spec: [0.59, 0.63, 0.62, 12.5],
             misc: [0.39, 90.0, 140.0, exposure],
             spot_view_proj: gpu::cols(spot_proj * spot_view),

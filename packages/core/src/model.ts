@@ -57,6 +57,8 @@ export interface Params {
   edgeCurl: number;
   edgeEasePower: number;
   maxReading: number;
+  /** The picture's grain: a coloured film grain moving each frame, and the soft shadows' dither. 1 (the default) as the reference has it; 0 takes both away (the shadows take more taps instead), for a smooth picture or a recording that encodes cleanly. */
+  grain: number;
 }
 
 /** `Params`' keys in the engine's order (`books3d_sim::Params::to_array`). */
@@ -95,6 +97,7 @@ export const PARAM_KEYS = [
   "edgeCurl",
   "edgeEasePower",
   "maxReading",
+  "grain",
 ] as const satisfies readonly (keyof Params)[];
 
 /** The feel every book starts with: the engine's tuning values (`Params`). */
@@ -133,6 +136,7 @@ export const DEFAULT_PARAMS: Params = {
   edgeCurl: 0.3,
   edgeEasePower: 4,
   maxReading: 0.2,
+  grain: 1,
 };
 
 /** Tuning ranges for a panel: [min, max, step?]. */
@@ -171,6 +175,7 @@ export const PARAM_RANGES: { [K in keyof Params]: [number, number, number?] } = 
   edgeCurl: [0, 1],
   edgeEasePower: [1, 8],
   maxReading: [0, 0.5],
+  grain: [0, 2],
 };
 
 /** What the book looks like. Colours are CSS hex (sRGB). */

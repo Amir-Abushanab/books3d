@@ -295,7 +295,7 @@ fn fs_shade(in: BoxOut) -> @location(0) vec4<f32> {
         alpha = 1.0 - (1.0 - alpha * (1.0 - smoothstep(14.0, 40.0, d))) * (1.0 - saturate(0.5 * g.shadow2.z * in.look.x) * near * near);
     }
     let grain = rand2(in.clip.xy + fract(g.eye.w * 7.13) * 100.0);
-    let rgb = srgb_to_linear(vec3<f32>(0.039, 0.039, 0.071)) + (grain - 0.5) * 0.03 * vec3<f32>(0.824, 0.824, 0.816);
+    let rgb = srgb_to_linear(vec3<f32>(0.039, 0.039, 0.071)) + (grain - 0.5) * 0.03 * (g.bounce2.z / 0.116) * vec3<f32>(0.824, 0.824, 0.816);
     return vec4<f32>(standard_out(max(rgb, vec3<f32>(0.0))), alpha);
 }
 
