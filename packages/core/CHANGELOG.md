@@ -1,5 +1,11 @@
 # @books3d/core
 
+## 0.6.0
+
+### Minor Changes
+
+- [#20](https://github.com/Amir-Abushanab/books3d/pull/20) [`7b685ac`](https://github.com/Amir-Abushanab/books3d/commit/7b685ac45f30227da6fa3c489e217d7706cefbe6) Thanks [@Amir-Abushanab](https://github.com/Amir-Abushanab)! - A `grain` param for the picture's grain: the coloured film grain moving each frame and the soft shadows' dither. 1 (the default) is as before; `params: { grain: 0 }` takes both away (the shadows take more taps instead), for a smooth picture or a recording that encodes cleanly.
+
 ## 0.5.1
 
 ### Patch Changes
