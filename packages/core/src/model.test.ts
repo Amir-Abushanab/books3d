@@ -18,9 +18,9 @@ import {
 import { partsFor } from "./mount.ts";
 
 describe("model", () => {
-  it("lists every param once, in the engine's 34 fields", () => {
-    expect(PARAM_KEYS).toHaveLength(34);
-    expect(new Set(PARAM_KEYS).size).toBe(34);
+  it("lists every param once, in the engine's 35 fields", () => {
+    expect(PARAM_KEYS).toHaveLength(35);
+    expect(new Set(PARAM_KEYS).size).toBe(35);
     expect(Object.keys(DEFAULT_PARAMS).sort()).toEqual([...PARAM_KEYS].sort());
     expect(Object.keys(PARAM_RANGES).sort()).toEqual([...PARAM_KEYS].sort());
   });

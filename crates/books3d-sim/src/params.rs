@@ -64,6 +64,12 @@ pub struct Params {
     pub edge_curl: f32,
     pub edge_ease_power: f32,
     pub max_reading: f32,
+
+    // The picture.
+    /// The picture's grain: the coloured film grain over the books and the wall's shadow, moving each
+    /// frame, and the dither in the soft shadows (1: as the reference has it). 0 takes both away (the
+    /// shadows take more taps instead), for a smooth picture or a recording that encodes cleanly.
+    pub grain: f32,
 }
 
 impl Default for Params {
@@ -103,6 +109,7 @@ impl Default for Params {
             edge_curl: 0.3,
             edge_ease_power: 4.0,
             max_reading: 0.2,
+            grain: 1.0,
         }
     }
 }
@@ -110,7 +117,7 @@ impl Default for Params {
 impl Params {
     /// The fields in a fixed order, for hosts that pass numbers (the web build). `@books3d/core`'s
     /// `PARAM_KEYS` lists the same names in the same order.
-    pub const FIELDS: usize = 34;
+    pub const FIELDS: usize = 35;
 
     pub fn to_array(&self) -> [f32; Self::FIELDS] {
         [
@@ -148,6 +155,7 @@ impl Params {
             self.edge_curl,
             self.edge_ease_power,
             self.max_reading,
+            self.grain,
         ]
     }
 
@@ -196,6 +204,7 @@ impl Params {
             edge_curl: at(d.edge_curl, 0.0, 1.0),
             edge_ease_power: at(d.edge_ease_power, 1.0, 8.0),
             max_reading: at(d.max_reading, 0.0, 1.0),
+            grain: at(d.grain, 0.0, 2.0),
         }
     }
 

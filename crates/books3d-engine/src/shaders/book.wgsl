@@ -215,7 +215,11 @@ fn vogel(i: f32, n: f32, phi: f32) -> vec2<f32> {
     return r * vec2<f32>(cos(a), sin(a));
 }
 
+// No grain (`grain` 0): taps turned alike, and more of them.
 fn ign(frag: vec2<f32>) -> f32 {
+    if (g.bounce2.z <= 0.0) {
+        return 0.0;
+    }
     return 2.0 * PI * fract(52.9829189 * fract(dot(frag, vec2<f32>(0.06711056, 0.00583715))));
 }
 
@@ -226,17 +230,22 @@ fn shadow_coord(world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5, c.z + g.shadow.x);
 }
 
+fn smooth_taps(taps: i32) -> i32 {
+    return select(taps, max(taps, 24), g.bounce2.z <= 0.0);
+}
+
 fn shadow_pcf(sc: vec3<f32>, radius: f32, taps: i32, phi: f32) -> f32 {
     if (sc.x < 0.0 || sc.x > 1.0 || sc.y < 0.0 || sc.y > 1.0 || sc.z > 1.0 || g.shadow2.w < 0.5) {
         return 1.0;
     }
     let r = radius / g.shadow.w;
+    let n = smooth_taps(taps);
     var sum = 0.0;
-    for (var i = 0; i < taps; i++) {
-        let o = vogel(f32(i), f32(taps), phi) * r;
+    for (var i = 0; i < n; i++) {
+        let o = vogel(f32(i), f32(n), phi) * r;
         sum += textureSampleCompareLevel(shadow_tex, shadow_sampler, sc.xy + o, sc.z);
     }
-    return sum / f32(taps);
+    return sum / f32(n);
 }
 
 // The spot's shadow (a perspective map): a plain 5-tap lookup, 1 when the spot casts none.
@@ -255,11 +264,12 @@ fn spot_visibility(world: vec3<f32>, normal: vec3<f32>, frag: vec2<f32>) -> f32 
     }
     let r = g.spot_shadow.z / g.shadow.w;
     let phi = ign(frag);
+    let n = smooth_taps(5);
     var sum = 0.0;
-    for (var i = 0; i < 5; i++) {
-        sum += textureSampleCompareLevel(spot_shadow_tex, shadow_sampler, sc.xy + vogel(f32(i), 5.0, phi) * r, sc.z);
+    for (var i = 0; i < n; i++) {
+        sum += textureSampleCompareLevel(spot_shadow_tex, shadow_sampler, sc.xy + vogel(f32(i), f32(n), phi) * r, sc.z);
     }
-    return sum / 5.0;
+    return sum / f32(n);
 }
 
 fn shadowed_spot(world: vec3<f32>, normal: vec3<f32>, frag: vec2<f32>) -> Light {

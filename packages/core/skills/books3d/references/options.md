@@ -80,3 +80,4 @@ tuned book.
 | `edgeCurl` | `0.3` | 0 to 1 |
 | `edgeEasePower` | `4` | 1 to 8 |
 | `maxReading` | `0.2` | 0 to 0.5 |
+| `grain` | `1` | 0 to 2 |
